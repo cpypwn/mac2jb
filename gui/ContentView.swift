@@ -157,7 +157,7 @@ struct ContentView: View {
             GeometryReader { viewport in
                 ScrollViewReader { proxy in
                     ScrollView {
-                        VStack(spacing: 16) {
+                        VStack(spacing: 10) {
                             if showFailure && civFS.phase != .failed { sessionFailureBanner }
                             if let driverMessage { driverStatusBanner(driverMessage) }
                             if updater.state != .idle && !quietUpdateCheck { updateStatus }
@@ -419,7 +419,7 @@ struct ContentView: View {
     }
 
     private var home: some View {
-        VStack(alignment: .leading, spacing: 20) {
+        VStack(alignment: .leading, spacing: 10) {
             if let notice = model.networkNotice { note(notice, icon: "network", color: .orange) }
             if model.phase == .failed || model.phase == .cancelled {
                 note(model.detail, icon: "exclamationmark.circle", color: .orange)
@@ -569,7 +569,7 @@ struct ContentView: View {
                 Button("Refresh status") { model.refreshChecks() }
                 Button(model.driverLoaded ? "Reinstall & load driver…" : "Install & load driver…") { loadDriver() }
             } label: {
-                MintDropdownLabel(title: "Driver options", width: 150)
+                MintDropdownLabel(title: "Driver options", maxWidth: 150)
             }
             .menuStyle(.button)
             .menuIndicator(.hidden)
@@ -611,7 +611,7 @@ struct ContentView: View {
                 } label: {
                     MintDropdownLabel(title: offlineEthernet.active ? "Offline Ethernet" :
                         model.addresses.first(where: { $0.address == model.selectedAddress })?.address ?? "Choose network",
-                        width: 150)
+                        maxWidth: 150)
                 }
                 .menuStyle(.button)
                 .menuIndicator(.hidden)
@@ -736,7 +736,7 @@ struct ContentView: View {
                     if !bundledUpdates.isChecking { bundledUpdates.check(runtimeRoot: model.runtime?.root) }
                 }
             } label: {
-                MintDropdownLabel(title: kaiHENVersionInUse ?? "kaiHEN", width: 150)
+                MintDropdownLabel(title: kaiHENVersionInUse ?? "kaiHEN", maxWidth: 150)
             }
             .menuStyle(.button)
             .menuIndicator(.hidden)

@@ -70,8 +70,14 @@ struct PrimaryActionStyle: ButtonStyle {
 struct MintDropdownLabel: View {
     let title: String
     var width: CGFloat? = nil
+    /// Fit the title, but never grow past this width (the title truncates).
+    var maxWidth: CGFloat? = nil
 
     var body: some View {
+        CappedWidth(limit: maxWidth) { label }
+    }
+
+    private var label: some View {
         HStack(spacing: 8) {
             Text(title)
                 .lineLimit(1)
@@ -87,5 +93,24 @@ struct MintDropdownLabel: View {
         .background(Mac2jbTheme.mint.opacity(0.085),
                     in: RoundedRectangle(cornerRadius: 6, style: .continuous))
         .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+    }
+}
+
+/// Sizes its content to fit, offering it at most `limit` points of width.
+/// Unlike .frame(maxWidth:), it never grows past what the content needs.
+private struct CappedWidth: Layout {
+    let limit: CGFloat?
+
+    private func offer(_ proposal: ProposedViewSize) -> ProposedViewSize {
+        guard let limit else { return proposal }
+        return ProposedViewSize(width: min(proposal.width ?? limit, limit), height: proposal.height)
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        subviews.first?.sizeThatFits(offer(proposal)) ?? .zero
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        subviews.first?.place(at: bounds.origin, proposal: ProposedViewSize(width: bounds.width, height: bounds.height))
     }
 }
