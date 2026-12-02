@@ -33,8 +33,6 @@ private final class UpdateDownloadGuard: NSObject, URLSessionDownloadDelegate {
     @Published private(set) var candidate: UpdateCandidate?
     @Published private(set) var diagnosticURL: URL?
     @Published private(set) var requiredUpdate = false
-    /// True while an automatic (startup or scheduled) check runs; the GUI
-    /// shows those in the header tagline instead of a banner.
     @Published private(set) var isBackgroundCheck = false
     @Published var checksAutomatically: Bool {
         didSet { defaults.set(checksAutomatically, forKey: "checkUpdatesAutomatically") }

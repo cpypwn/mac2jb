@@ -70,7 +70,6 @@ struct PrimaryActionStyle: ButtonStyle {
 struct MintDropdownLabel: View {
     let title: String
     var width: CGFloat? = nil
-    /// Fit the title, but never grow past this width (the title truncates).
     var maxWidth: CGFloat? = nil
 
     var body: some View {
@@ -96,8 +95,6 @@ struct MintDropdownLabel: View {
     }
 }
 
-/// Sizes its content to fit, offering it at most `limit` points of width.
-/// Unlike .frame(maxWidth:), it never grows past what the content needs.
 private struct CappedWidth: Layout {
     let limit: CGFloat?
 

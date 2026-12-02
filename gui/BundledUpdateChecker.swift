@@ -1,9 +1,6 @@
 import Combine
 import Foundation
 
-/// Which kaiHEN release the launchers download. Pinned is the reviewed
-/// release in provenance.json; latest follows the newest GitHub release,
-/// checked against GitHub's published SHA-256, and falls back to pinned.
 enum KaiHENChannel: String, CaseIterable, Identifiable {
     case pinned
     case latest
@@ -26,7 +23,6 @@ enum KaiHENChannel: String, CaseIterable, Identifiable {
         KaiHENChannel(rawValue: defaults.string(forKey: defaultsKey) ?? "") ?? .pinned
     }
 
-    /// The launcher environment: this process's environment plus the channel.
     static func launchEnvironment(_ defaults: UserDefaults = .standard) -> [String: String] {
         var environment = ProcessInfo.processInfo.environment
         environment[environmentKey] = current(defaults).rawValue
@@ -233,10 +229,8 @@ enum BundledUpdateService {
     private let responseCache = BundledUpdateResponseCache()
     private var bootCheckedRoot: String?
 
-    /// The latest kaiHEN check, shown in the home status row.
     @Published private(set) var kaiHEN: BundledUpdateResult?
     @Published private(set) var isCheckingKaiHEN = false
-    /// The kaiHEN release bundled with this app, read from provenance.json.
     @Published private(set) var bundledKaiHEN: String?
 
     func checkKaiHENAtBoot(runtimeRoot: URL?) {
@@ -245,8 +239,6 @@ enum BundledUpdateService {
         checkKaiHEN(runtimeRoot: runtimeRoot, fresh: false)
     }
 
-    /// Compare the bundled kaiHEN release with the newest one on GitHub.
-    /// `fresh` skips the 30-minute response cache (a manual "Check again").
     func checkKaiHEN(runtimeRoot: URL?, fresh: Bool = true) {
         guard let runtimeRoot, !isCheckingKaiHEN,
               let source = BundledUpdateService.loadSources(runtimeRoot: runtimeRoot)
@@ -261,7 +253,6 @@ enum BundledUpdateService {
         }
     }
 
-    /// Whether kaiHEN release tag `a` (YYYYMMDD or YYYYMMDD.N) is newer than `b`.
     nonisolated static func kaiHENRelease(_ a: String, isNewerThan b: String) -> Bool {
         func parts(_ tag: String) -> (String, Int)? {
             let pieces = tag.split(separator: ".", omittingEmptySubsequences: false)

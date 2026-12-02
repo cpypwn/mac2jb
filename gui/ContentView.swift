@@ -106,13 +106,10 @@ struct ContentView: View {
     private var startBlocked: Bool {
         model.runtime == nil || !model.driverLoaded || !timingSettingsValid || configurationLocked || updater.blocksNewSession
     }
-    /// An automatic update check with nothing to report yet: no banner.
     private var quietUpdateCheck: Bool {
         updater.state == .checking && updater.isBackgroundCheck && !updater.requiredUpdate
     }
 
-    /// While the app is getting ready, the tagline says an update check is
-    /// running, then goes back to the setup text.
     private var headerDetail: String {
         model.phase == .preparing && quietUpdateCheck ? "Checking for updates…" : model.detail
     }
@@ -698,8 +695,6 @@ struct ContentView: View {
         }
     }
 
-    /// The kaiHEN release the next launch will use: the newer upstream
-    /// release when Latest is chosen, otherwise the bundled one.
     private var kaiHENVersionInUse: String? {
         guard let result = bundledUpdates.kaiHEN else { return bundledUpdates.bundledKaiHEN }
         if kaiHENChannel == .latest, result.status == .changed,

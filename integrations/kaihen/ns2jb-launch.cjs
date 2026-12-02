@@ -168,7 +168,6 @@ async function launch(options) {
   await regularFile(path.join(hostRoot, 'run.cjs'), 'Kurumuz run.cjs');
   await privateDirectory(supportRoot);
   emit(event('preparing', 'Preparing kaiHEN for SmileBASIC'));
-  // Tests pass their own spec; a real launch follows the chosen channel.
   const chosen = options.spec ? archivePin : await channel.resolveSpec(archivePin,
     {...options, emit, channel: options.kaihenChannel});
   const staged = await channel.withFallback(chosen, archivePin, async pin => {

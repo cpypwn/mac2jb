@@ -1,18 +1,5 @@
 'use strict';
 
-// Which kaiHEN release a launch uses.
-//
-// "pinned" (the default) uses the release in provenance.json: a reviewed
-// version whose SHA-256 is written into this repository.
-//
-// "latest" follows the newest kaiHEN release on GitHub. The archive is
-// checked against the SHA-256 digest GitHub publishes for the release asset,
-// and against the digest in the release notes when they carry one. That
-// proves the download is the file the release publishes; it does not review
-// the release. Anything unexpected falls back to the pinned release, and a
-// latest release whose files the hosts cannot find is replaced by the pinned
-// one before anything reaches the console.
-
 const CHANNEL_ENV = 'MAC2JB_KAIHEN_CHANNEL';
 const CHANNELS = Object.freeze(['pinned', 'latest']);
 const REPOSITORY = 'ouncebrew/kaihen';
@@ -23,7 +10,6 @@ function channelFrom(value) {
   return CHANNELS.includes(value) ? value : 'pinned';
 }
 
-// Release tags are YYYYMMDD or YYYYMMDD.N; YYYYMMDD sorts before YYYYMMDD.1.
 function compareTags(a, b) {
   const x = TAG.exec(a), y = TAG.exec(b);
   if (!x || !y) throw Error('Unexpected kaiHEN release tag');
@@ -41,8 +27,6 @@ async function fetchJson(url, signal) {
   return response.json();
 }
 
-// The archive spec for a GitHub release record, or an error saying why the
-// record cannot be used.
 function specFromRelease(release, pinned) {
   if (!release || typeof release !== 'object') throw Error('GitHub returned no release');
   const tag = release.tag_name;
@@ -66,8 +50,6 @@ function specFromRelease(release, pinned) {
   });
 }
 
-// The spec a launch should download. Never throws: on any problem with the
-// latest release it reports why and returns the pinned spec.
 async function resolveSpec(pinned, options = {}) {
   const emit = options.emit || (() => {});
   const log = message => emit({type: 'log', message});
@@ -91,9 +73,6 @@ async function resolveSpec(pinned, options = {}) {
   }
 }
 
-// Run `attempt(spec)` (download and stage) with the resolved spec. When that
-// spec is a latest release and the attempt fails, run it once more with the
-// pinned spec. Nothing has reached the console at this point.
 async function withFallback(spec, pinned, attempt, options = {}) {
   try { return await attempt(spec); }
   catch (error) {

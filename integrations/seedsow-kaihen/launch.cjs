@@ -154,7 +154,6 @@ async function launch(options) {
   emit({type: 'preparing', message: 'Preparing Seedsow kaiHEN'});
   const cache = path.join(supportRoot, 'archives');
   const specs = options.specs || {source: SOURCE, kaihen: KAIHEN_ARCHIVES.kaihen};
-  // Tests pass their own specs; a real launch follows the chosen channel.
   const kaihenSpec = options.specs ? specs.kaihen : await channel.resolveSpec(specs.kaihen,
     {...options, emit, channel: options.kaihenChannel});
   const staged = await channel.withFallback(kaihenSpec, specs.kaihen, async spec => {
