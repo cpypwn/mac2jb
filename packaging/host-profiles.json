@@ -24,10 +24,10 @@
     {
       "id": "kurumuz",
       "label": "kurumuz",
-      "revision": "ae33da13542c616874ec23c56b7b6a660745c5e3",
+      "revision": "2da1fda3e96fca854ad8eabc38c0ce00ca00b8b6",
       "upstream": "https://gitlab.com/kurumuz/ns2jb",
       "sourceDirectory": "vendor/ns2jb-hosts/kurumuz",
-      "sourceSha256": "2b7d67bb4c6903d7b919f50ac1dccb33b9f2d8c8b0b87420f779967bb6abb1a2",
+      "sourceSha256": "2b16afc1ca488a437ee868a4b5e5ea8d0a601f6c9e365f8c9088612e82b00b82",
       "bootstrap": "assets/hosts/kurumuz/bootstrap.bas",
       "bootstrapSha256": "dca34ac7977cfd3f7cb657a79da925450472b6527ea83d022a9aa25510b168d5",
       "startArgumentCount": 5,
@@ -37,8 +37,8 @@
       "supportsNativeHBLauncher": true,
       "licenseStatus": "No license file supplied by this pinned upstream; README and original source notices are retained.",
       "distributionManifest": "vendor/ns2jb-hosts/kurumuz/SHA256SUMS",
-      "upstreamManifest": "packaging/ns2jb-kurumuz-ae33da1-SHA256SUMS.upstream",
-      "localPatch": "packaging/ns2jb-kurumuz-ae33da1-abi3-range-patch.json",
+      "upstreamManifest": "packaging/ns2jb-kurumuz-2da1fda3-SHA256SUMS.upstream",
+      "localPatch": "packaging/ns2jb-kurumuz-2da1fda3-abi3-range-patch.json",
       "supportedSmileBASIC": [
         "4.4.9 full",
         "4.4.6 demo"

@@ -22,11 +22,20 @@ args.splice(dirOption, 2);
 if (args.length > 1 || args.some(arg => arg.startsWith('-'))) usage(1);
 const host = args[0];
 
+function isFile(file) {
+  return fs.statSync(file, {throwIfNoEntry: false})?.isFile() ?? false;
+}
+
 // The host reads these itself during acquisition: the RO payload and the
-// native bootstrap. They are not SD-card files.
-for (const file of ['ro/main', 'bootstrap.bin']) {
-  if (!fs.statSync(path.join(ship, file), {throwIfNoEntry: false})?.isFile()) {
-    throw Error(`Missing package file: ${path.join(ship, file)}`);
+// native bootstrap. A release keeps RO with HEN and hbloader in
+// sdcard/kaihen/bin; releases up to 20261123 have it at ro/main.
+// bootstrap.bin is not an SD-card file.
+const roImage = isFile(path.join(ship, 'sdcard/kaihen/bin/ro/main'))
+  ? path.join(ship, 'sdcard/kaihen/bin/ro/main')
+  : path.join(ship, 'ro/main');
+for (const file of [roImage, path.join(ship, 'bootstrap.bin')]) {
+  if (!isFile(file)) {
+    throw Error(`Missing package file: ${file}`);
   }
 }
 if (!fs.statSync(runScript, {throwIfNoEntry: false})?.isFile()) {
@@ -73,6 +82,19 @@ function sdcardFiles(ship) {
     }
   }
   return files;
+}
+
+// SD-card files that an older release put on the card and a newer one
+// replaced. Each is deleted when the release has its replacement.
+// OunceShell moved into switch/ounceshell/, the folder that holds its
+// settings, so that the menu shows the folder as the program.
+const replacedFiles = [
+  {path: '/switch/ounceshell.nro', replacement: '/switch/ounceshell/ounceshell.nro'},
+];
+
+function filesToDelete(files) {
+  const targets = new Set(files.map(file => file.target));
+  return replacedFiles.filter(file => targets.has(file.replacement)).map(file => file.path);
 }
 
 let acquisition;
@@ -123,7 +145,7 @@ for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, stopChildren);
 async function main() {
   const env = {...process.env,
     NS2_BASIC_ARITY: process.env.NS2_BASIC_ARITY || '9',
-    NS2_RO_IMAGE: path.join(ship, 'ro/main')};
+    NS2_RO_IMAGE: roImage};
   acquisition = spawn(process.execPath, [runScript, '--rpc', ...(host ? [host] : [])],
     {stdio: ['inherit', 'pipe', 'inherit'], env});
   // Forward bytes as they arrive: run.cjs's address prompt has no newline.
@@ -142,7 +164,7 @@ async function main() {
   const files = sdcardFiles(ship);
   const {main: startHen} = require(path.join(run, 'switch2/ro/start-hen.cjs'));
   try {
-    const started = await startHen(path.join(ship, 'bootstrap.bin'), files);
+    const started = await startHen(path.join(ship, 'bootstrap.bin'), files, filesToDelete(files));
     console.log(`HEN PID ${started.pid}; startup record: ${started.file}`);
   } catch (error) {
     console.error(`HEN startup failed; SmileBASIC RPC remains live in ${run}`);

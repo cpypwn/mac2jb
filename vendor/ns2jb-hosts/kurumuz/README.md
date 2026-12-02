@@ -8,9 +8,13 @@ You are not required to move any files to your SD card.
 
 1. Download a release from [kaiHEN](https://github.com/ouncebrew/kaihen) and
    unzip it on your computer. Pass `--dir` the extracted directory that
-   directly contains `ro/main`, `bootstrap.bin` and `sdcard/`. Everything
-   under `sdcard/` is copied to the SD card at the same path. Releases before
-   20261123 have no `sdcard/` folder; their files are copied as before.
+   directly contains `bootstrap.bin` and `sdcard/`. Everything under
+   `sdcard/` is copied to the SD card at the same path, and RO is read from
+   `sdcard/kaihen/bin/ro/main`. Releases up to 20261123 have RO at `ro/main`
+   instead, and releases before 20261123 have no `sdcard/` folder; their
+   files are copied as before. When a release has OunceShell at
+   `switch/ounceshell/ounceshell.nro`, the older `switch/ounceshell.nro` is
+   deleted from the card; OunceShell's settings in `switch/ounceshell/` stay.
 2. Complete the [one-time SmileBASIC setup](#one-time-setup), then open
    SmileBASIC and enter Direct mode. Leave it open.
 3. From this `ns2jb` directory, run:

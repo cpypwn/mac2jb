@@ -239,7 +239,7 @@ with zipfile.ZipFile(archive) as z:
             registry = json.loads(z.read(host_profiles))
             pins = {
                 'pepsipu': '95f5525089273c5fce0b95047f3600f8442e96ae',
-                'kurumuz': 'ae33da13542c616874ec23c56b7b6a660745c5e3',
+                'kurumuz': '2da1fda3e96fca854ad8eabc38c0ce00ca00b8b6',
                 'BermTheSequel': '54b5952a761df24e39ec8552ac7a8b71eb979967',
             }
             profiles = registry['profiles']

@@ -24,7 +24,7 @@ function makeBootstrapImage(text) {
   return image;
 }
 
-async function main(bootstrapPath, sdcardFiles = []) {
+async function main(bootstrapPath, sdcardFiles = [], deletedFiles = []) {
   const text = fs.readFileSync(bootstrapPath);
   const memory = await connect();
   const read = suffix => JSON.parse(fs.readFileSync(runPath('switch2', 'ro', live.session + suffix)));
@@ -89,6 +89,14 @@ async function main(bootstrapPath, sdcardFiles = []) {
     // Every SD-card file of the release, each to its own path on the card.
     // HEN's bootstrap reads /kaihen/bin/hen/main here; the rest, including
     // the menu and the shared libraries, are in place before any launch.
+    // Files of an older release that this one replaced go first.
+    const removedFiles = [];
+    for (const target of deletedFiles) {
+      const removed = await memory.request({command: 'root-native-file-delete',
+        root: fsRoot, target});
+      if (removed.removed) console.log(`Deleted ${target}`);
+      removedFiles.push(removed);
+    }
     const stagedFiles = [];
     for (const file of sdcardFiles) {
       console.log(`Staging ${file.target}`);
@@ -103,6 +111,7 @@ async function main(bootstrapPath, sdcardFiles = []) {
       image,
       async execute(session, entry, record, save) {
         args.writeUInt32LE(record.handle, 292);
+        record.removedFiles = removedFiles;
         record.stagedFiles = stagedFiles;
         record.package = '@Sdcard:/kaihen/bin/hen/exefs.nsp';
         const result = await thread.execute(session, entry, record, save, {

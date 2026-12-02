@@ -20,7 +20,7 @@ import Foundation
             precondition(["github.com", "gitlab.com"].contains(source.repository?.host ?? ""))
         }
         precondition(sources.first { $0.id == "host-kurumuz" }?.pinned ==
-            "ae33da13542c616874ec23c56b7b6a660745c5e3")
+            "2da1fda3e96fca854ad8eabc38c0ce00ca00b8b6")
         precondition(sources.first { $0.id == "kaihen" }?.pinned == "20261117.1")
         let lock = try String(contentsOf: root.appendingPathComponent("upstream.lock"), encoding: .utf8)
         for id in ["libusbd", "usb-gadget"] {
@@ -53,7 +53,7 @@ import Foundation
         let gitlab = await BundledUpdateService.inspect(kurumuz) { url in
             calls.append(url.absoluteString)
             if url.absoluteString.hasSuffix("/repository/branches/main") {
-                return Data(#"{"commit":{"id":"ae33da13542c616874ec23c56b7b6a660745c5e3"}}"#.utf8)
+                return Data(#"{"commit":{"id":"2da1fda3e96fca854ad8eabc38c0ce00ca00b8b6"}}"#.utf8)
             }
             return Data(#"{"default_branch":"main"}"#.utf8)
         }
