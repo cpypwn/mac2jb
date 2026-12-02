@@ -21,7 +21,7 @@ import Foundation
         }
         precondition(sources.first { $0.id == "host-kurumuz" }?.pinned ==
             "2da1fda3e96fca854ad8eabc38c0ce00ca00b8b6")
-        precondition(sources.first { $0.id == "kaihen" }?.pinned == "20261117.1")
+        precondition(sources.first { $0.id == "kaihen" }?.pinned == "20261201.1")
         let lock = try String(contentsOf: root.appendingPathComponent("upstream.lock"), encoding: .utf8)
         for id in ["libusbd", "usb-gadget"] {
             precondition(lock.contains(sources.first { $0.id == id }!.pinned))
@@ -31,18 +31,18 @@ import Foundation
         let current = await BundledUpdateService.inspect(kaihen) { url in
             precondition(url.absoluteString ==
                 "https://api.github.com/repos/ouncebrew/kaihen/releases/latest")
-            return Data(#"{"tag_name":"20261117.1"}"#.utf8)
+            return Data(#"{"tag_name":"20261201.1"}"#.utf8)
         }
-        precondition(current.status == .current && current.latest == "20261117.1")
-        let release = #"{"tag_name":"20261118"}"#
+        precondition(current.status == .current && current.latest == "20261201.1")
+        let release = #"{"tag_name":"20261202"}"#
         let changed = await BundledUpdateService.inspect(kaihen) { _ in
             Data(release.utf8)
         }
-        precondition(changed.status == .changed && changed.latest == "20261118")
+        precondition(changed.status == .changed && changed.latest == "20261202")
         let older = await BundledUpdateService.inspect(kaihen) { _ in
-            Data(release.replacingOccurrences(of: "20261118", with: "20261116").utf8)
+            Data(release.replacingOccurrences(of: "20261202", with: "20261130").utf8)
         }
-        precondition(older.status == .changed && older.latest == "20261116")
+        precondition(older.status == .changed && older.latest == "20261130")
         let malformed = await BundledUpdateService.inspect(kaihen) { _ in
             Data(#"{"tag_name":"../wrong"}"#.utf8)
         }

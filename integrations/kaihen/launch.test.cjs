@@ -9,6 +9,7 @@ const crypto = require('node:crypto');
 const {EventEmitter} = require('node:events');
 const {PassThrough} = require('node:stream');
 const launcher = require('./launch.cjs');
+const layout = require('./layout.cjs');
 const provenance = require('./provenance.json');
 
 test('release provenance matches the downloaded kaiHEN archive', () => {
@@ -85,6 +86,69 @@ test('archive paths stay within their expected root', () => {
   assert.throws(() => launcher.validateEntries(['source-root/../escape'], 'source-root'), /unsafe/);
   assert.throws(() => launcher.validateEntries(['/etc/passwd'], null), /unsafe/);
   assert.throws(() => launcher.validateEntries(['other-root/run.cjs'], 'source-root'), /unsafe/);
+});
+
+test('a release with an sdcard tree is presented in the flat layout the hosts read', async t => {
+  const root = await temporary(t);
+  const files = [
+    'bootstrap.bin', 'sdcard/kaihen/bin/ro/main', 'sdcard/kaihen/bin/hen/main',
+    'sdcard/kaihen/bin/game/main', 'sdcard/hbmenu.nro',
+    'sdcard/switch/ounceshell/ounceshell.nro',
+  ];
+  for (const name of files) {
+    const file = path.join(root, name);
+    await fs.mkdir(path.dirname(file), {recursive: true});
+    await fs.writeFile(file, name);
+  }
+  assert.equal(layout.detectLayout(root), 'sdcard');
+  const result = layout.normalizeRelease(root);
+  assert.equal(result.layout, 'sdcard');
+  assert.ok(result.created.includes('ro/main'));
+  for (const name of layout.requiredFiles())
+    assert.ok(layout.isFile(path.join(root, name)), `missing ${name}`);
+  // The sdcard/ tree stays available: the release keeps its own copy.
+  assert.ok(layout.isFile(path.join(root, 'sdcard/kaihen/bin/ro/main')));
+});
+
+test('the staged package of an sdcard release holds every file the hosts read', async t => {
+  const f = await fixture(t);
+  // The release ships the sdcard/ tree; the staged package must still hold
+  // the flat paths the Civ7, ns2jb and Seedsow hosts read.
+  const sdcardFiles = [
+    'sdcard/kaihen/bin/ro/main', 'sdcard/kaihen/bin/hen/main',
+    'sdcard/kaihen/bin/game/main', 'sdcard/hbmenu.nro',
+    'sdcard/switch/ounceshell/ounceshell.nro',
+  ];
+  const extract = async (_archive, destination, archiveRoot) => {
+    const base = archiveRoot ? path.join(destination, archiveRoot) : destination;
+    const names = archiveRoot ? ['engine/hen.cjs', 'engine/run.cjs', 'bridge/civ_bridge.js'] : [
+      'bootstrap.bin', 'licenses/kaiHEN-GPL-2.0.txt', ...sdcardFiles];
+    for (const name of names) {
+      const file = path.join(base, name);
+      await fs.mkdir(path.dirname(file), {recursive: true});
+      await fs.writeFile(file, name);
+    }
+  };
+  const staged = await launcher.stageArchives(path.join(f.root, 'support'),
+    {source: path.join(f.root, 'source.zip'), kaihen: path.join(f.root, 'kaihen.zip')},
+    {extract});
+  for (const name of layout.requiredFiles())
+    assert.ok(layout.isFile(path.join(staged.testship, name)), `missing ${name}`);
+  // The release keeps its own sdcard/ tree next to the flat copies.
+  assert.ok(layout.isFile(path.join(staged.testship, 'sdcard/kaihen/bin/hen/main')));
+});
+
+test('a release with the flat layout is left untouched', async t => {
+  const root = await temporary(t);
+  for (const name of layout.requiredFiles()) {
+    const file = path.join(root, name);
+    await fs.mkdir(path.dirname(file), {recursive: true});
+    await fs.writeFile(file, name);
+  }
+  assert.equal(layout.detectLayout(root), 'flat');
+  const result = layout.normalizeRelease(root);
+  assert.equal(result.layout, 'flat');
+  assert.deepEqual(result.created, []);
 });
 
 test('pinned archive rejects a wrong hash and caches only verified bytes', async t => {
