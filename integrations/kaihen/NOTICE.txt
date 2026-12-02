@@ -1,0 +1,24 @@
+# kaiHEN source notice
+
+kaiHEN is not bundled in this repository. mac2jb downloads the official
+release archive from the upstream project at run time and verifies it against
+the SHA-256 pinned in `integrations/kaihen/provenance.json`.
+
+- Upstream project: https://github.com/ouncebrew/kaihen
+- Releases: https://github.com/ouncebrew/kaihen/releases
+- License: GNU General Public License, version 2.0 (GPL-2.0)
+
+The release archive ships its own `licenses/` directory, which includes
+`kaiHEN-GPL-2.0.txt` for the kaiHEN binaries, `libkaihen-ISC.txt` for
+libkaihen, and the notices of the shared libraries and bundled homebrew.
+mac2jb extracts that directory with the rest of the release and keeps it in
+the staged package, so the terms that apply to the files actually placed on
+the console travel with them.
+
+Downloading a published release is not redistribution of its source: no
+kaiHEN source or binary is committed to this repository, and the root MIT
+license does not apply to it. Anyone who repackages mac2jb must keep the
+same separation and carry the upstream notices.
+
+The pinned release is 20261201.1. The pinned archive is the only kaiHEN
+build mac2jb fetches; unpinned updates are deliberately not performed.

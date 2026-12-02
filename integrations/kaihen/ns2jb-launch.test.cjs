@@ -9,6 +9,7 @@ const crypto = require('node:crypto');
 const {EventEmitter} = require('node:events');
 const {PassThrough} = require('node:stream');
 const launcher = require('./ns2jb-launch.cjs');
+const layout = require('./layout.cjs');
 
 async function fixture(t) {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'mac2jb-ns2jb-hen-test-'));
@@ -70,6 +71,25 @@ test('validates package entries before starting a host', async t => {
     extract: badExtract, emit() {}, spawnProcess() { spawned = true; }}), /hbmenu\.nro/);
   assert.equal(spawned, false);
   assert.deepEqual(await fs.readdir(path.join(run, 'ns2jb-runs')), []);
+});
+
+test('stages an sdcard release with the flat paths the host reads', async t => {
+  const f = await fixture(t);
+  const extract = async (_archive, destination) => {
+    // A release that ships the sdcard/ tree instead of the flat one.
+    for (const name of ['bootstrap.bin', 'licenses/kaiHEN-GPL-2.0.txt',
+      'sdcard/kaihen/bin/ro/main', 'sdcard/kaihen/bin/hen/main',
+      'sdcard/kaihen/bin/game/main', 'sdcard/hbmenu.nro',
+      'sdcard/switch/ounceshell/ounceshell.nro']) {
+      const file = path.join(destination, name);
+      await fs.mkdir(path.dirname(file), {recursive: true});
+      await fs.writeFile(file, name);
+    }
+  };
+  const staged = await launcher.stagePackage(path.join(f.root, 'support'),
+    path.join(f.root, 'kaihen.zip'), {extract});
+  for (const name of launcher.PACKAGE_FILES)
+    assert.ok(layout.isFile(path.join(staged.packageRoot, name)), `missing ${name}`);
 });
 
 test('starts Kurumuz hen.cjs and confirms HEN startup before installed', async t => {

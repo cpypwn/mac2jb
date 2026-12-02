@@ -13,6 +13,7 @@ const {
   SOURCE, PREFIX, guardBridgeSetup, stage, observe, failureReason, launch,
 } = require('./launch.cjs');
 const {ARCHIVES: KAIHEN_ARCHIVES} = require('../kaihen/launch.cjs');
+const layout = require('../kaihen/layout.cjs');
 
 async function temporary(run) {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'mac2jb-seedsow-test-'));
@@ -28,10 +29,7 @@ function sourceLayout() {
 }
 
 function kaihenLayout() {
-  return [
-    'ro/main', 'hen/main', 'game/main', 'bootstrap.bin',
-    'hbmenu.nro', 'programs/ounceshell.nro',
-  ];
+  return [...layout.requiredFiles(), 'licenses/kaiHEN-GPL-2.0.txt'];
 }
 
 async function files(root, names) {
@@ -65,7 +63,7 @@ function makeExtractor(omit) {
 test('Seedsow source is pinned and shares the current kaiHEN release', () => {
   assert.match(SOURCE.url, /Malev0\/seedsow-fs-kaihen\/zip\/[0-9a-f]{40}$/);
   assert.match(SOURCE.sha256, /^[0-9a-f]{64}$/);
-  assert.equal(KAIHEN_ARCHIVES.kaihen.label, 'kaiHEN 20261117.1');
+  assert.equal(KAIHEN_ARCHIVES.kaihen.label, 'kaiHEN 20261201.1');
   assert.equal(PREFIX, 'MAC2JB_SEEDSOW_KAIHEN ');
 });
 
@@ -90,6 +88,31 @@ test('stage validates both source and kaiHEN artifacts and cleans failed staging
     await assert.rejects(stage(root, {source: '/tmp/source.zip', kaihen: '/tmp/kaihen.zip'},
       {extract: makeExtractor('hbmenu.nro'), skipSetupGuard: true}), /Missing kaiHEN hbmenu\.nro/);
     assert.deepEqual(await fs.readdir(path.join(root, 'runs')), []);
+  });
+});
+
+test('stage accepts an sdcard release and keeps the flat paths the host reads', async () => {
+  await temporary(async root => {
+    const extract = async (archive, destination) => {
+      if (archive.endsWith('source.zip')) {
+        await files(path.join(destination, SOURCE.archiveRoot), sourceLayout());
+        return;
+      }
+      // A release that ships the sdcard/ tree instead of the flat one.
+      const sdcard = [
+        'sdcard/kaihen/bin/ro/main', 'sdcard/kaihen/bin/hen/main',
+        'sdcard/kaihen/bin/game/main', 'sdcard/hbmenu.nro',
+        'sdcard/switch/ounceshell/ounceshell.nro',
+      ];
+      await files(destination, ['bootstrap.bin', 'licenses/kaiHEN-GPL-2.0.txt', ...sdcard]);
+    };
+    const result = await stage(root, {source: '/tmp/source.zip', kaihen: '/tmp/kaihen.zip'},
+      {extract, skipSetupGuard: true});
+    for (const name of layout.requiredFiles())
+      assert.ok(layout.isFile(path.join(result.kaihen, name)), `missing ${name}`);
+    // The release keeps its own sdcard/ tree next to the flat copies.
+    assert.ok(layout.isFile(path.join(result.kaihen, 'sdcard/kaihen/bin/hen/main')));
+    await fs.rm(result.runRoot, {recursive: true});
   });
 });
 
