@@ -1,7 +1,7 @@
 {
   "format": "mac2jb-local-host-patch-v1",
-  "upstreamRevision": "ae33da13542c616874ec23c56b7b6a660745c5e3",
-  "upstreamManifest": "packaging/ns2jb-kurumuz-ae33da1-SHA256SUMS.upstream",
+  "upstreamRevision": "2da1fda3e96fca854ad8eabc38c0ce00ca00b8b6",
+  "upstreamManifest": "packaging/ns2jb-kurumuz-2da1fda3-SHA256SUMS.upstream",
   "scope": "held RO process native ABI 3 range mapping for HBLauncher",
   "commands": {
     "mapRX": "0x524f001a",
@@ -11,7 +11,7 @@
   "target": "transferred SmileBASIC current-process handle only",
   "maximumPagesPerRequest": 16384,
   "payloadSha256": "5d71430cd8ded9db849232c04649948c437a296f44385b2dded36938d0427bd2",
-  "sourceSha256": "2b7d67bb4c6903d7b919f50ac1dccb33b9f2d8c8b0b87420f779967bb6abb1a2",
+  "sourceSha256": "2b16afc1ca488a437ee868a4b5e5ea8d0a601f6c9e365f8c9088612e82b00b82",
   "hostStageTimeoutPatch": [
     "engine/shared/stages.cjs",
     "engine/switch2/acquisition-stop.cjs",
