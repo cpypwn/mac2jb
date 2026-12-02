@@ -325,7 +325,7 @@ function M.run_kaihen(rt, fs, log_fn)
                                 merge_tree(from_p, d)
                                 fs.ipc_delete_directory_recursively(sdh, from_p)
                             end
-                        elseif from_p ~= dst then
+                        elseif from_p ~= dst and not (mname == "bootstrap" and from_p == "/kaihen/bootstrap.bin") then
                             fs.ipc_delete_file(sdh, dst)
                             fs.ipc_rename_file(sdh, from_p, dst, 0x301, 0x301)
                         end
@@ -336,6 +336,8 @@ function M.run_kaihen(rt, fs, log_fn)
                 break
             end
         end
+
+        M.SD_MANIFEST.bootstrap.path = (not has_entry("/kaihen/bin/bootstrap.bin", 1) and has_entry("/kaihen/bootstrap.bin", 1)) and "/kaihen/bootstrap.bin" or "/kaihen/bin/bootstrap.bin"
 
         local req_missing = {}
         for _, item in pairs(M.SD_MANIFEST) do
