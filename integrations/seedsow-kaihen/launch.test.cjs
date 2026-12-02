@@ -13,6 +13,7 @@ const {
   SOURCE, PREFIX, guardBridgeSetup, stage, observe, failureReason, launch,
 } = require('./launch.cjs');
 const {ARCHIVES: KAIHEN_ARCHIVES} = require('../kaihen/launch.cjs');
+const layout = require('../kaihen/layout.cjs');
 
 async function temporary(run) {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'mac2jb-seedsow-test-'));
@@ -28,10 +29,7 @@ function sourceLayout() {
 }
 
 function kaihenLayout() {
-  return [
-    'ro/main', 'hen/main', 'game/main', 'bootstrap.bin',
-    'hbmenu.nro', 'programs/ounceshell.nro',
-  ];
+  return [...layout.requiredFiles(), 'licenses/kaiHEN-GPL-2.0.txt'];
 }
 
 async function files(root, names) {
@@ -65,7 +63,7 @@ function makeExtractor(omit) {
 test('Seedsow source is pinned and shares the current kaiHEN release', () => {
   assert.match(SOURCE.url, /Malev0\/seedsow-fs-kaihen\/zip\/[0-9a-f]{40}$/);
   assert.match(SOURCE.sha256, /^[0-9a-f]{64}$/);
-  assert.equal(KAIHEN_ARCHIVES.kaihen.label, 'kaiHEN 20261117.1');
+  assert.equal(KAIHEN_ARCHIVES.kaihen.label, 'kaiHEN 20261201.1');
   assert.equal(PREFIX, 'MAC2JB_SEEDSOW_KAIHEN ');
 });
 

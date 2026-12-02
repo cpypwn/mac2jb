@@ -10,6 +10,7 @@ const {
   ARCHIVES: KAIHEN_ARCHIVES, requireIPv4, pinnedArchive, extractArchive,
   preserveFailureDiagnostics,
 } = require('../kaihen/launch.cjs');
+const layout = require('../kaihen/layout.cjs');
 
 const PREFIX = 'MAC2JB_SEEDSOW_KAIHEN ';
 const SOURCE_COMMIT = '007a4544465f5df75ee31f60b84538b3ced7c5fc';
@@ -82,11 +83,13 @@ async function stage(supportRoot, archives, options = {}) {
     await fs.rename(path.join(unpack, SOURCE.archiveRoot), source);
     await fs.rm(unpack, {recursive: true, force: true});
     await extract(archives.kaihen, kaihen, null);
+    // Releases from 20261128.1 ship an sdcard/ tree; the Seedsow host reads
+    // the flat paths, so present the release in the layout it expects.
+    layout.normalizeRelease(kaihen);
     for (const name of ['ns2-run.cjs', 'launch/unix/setup.sh', 'tools/hen.cjs',
       'tools/seedsow-bridge.cjs', 'ns2jb-main/ns2jb-main/engine/switch2/pipeline.cjs'])
       await requireRegular(path.join(source, name), `Seedsow ${name}`);
-    for (const name of ['ro/main', 'hen/main', 'game/main', 'bootstrap.bin',
-      'hbmenu.nro', 'programs/ounceshell.nro'])
+    for (const name of [...layout.requiredFiles(), 'licenses/kaiHEN-GPL-2.0.txt'])
       await requireRegular(path.join(kaihen, name), `kaiHEN ${name}`);
     if (!options.skipSetupGuard) await guardBridgeSetup(source);
     return {runRoot, source, kaihen};

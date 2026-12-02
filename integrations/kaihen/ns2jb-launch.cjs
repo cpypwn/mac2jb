@@ -9,10 +9,11 @@ const net = require('node:net');
 const {spawn} = require('node:child_process');
 const readline = require('node:readline');
 const kaihen = require('./launch.cjs');
+const layout = require('./layout.cjs');
 
 const PREFIX = 'MAC2JB_NS2JB_KAIHEN ';
-const PACKAGE_FILES = ['ro/main', 'hen/main', 'game/main', 'bootstrap.bin',
-  'hbmenu.nro', 'programs/ounceshell.nro', 'licenses/kaiHEN-GPL-2.0.txt'];
+const PACKAGE_FILES = [...layout.requiredFiles(),
+  'licenses/kaiHEN-GPL-2.0.txt'];
 
 function event(type, message, fields = {}) {
   return {type, message, ...fields};
@@ -69,6 +70,9 @@ async function stagePackage(supportRoot, archive, options = {}) {
   const packageRoot = path.join(runRoot, 'package');
   try {
     await (options.extract || kaihen.extractArchive)(archive, packageRoot, null);
+    // Releases from 20261128.1 ship an sdcard/ tree; the ns2jb host reads
+    // the flat paths, so present the release in the layout it expects.
+    layout.normalizeRelease(packageRoot);
     await checkPackageTree(packageRoot);
     return {runRoot, packageRoot};
   } catch (error) {

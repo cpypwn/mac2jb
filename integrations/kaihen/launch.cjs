@@ -11,6 +11,7 @@ const {spawn} = require('node:child_process');
 const {Readable, Transform} = require('node:stream');
 const {pipeline} = require('node:stream/promises');
 const readline = require('node:readline');
+const layout = require('./layout.cjs');
 
 const PREFIX = 'MAC2JB_KAIHEN ';
 const SOURCE_COMMIT = '0b6906a829286630255af2842a7b83946091f933';
@@ -24,10 +25,10 @@ const ARCHIVES = Object.freeze({
     maxBytes: 64 * 1024 * 1024,
   }),
   kaihen: Object.freeze({
-    label: 'kaiHEN 20261117.1',
-    filename: 'kaiHEN-20261117.1.zip',
-    url: 'https://github.com/ouncebrew/kaihen/releases/download/20261117.1/kaiHEN-20261117.1.zip',
-    sha256: '3f7ded0b360b2f0bf97f8e958c3bfe93a8d76dd8d43ce2e8f7d060e647ad0978',
+    label: 'kaiHEN 20261201.1',
+    filename: 'kaiHEN-20261201.1.zip',
+    url: 'https://github.com/ouncebrew/kaihen/releases/download/20261201.1/kaiHEN-20261201.1.zip',
+    sha256: '352ab7668b3bea2aa096718bc9aef687880dcddac31ca634b1229c5d6559d1be',
     archiveRoot: null,
     maxBytes: 64 * 1024 * 1024,
   }),
@@ -166,13 +167,15 @@ async function stageArchives(supportRoot, archives, options = {}) {
     await fs.rm(sourceUnpack, {recursive: true, force: true});
     emit(event('extracting', 'Preparing kaiHEN files'));
     await extract(archives.kaihen, testship, null);
+    // Releases from 20261128.1 ship an sdcard/ tree; the Civ7 host reads
+    // the flat paths, so present the release in the layout it expects.
+    layout.normalizeRelease(testship);
     for (const [name, label] of [
       ['engine/hen.cjs', 'Civ7 kaiHEN entrypoint'],
       ['engine/run.cjs', 'Civ7 FS engine'],
       ['bridge/civ_bridge.js', 'CivSwitch bridge'],
     ]) await requireRegular(path.join(source, name), label);
-    for (const name of ['ro/main', 'hen/main', 'game/main', 'bootstrap.bin',
-      'hbmenu.nro', 'programs/ounceshell.nro', 'licenses/kaiHEN-GPL-2.0.txt'])
+    for (const name of [...layout.requiredFiles(), 'licenses/kaiHEN-GPL-2.0.txt'])
       await requireRegular(path.join(testship, name), `kaiHEN ${name}`);
     return {runRoot, source, testship};
   } catch (error) {
