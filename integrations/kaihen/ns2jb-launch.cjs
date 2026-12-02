@@ -70,7 +70,7 @@ async function stagePackage(supportRoot, archive, options = {}) {
   const packageRoot = path.join(runRoot, 'package');
   try {
     await (options.extract || kaihen.extractArchive)(archive, packageRoot, null);
-    // Releases from 20261128.1 ship an sdcard/ tree; the ns2jb host reads
+    // Releases from 20261127 ship an sdcard/ tree; the ns2jb host reads
     // the flat paths, so present the release in the layout it expects.
     layout.normalizeRelease(packageRoot);
     await checkPackageTree(packageRoot);

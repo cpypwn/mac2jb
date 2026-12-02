@@ -4,22 +4,16 @@
 //
 // Releases up to 20261117.1 shipped a flat tree: ro/main, hen/main,
 // game/main, bootstrap.bin, hbmenu.nro and programs/ounceshell.nro at the
-// archive root. Releases from 20261128.1 ship an sdcard/ tree that mirrors
-// the console's SD card instead: sdcard/kaihen/bin/{ro,hen,game}/main,
-// sdcard/kaihen/bin/bootstrap.bin, sdcard/hbmenu.nro and
-// sdcard/switch/ounceshell/ounceshell.nro.
+// archive root. Releases from 20261127 ship an sdcard/ tree that mirrors the
+// console's SD card instead: sdcard/kaihen/bin/{ro,hen,game}/main,
+// sdcard/hbmenu.nro and sdcard/switch/ounceshell.nro. bootstrap.bin stayed
+// at the archive root in both layouts.
 //
 // The bundled hosts read the flat paths: the Civ7 host and the ns2jb host
 // both read ro/main, hen/main, game/main, bootstrap.bin and hbmenu.nro from
 // the package root, and both list programs/ to stage its files on the card.
 // So after extraction we present one flat tree to every host, whichever
-// layout the release used, and record where each program file belongs on
-// the card.
-//
-// The card layout matters too: releases up to 20261127 kept OunceShell at
-// /switch/ounceshell.nro, and releases from 20261128 moved it to
-// /switch/ounceshell/ounceshell.nro. The release itself says where its
-// files go, so we take the targets from the tree instead of assuming.
+// layout the release used.
 
 const fs = require('node:fs');
 const path = require('node:path');
@@ -29,19 +23,22 @@ const ROOT_FILES = Object.freeze([
   'ro/main', 'hen/main', 'game/main', 'bootstrap.bin', 'hbmenu.nro',
 ]);
 
-// Where the sdcard/ layout keeps the same files.
+// Where the sdcard/ layout keeps the files the hosts read from the root.
+// bootstrap.bin is not listed: every release keeps it at the archive root.
 const SDCARD_FILES = Object.freeze({
   'ro/main': 'sdcard/kaihen/bin/ro/main',
   'hen/main': 'sdcard/kaihen/bin/hen/main',
   'game/main': 'sdcard/kaihen/bin/game/main',
-  'bootstrap.bin': 'sdcard/kaihen/bin/bootstrap.bin',
   'hbmenu.nro': 'sdcard/hbmenu.nro',
 });
 
-// The sdcard/ layout moved OunceShell from programs/ounceshell.nro to
-// switch/ounceshell/ounceshell.nro.
+// The sdcard/ layout moved OunceShell out of programs/. 20261127 kept it
+// directly in switch/, and 20261127.1 onwards give it its own folder.
 const SDCARD_PROGRAMS = Object.freeze({
-  'programs/ounceshell.nro': 'sdcard/switch/ounceshell/ounceshell.nro',
+  'programs/ounceshell.nro': Object.freeze([
+    'sdcard/switch/ounceshell/ounceshell.nro',
+    'sdcard/switch/ounceshell.nro',
+  ]),
 });
 
 function isFile(file) {
@@ -79,8 +76,13 @@ function normalizeRelease(root) {
   for (const [flat, sdcard] of Object.entries(SDCARD_FILES)) {
     if (place(path.join(root, sdcard), path.join(root, flat))) created.push(flat);
   }
-  for (const [flat, sdcard] of Object.entries(SDCARD_PROGRAMS)) {
-    if (place(path.join(root, sdcard), path.join(root, flat))) created.push(flat);
+  for (const [flat, candidates] of Object.entries(SDCARD_PROGRAMS)) {
+    for (const sdcard of candidates) {
+      if (place(path.join(root, sdcard), path.join(root, flat))) {
+        created.push(flat);
+        break;
+      }
+    }
   }
   // The release keeps the same files under sdcard/; the hosts read the flat
   // copies above, so both trees stay available on disk.
@@ -94,5 +96,4 @@ function requiredFiles() {
   return [...ROOT_FILES, ...Object.keys(SDCARD_PROGRAMS)];
 }
 
-module.exports = {ROOT_FILES, SDCARD_FILES, SDCARD_PROGRAMS,
-  detectLayout, normalizeRelease, requiredFiles, isFile, isDirectory};
+module.exports = {detectLayout, normalizeRelease, requiredFiles, isFile};

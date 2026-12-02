@@ -110,6 +110,34 @@ test('a release with an sdcard tree is presented in the flat layout the hosts re
   assert.ok(layout.isFile(path.join(root, 'sdcard/kaihen/bin/ro/main')));
 });
 
+test('the staged package of an sdcard release holds every file the hosts read', async t => {
+  const f = await fixture(t);
+  // The release ships the sdcard/ tree; the staged package must still hold
+  // the flat paths the Civ7, ns2jb and Seedsow hosts read.
+  const sdcardFiles = [
+    'sdcard/kaihen/bin/ro/main', 'sdcard/kaihen/bin/hen/main',
+    'sdcard/kaihen/bin/game/main', 'sdcard/hbmenu.nro',
+    'sdcard/switch/ounceshell/ounceshell.nro',
+  ];
+  const extract = async (_archive, destination, archiveRoot) => {
+    const base = archiveRoot ? path.join(destination, archiveRoot) : destination;
+    const names = archiveRoot ? ['engine/hen.cjs', 'engine/run.cjs', 'bridge/civ_bridge.js'] : [
+      'bootstrap.bin', 'licenses/kaiHEN-GPL-2.0.txt', ...sdcardFiles];
+    for (const name of names) {
+      const file = path.join(base, name);
+      await fs.mkdir(path.dirname(file), {recursive: true});
+      await fs.writeFile(file, name);
+    }
+  };
+  const staged = await launcher.stageArchives(path.join(f.root, 'support'),
+    {source: path.join(f.root, 'source.zip'), kaihen: path.join(f.root, 'kaihen.zip')},
+    {extract});
+  for (const name of layout.requiredFiles())
+    assert.ok(layout.isFile(path.join(staged.testship, name)), `missing ${name}`);
+  // The release keeps its own sdcard/ tree next to the flat copies.
+  assert.ok(layout.isFile(path.join(staged.testship, 'sdcard/kaihen/bin/hen/main')));
+});
+
 test('a release with the flat layout is left untouched', async t => {
   const root = await temporary(t);
   for (const name of layout.requiredFiles()) {

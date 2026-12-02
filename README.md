@@ -71,6 +71,13 @@ window installs a persistent kaiHEN trigger. later **Load Game** launches can
 run without the Mac host. its kaiHEN files must already be on the SD card;
 the standard Civilization VII jailbreak can place them there first.
 
+kaiHEN releases from 20261127 also ship the shared libraries and the
+process-attach module that the homebrew on the card needs. the SmileBASIC
+and Seedsow hosts copy them to the card. the Civilization VII host does not,
+so with those releases only the HEN itself starts there, and the bundled
+homebrew may fail to load. copy the release's `sdcard/` folder to the card's
+root to complete it.
+
 ### Seedsow Lullaby
 
 select **Jailbreak with Seedsow FS** under Seedsow Lullaby. open your existing Artemis launcher save

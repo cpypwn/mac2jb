@@ -167,7 +167,7 @@ async function stageArchives(supportRoot, archives, options = {}) {
     await fs.rm(sourceUnpack, {recursive: true, force: true});
     emit(event('extracting', 'Preparing kaiHEN files'));
     await extract(archives.kaihen, testship, null);
-    // Releases from 20261128.1 ship an sdcard/ tree; the Civ7 host reads
+    // Releases from 20261127 ship an sdcard/ tree; the Civ7 host reads
     // the flat paths, so present the release in the layout it expects.
     layout.normalizeRelease(testship);
     for (const [name, label] of [

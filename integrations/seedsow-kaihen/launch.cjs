@@ -83,7 +83,7 @@ async function stage(supportRoot, archives, options = {}) {
     await fs.rename(path.join(unpack, SOURCE.archiveRoot), source);
     await fs.rm(unpack, {recursive: true, force: true});
     await extract(archives.kaihen, kaihen, null);
-    // Releases from 20261128.1 ship an sdcard/ tree; the Seedsow host reads
+    // Releases from 20261127 ship an sdcard/ tree; the Seedsow host reads
     // the flat paths, so present the release in the layout it expects.
     layout.normalizeRelease(kaihen);
     for (const name of ['ns2-run.cjs', 'launch/unix/setup.sh', 'tools/hen.cjs',
