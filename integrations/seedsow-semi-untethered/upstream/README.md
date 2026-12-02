@@ -27,20 +27,24 @@ Once uploaded to `save:/` a single time, the entire chain runs **directly inside
 ## 1. One-Time Setup & Installation
 
 ### Step A — MicroSD Card Layout
-Download the latest `kaiHEN` release zip from [`ouncebrew/kaihen/releases`](https://github.com/ouncebrew/kaihen/releases) and extract it to your microSD card (either into `/kaihen/bin/` or directly at the SD root / `/kaihen/` — on first run, `s2_kaihen.lua` automatically locates and organizes extracted `kaiHEN` release files into the structure below):
+Download the latest `kaiHEN` release zip from [`ouncebrew/kaihen/releases`](https://github.com/ouncebrew/kaihen/releases) and extract it to your microSD card (directly to the SD root `/`, into `/kaihen/` or a `/kaihen-.../` subfolder, or by copying `sdcard/*` to the SD root and `bootstrap.bin` to `/kaihen/bin/bootstrap.bin` — on first run, `s2_kaihen.lua` automatically locates and organizes extracted `kaiHEN` release files into the structure below):
 
 ```text
 sdmc:/
 ├── hbmenu.nro
 ├── kaihen/
-│   └── bin/
-│       ├── bootstrap.bin
-│       ├── ro/
-│       │   └── main
-│       ├── hen/
-│       │   └── main
-│       └── game/
-│           └── main
+│   ├── system.json
+│   ├── bin/
+│   │   ├── bootstrap.bin
+│   │   ├── ro/
+│   │   │   └── main
+│   │   ├── hen/
+│   │   │   └── main
+│   │   └── game/
+│   │       └── main
+│   └── lib/
+│       ├── libounce.so.1
+│       └── ... (shared libraries from sdcard/kaihen/lib/)
 └── switch/
     └── ounceshell/
         └── ounceshell.nro
@@ -69,6 +73,11 @@ sdmc:/
    ```
 4. Close *Seedsow Lullaby*, then hold **`R`** while launching your donor game to open **`hbmenu`**.
 
+> [!CAUTION]
+> **If an Attempt Stops Without Promotion (including hitting all 10 attempts):**
+> - **`STOP: retry unsafe! DO NOT close game; hold Power 15s to power off`** *(or `STOP: attempt cleanup could not verify retry safety; restart the Switch`)*: Do **NOT** close the game from the HOME menu or use a normal software restart. Hold the **Power button for 15 seconds** to force a hard shutdown so unretired cache state is never flushed to save storage.
+> - **`STOP: max attempts (10)! DO NOT close game; hold Power 15s to power off`** *(or `STOP: reached max attempts (10) without promotion; restart the Switch`)*: If all 10 attempts finish without promotion, do **NOT** close the game from the HOME menu or use a normal software restart. Hold the **Power button for 15 seconds** to perform a hard shutdown (force power off) before turning the console back on and running again.
+
 ### B. `Seedsow Lua Editor` Saves (Launcher in a Save Slot, e.g. Slot 6 or Slot 7)
 
 > [!IMPORTANT]
@@ -83,6 +92,10 @@ sdmc:/
    KH: === READY! Close Seedsow Lullaby and hold R while launching a game ===
    ```
 5. Close *Seedsow Lullaby*, then hold **`R`** while launching your donor game to open **`hbmenu`**.
+
+> [!TIP]
+> **Avoiding the Close-and-Reopen Step on `Seedsow Lua Editor` Saves (Optional Second Profile Setup):**
+> If your main user profile uses a `Seedsow Lua Editor` slot save and you do not want to close and relaunch the game every time before pressing **`A`**, you can set up a dedicated second Switch user profile using `alula`'s direct-boot launcher save (`switch-artemis-launcher`) with a homebrew save manager before uploading. Upload the standalone on-console files to that second profile so it boots straight into the `A / B / Y` launcher menu ready to run in one launch, while keeping your main profile's save untouched. The uploader never alters the base bootstrap files (`save:/core.lua`, `save:/inject.iet`, `save:/inject.lua`, or `save:/http.lua`).
 
 ---
 

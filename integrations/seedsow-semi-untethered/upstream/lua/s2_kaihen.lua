@@ -22,17 +22,16 @@ M.RO_TITLE_STR  = str_char(0x37, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x04)
 M.HEN_TITLE_STR = str_char(0x3a, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x04)
 
 M.SD_MANIFEST = {
-    bootstrap = {path = "/kaihen/bin/bootstrap.bin", size = 27948, optional = false},
-    ro        = {path = "/kaihen/bin/ro/main",       size = 23854, optional = false},
-    hen       = {path = "/kaihen/bin/hen/main",      size = 78765, optional = false},
-    game      = {path = "/kaihen/bin/game/main",     size = 63424, optional = false},
-    hbmenu    = {path = "/hbmenu.nro",               size = 11790974, optional = true},
-    programs  = {path = "/switch/ounceshell/ounceshell.nro", size = 22294859, optional = true},
+    bootstrap = {path = "/kaihen/bin/bootstrap.bin", optional = false},
+    ro = {path = "/kaihen/bin/ro/main", optional = false},
+    hen = {path = "/kaihen/bin/hen/main", optional = false},
+    game = {path = "/kaihen/bin/game/main", optional = false},
+    hbmenu = {path = "/hbmenu.nro", optional = true},
+    programs = {path = "/switch/ounceshell/ounceshell.nro", optional = true},
+    lib = {path = "/kaihen/lib/libounce.so.1", optional = true},
+    sysjson = {path = "/kaihen/system.json", optional = true},
 }
 
--- ---------------------------------------------------------------------------
--- 1. Pure Builders: TryWait Adapter, NRO0 Image & 432-Byte BootstrapArgs
--- ---------------------------------------------------------------------------
 -- 24-byte TryWait adapter:
 --   0x927df000: and x0, x0, #~7
 --   0x58000070: ldr x16, .+0x10
@@ -262,89 +261,95 @@ function M.run_kaihen(rt, fs, log_fn)
         return {str = full, size = fsize}
     end
 
-    -- Auto-relocate extracted kaiHEN release folder on SD root if needed
     local function verify_and_relocate_sd()
         local sdh = open_sd_card()
         local skip_probe = fs.ipc_get_entry_type(sdh, "/kaihen/civswitchfs-skipcheck", 0x301)
         ctx.sdSkipCheck = (skip_probe.transport == 0 and skip_probe.result == 0)
 
-        local function find_missing()
-            local miss = {}
-            for name, item in pairs(M.SD_MANIFEST) do
-                local e = fs.ipc_get_entry_type(sdh, item.path, 0x301)
-                if e.transport ~= 0 or e.result ~= 0 then
-                    miss[#miss + 1] = name
-                end
-            end
-            return miss
+        local function has_entry(p, want_type)
+            local e = fs.ipc_get_entry_type(sdh, p, 0x301)
+            return e.transport == 0 and e.result == 0 and (not want_type or e.type == want_type)
         end
 
-        local missing = find_missing()
-        if #missing > 0 then
-            local rel_sources = {
-                bootstrap = {src = "bootstrap.bin", dir = false},
-                ro        = {src = "ro",            dir = true},
-                hen       = {src = "hen",           dir = true},
-                game      = {src = "game",          dir = true},
-                hbmenu    = {src = "hbmenu.nro",    dir = false},
-                programs  = {src = "programs/ounceshell.nro", dir = false},
-            }
-            local cand_roots = {"", "/kaihen"}
-            local root_list = fs.ipc_list_directory(sdh, "/", 3)
-            for _, entry in ipairs(root_list.entries or {}) do
-                if entry.type == 0 and entry.name:lower():sub(1, 6) == "kaihen" and entry.name:lower() ~= "kaihen" then
-                    cand_roots[#cand_roots + 1] = "/" .. entry.name
+        local function merge_tree(sdir, ddir)
+            if ddir ~= "/" then fs.ipc_create_directory(sdh, ddir) end
+            local lst = fs.ipc_list_directory(sdh, sdir, 3)
+            for _, e in ipairs(lst.entries or {}) do
+                local sp = sdir .. "/" .. e.name
+                local dp = (ddir == "/" and "" or ddir) .. "/" .. e.name
+                if e.type == 0 then
+                    merge_tree(sp, dp)
+                elseif sp ~= dp then
+                    fs.ipc_delete_file(sdh, dp)
+                    fs.ipc_rename_file(sdh, sp, dp, 0x301, 0x301)
                 end
             end
-            for _, cand_root in ipairs(cand_roots) do
-                local bp = fs.ipc_get_entry_type(sdh, cand_root .. "/bootstrap.bin", 0x301)
-                if bp.transport == 0 and bp.result == 0 then
-                    fs.ipc_create_directory(sdh, "/kaihen")
-                    fs.ipc_create_directory(sdh, "/kaihen/bin")
-                    fs.ipc_create_directory(sdh, "/switch")
-                    fs.ipc_create_directory(sdh, "/switch/ounceshell")
-                    for _, mname in ipairs(missing) do
-                        local rs = rel_sources[mname]
-                        local dst = M.SD_MANIFEST[mname].path
-                        if rs and dst then
-                            local from_p = cand_root .. "/" .. rs.src
-                            local sp = fs.ipc_get_entry_type(sdh, from_p, 0x301)
-                            if sp.transport == 0 and sp.result == 0 then
-                                if rs.dir then
-                                    local dst_dir = dst:match("^(.*)/[^/]+$")
-                                    rt.wr_str(slots.path, from_p)
-                                    rt.wr_str(slots.info, dst_dir)
-                                    local r_pkt = P.packet(6, "", {
-                                        x = {{addr = slots.path, size = 0x301, index = 0},
-                                             {addr = slots.info, size = 0x301, index = 1}}
-                                    })
-                                    fs.send_packet(sdh, r_pkt, slots.pkt)
-                                elseif from_p ~= dst then
-                                    fs.ipc_rename_file(sdh, from_p, dst, 0x301, 0x301)
-                                end
+        end
+
+        local rel_sources = {
+            bootstrap = "bootstrap.bin",
+            ro = "ro",
+            hen = "hen",
+            game = "game",
+            hbmenu = "hbmenu.nro",
+            programs = "programs/ounceshell.nro",
+            lib = "lib",
+        }
+        local cand_roots = {""}
+        local root_list = fs.ipc_list_directory(sdh, "/", 3)
+        for _, entry in ipairs(root_list.entries or {}) do
+            if entry.type == 0 and entry.name:lower():sub(1, 6) == "kaihen" and entry.name:lower() ~= "kaihen" then
+                cand_roots[#cand_roots + 1] = "/" .. entry.name
+            end
+        end
+        cand_roots[#cand_roots + 1] = "/kaihen"
+        for _, cand_root in ipairs(cand_roots) do
+            if has_entry(cand_root .. "/bootstrap.bin", 1) then
+                for _, d in ipairs({"/kaihen", "/kaihen/bin", "/switch", "/switch/ounceshell"}) do fs.ipc_create_directory(sdh, d) end
+                local leg = cand_root .. "/sdcard/switch/ounceshell.nro"
+                if has_entry(leg, 1) then
+                    fs.ipc_delete_file(sdh, "/switch/ounceshell/ounceshell.nro")
+                    fs.ipc_rename_file(sdh, leg, "/switch/ounceshell/ounceshell.nro", 0x301, 0x301)
+                end
+                if has_entry(cand_root .. "/sdcard", 0) then
+                    merge_tree(cand_root .. "/sdcard", "/")
+                    fs.ipc_delete_directory_recursively(sdh, cand_root .. "/sdcard")
+                end
+                for mname, src in pairs(rel_sources) do
+                    local from_p = cand_root .. "/" .. src
+                    local dst = M.SD_MANIFEST[mname].path
+                    if dst and has_entry(from_p) then
+                        if has_entry(from_p, 0) then
+                            local d = dst:match("^(.*)/[^/]+$")
+                            if from_p ~= d then
+                                merge_tree(from_p, d)
+                                fs.ipc_delete_directory_recursively(sdh, from_p)
                             end
+                        elseif from_p ~= dst then
+                            fs.ipc_delete_file(sdh, dst)
+                            fs.ipc_rename_file(sdh, from_p, dst, 0x301, 0x301)
                         end
                     end
-                    fs.ipc_commit(sdh)
-                    break
                 end
+                if has_entry("/switch/ounceshell/ounceshell.nro", 1) then fs.ipc_delete_file(sdh, "/switch/ounceshell.nro") end
+                fs.ipc_commit(sdh)
+                break
             end
-            missing = find_missing()
         end
 
         local req_missing = {}
-        for _, mname in ipairs(missing) do
-            if not M.SD_MANIFEST[mname].optional then
-                req_missing[#req_missing + 1] = M.SD_MANIFEST[mname].path
+        for _, item in pairs(M.SD_MANIFEST) do
+            if not item.optional and not has_entry(item.path) then
+                req_missing[#req_missing + 1] = item.path
             end
         end
         if #req_missing > 0 then
+            table.sort(req_missing)
             error("KH: required SD files missing: " .. tbl_concat(req_missing, ", "))
         end
         kh_log("SD manifest verified")
     end
 
-    -- Re-arm retained two-bucket endpoint
     local ep_read_buf  = arena_alloc(0x4000)
     local ep_write_buf = arena_alloc(0x4000)
     local ep = {
