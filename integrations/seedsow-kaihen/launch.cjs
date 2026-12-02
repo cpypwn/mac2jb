@@ -11,6 +11,7 @@ const {
   preserveFailureDiagnostics,
 } = require('../kaihen/launch.cjs');
 const layout = require('../kaihen/layout.cjs');
+const channel = require('../kaihen/channel.cjs');
 
 const PREFIX = 'MAC2JB_SEEDSOW_KAIHEN ';
 const SOURCE_COMMIT = '007a4544465f5df75ee31f60b84538b3ced7c5fc';
@@ -153,13 +154,19 @@ async function launch(options) {
   emit({type: 'preparing', message: 'Preparing Seedsow kaiHEN'});
   const cache = path.join(supportRoot, 'archives');
   const specs = options.specs || {source: SOURCE, kaihen: KAIHEN_ARCHIVES.kaihen};
-  const [sourceArchive, kaihenArchive] = await Promise.all([
-    pinnedArchive(cache, specs.source, options),
-    pinnedArchive(cache, specs.kaihen, options),
-  ]);
-  if (options.abortSignal?.aborted) return {stopped: true};
-  emit({type: 'preparing', message: 'Preparing Seedsow source and kaiHEN files'});
-  const staged = await stage(supportRoot, {source: sourceArchive, kaihen: kaihenArchive}, options);
+  // Tests pass their own specs; a real launch follows the chosen channel.
+  const kaihenSpec = options.specs ? specs.kaihen : await channel.resolveSpec(specs.kaihen,
+    {...options, emit, channel: options.kaihenChannel});
+  const staged = await channel.withFallback(kaihenSpec, specs.kaihen, async spec => {
+    const [sourceArchive, kaihenArchive] = await Promise.all([
+      pinnedArchive(cache, specs.source, options),
+      pinnedArchive(cache, spec, options),
+    ]);
+    if (options.abortSignal?.aborted) return null;
+    emit({type: 'preparing', message: 'Preparing Seedsow source and kaiHEN files'});
+    return stage(supportRoot, {source: sourceArchive, kaihen: kaihenArchive}, options);
+  }, {...options, emit});
+  if (!staged) return {stopped: true};
   let child;
   try {
     if (options.abortSignal?.aborted) return {stopped: true};
@@ -214,7 +221,10 @@ async function main(args = process.argv.slice(2)) {
   const stop = () => controller.abort();
   process.on('SIGINT', stop);
   process.on('SIGTERM', stop);
-  try { return await launch({consoleIp: args[0], runtimeRoot: args[1], abortSignal: controller.signal}); }
+  try {
+    return await launch({consoleIp: args[0], runtimeRoot: args[1], abortSignal: controller.signal,
+      kaihenChannel: process.env[channel.CHANNEL_ENV]});
+  }
   finally {
     process.removeListener('SIGINT', stop);
     process.removeListener('SIGTERM', stop);

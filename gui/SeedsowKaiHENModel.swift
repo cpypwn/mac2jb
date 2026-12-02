@@ -44,6 +44,7 @@ import Combine
         task.executableURL = node
         task.arguments = [script.path, consoleAddress, runtimeRoot.path]
         task.currentDirectoryURL = runtimeRoot
+        task.environment = KaiHENChannel.launchEnvironment()
         task.standardInput = FileHandle.nullDevice
         task.standardOutput = output
         task.standardError = output

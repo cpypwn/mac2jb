@@ -77,6 +77,11 @@ import Foundation
                                             pinned: "v1", kind: .release, note: "")
         let bad = await BundledUpdateService.inspect(badSource) { _ in fatalError("Should not fetch") }
         precondition(bad.status == .unknown && bad.sourceURL == nil)
+        precondition(BundledUpdateChecker.kaiHENRelease("20261205", isNewerThan: "20261201.1"))
+        precondition(BundledUpdateChecker.kaiHENRelease("20261201.10", isNewerThan: "20261201.2"))
+        precondition(BundledUpdateChecker.kaiHENRelease("20261201.1", isNewerThan: "20261201"))
+        precondition(!BundledUpdateChecker.kaiHENRelease("20261201.1", isNewerThan: "20261201.1"))
+        precondition(!BundledUpdateChecker.kaiHENRelease("20261128.1", isNewerThan: "20261201.1"))
         print("Bundled update catalog and offline GitHub/GitLab checks passed")
     }
 }

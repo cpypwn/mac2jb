@@ -33,6 +33,7 @@ struct ContentView: View {
     @StateObject private var artemisFS = ArtemisFSModel()
     @StateObject private var offlineEthernet = OfflineEthernetModel()
     @StateObject private var bundledUpdates = BundledUpdateChecker()
+    @AppStorage(KaiHENChannel.defaultsKey) private var kaiHENChannel: KaiHENChannel = .pinned
     @State private var smilePowerConfirmed = false
     @State private var smileDirectModeConfirmed = false
     @State private var civLoaderConfirmed = false
@@ -105,6 +106,17 @@ struct ContentView: View {
     private var startBlocked: Bool {
         model.runtime == nil || !model.driverLoaded || !timingSettingsValid || configurationLocked || updater.blocksNewSession
     }
+    /// An automatic update check with nothing to report yet: no banner.
+    private var quietUpdateCheck: Bool {
+        updater.state == .checking && updater.isBackgroundCheck && !updater.requiredUpdate
+    }
+
+    /// While the app is getting ready, the tagline says an update check is
+    /// running, then goes back to the setup text.
+    private var headerDetail: String {
+        model.phase == .preparing && quietUpdateCheck ? "Checking for updates…" : model.detail
+    }
+
     private var headline: String {
         switch model.phase {
         case .preparing: return "Getting everything ready"
@@ -148,7 +160,7 @@ struct ContentView: View {
                         VStack(spacing: 16) {
                             if showFailure && civFS.phase != .failed { sessionFailureBanner }
                             if let driverMessage { driverStatusBanner(driverMessage) }
-                            if updater.state != .idle { updateStatus }
+                            if updater.state != .idle && !quietUpdateCheck { updateStatus }
                             if canConfigure && civFirstTimeTransferActive {
                                 civSwitchTransferSession
                             } else if canConfigure && kaiHEN.phase != .idle {
@@ -430,10 +442,33 @@ struct ContentView: View {
             HStack(alignment: .center, spacing: 10) {
                 compactStatusPanel(width: cardWidth) { networkPicker }
                 compactStatusPanel(width: cardWidth) { driverStatusControl }
-                compactStatusPanel(width: cardWidth) { updatesStatusControl }
+                compactStatusPanel(width: cardWidth) { kaiHENUpdateControl }
             }
         }
         .frame(height: 76)
+    }
+
+    private var kaiHENRunning: Bool {
+        kaiHEN.isRunning || seedsowKaiHEN.isRunning
+    }
+
+    private var kaiHENChannelControl: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 10) {
+                Text("kaiHEN version").font(.system(size: 12, weight: .semibold))
+                Picker("kaiHEN version", selection: $kaiHENChannel) {
+                    ForEach(KaiHENChannel.allCases) { Text($0.title).tag($0) }
+                }
+                .labelsHidden()
+                .pickerStyle(.segmented)
+                .fixedSize()
+                .disabled(kaiHENRunning)
+            }
+            Text(kaiHENChannel.summary)
+                .font(.system(size: 11)).foregroundStyle(Mac2jbTheme.muted)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .help("Applies to the Civilization VII, Seedsow and SmileBASIC kaiHEN installers")
     }
 
     private var kaiHENInstallerCard: some View {
@@ -527,16 +562,14 @@ struct ContentView: View {
             HStack(spacing: 6) {
                 Label("USB driver", systemImage: "cable.connector")
                     .font(.system(size: 12, weight: .semibold))
-                Text(model.driverLoaded ? "Ready" : "Optional")
-                    .font(.system(size: 11))
-                    .foregroundStyle(Mac2jbTheme.muted)
+                statusBadge(driverBadge)
             }
-            .help(model.driverLoaded ? "Ready for bootstrap writing" : "Only needed to write a bootstrap")
+            .help(driverBadge.help)
             Menu {
                 Button("Refresh status") { model.refreshChecks() }
                 Button(model.driverLoaded ? "Reinstall & load driver…" : "Install & load driver…") { loadDriver() }
             } label: {
-                MintDropdownLabel(title: "Driver options", width: 132)
+                MintDropdownLabel(title: "Driver options", width: 150)
             }
             .menuStyle(.button)
             .menuIndicator(.hidden)
@@ -577,7 +610,8 @@ struct ContentView: View {
                     Button("Offline Ethernet") { showOfflineEthernetSetup = true }
                 } label: {
                     MintDropdownLabel(title: offlineEthernet.active ? "Offline Ethernet" :
-                        model.addresses.first(where: { $0.address == model.selectedAddress })?.address ?? "Choose network")
+                        model.addresses.first(where: { $0.address == model.selectedAddress })?.address ?? "Choose network",
+                        width: 150)
                 }
                 .menuStyle(.button)
                 .menuIndicator(.hidden)
@@ -595,18 +629,118 @@ struct ContentView: View {
         .frame(maxWidth: .infinity, alignment: .center)
     }
 
-    private var updatesStatusControl: some View {
-        VStack(alignment: .center, spacing: 8) {
-            Label("Upstream updates", systemImage: "arrow.triangle.2.circlepath")
-                .font(.system(size: 12, weight: .semibold))
-            Button(bundledUpdates.isChecking ? "Checking…" : "Check for updates") {
-                showBundledUpdates = true
-                if !bundledUpdates.isChecking {
-                    bundledUpdates.check(runtimeRoot: model.runtime?.root)
-                    updater.check()
-                }
+    private struct StatusBadge {
+        let text: String
+        let color: Color
+        let help: String
+    }
+
+    private static let statusGreen = Color(red: 0.30, green: 0.86, blue: 0.47)
+    private static let statusAmber = Color(red: 1.00, green: 0.76, blue: 0.28)
+    private static let statusRed = Color(red: 1.00, green: 0.45, blue: 0.42)
+
+    private func statusBadge(_ badge: StatusBadge) -> some View {
+        HStack(spacing: 4) {
+            Circle().fill(badge.color).frame(width: 6, height: 6)
+            Text(badge.text).lineLimit(1)
+        }
+        .font(.system(size: 11, weight: .medium))
+        .foregroundStyle(badge.color)
+        .padding(.horizontal, 7).padding(.vertical, 2)
+        .background(badge.color.opacity(0.12), in: Capsule())
+        .accessibilityElement(children: .combine)
+    }
+
+    private var driverBadge: StatusBadge {
+        if model.driverSetupRunning {
+            return .init(text: "Installing…", color: teal, help: "The USB driver is being installed")
+        }
+        if model.driverLoaded {
+            return .init(text: "Ready", color: Self.statusGreen, help: "Ready for bootstrap writing")
+        }
+        if model.driverStatus.contains("restart this Mac") {
+            return .init(text: "Restart Mac", color: Self.statusAmber,
+                         help: "The driver is installed. Restart this Mac to load it.")
+        }
+        if model.driverStatus.hasSuffix("…") {
+            return .init(text: "Checking…", color: Mac2jbTheme.muted, help: model.driverStatus)
+        }
+        if model.driverInstalled {
+            return .init(text: "Not loaded", color: Self.statusAmber,
+                         help: "\(model.driverStatus). Only needed to write a bootstrap.")
+        }
+        return .init(text: "Not installed", color: Mac2jbTheme.muted,
+                     help: "Only needed to write a Civ VII or SmileBASIC bootstrap over USB")
+    }
+
+    private var kaiHENBadge: StatusBadge {
+        if bundledUpdates.isCheckingKaiHEN {
+            return .init(text: "Checking…", color: Mac2jbTheme.muted, help: "Checking the newest kaiHEN release on GitHub")
+        }
+        guard let result = bundledUpdates.kaiHEN else {
+            return .init(text: "Not checked", color: Mac2jbTheme.muted,
+                         help: model.runtime == nil ? "The bundled runtime is unavailable" : "Choose Check again")
+        }
+        switch result.status {
+        case .unknown:
+            return .init(text: "Couldn’t check", color: Self.statusRed,
+                         help: "\(result.statusText). Bundled kaiHEN: \(result.pinned)")
+        case .changed where BundledUpdateChecker.kaiHENRelease(result.latest, isNewerThan: result.pinned):
+            if kaiHENChannel == .latest {
+                return .init(text: "Using \(result.latest)", color: teal,
+                             help: "kaiHEN \(result.latest) will be used (Latest release). Bundled: \(result.pinned)")
             }
-            .font(.system(size: 11))
+            return .init(text: "New: \(result.latest)", color: Self.statusAmber,
+                         help: "kaiHEN \(result.latest) is available. mac2jb uses the bundled \(result.pinned); choose Latest release to use the newer one.")
+        case .current, .changed:
+            return .init(text: "Up to date", color: Self.statusGreen,
+                         help: "kaiHEN \(result.pinned) is the newest release")
+        }
+    }
+
+    /// The kaiHEN release the next launch will use: the newer upstream
+    /// release when Latest is chosen, otherwise the bundled one.
+    private var kaiHENVersionInUse: String? {
+        guard let result = bundledUpdates.kaiHEN else { return bundledUpdates.bundledKaiHEN }
+        if kaiHENChannel == .latest, result.status == .changed,
+           BundledUpdateChecker.kaiHENRelease(result.latest, isNewerThan: result.pinned) {
+            return result.latest
+        }
+        return result.pinned
+    }
+
+    private var kaiHENUpdateControl: some View {
+        VStack(alignment: .center, spacing: 8) {
+            HStack(spacing: 6) {
+                Label("kaiHEN", systemImage: "arrow.triangle.2.circlepath")
+                    .font(.system(size: 12, weight: .semibold))
+                statusBadge(kaiHENBadge)
+            }
+            .help(kaiHENBadge.help)
+            Menu {
+                Button(bundledUpdates.isCheckingKaiHEN ? "Checking…" : "Check again") {
+                    bundledUpdates.checkKaiHEN(runtimeRoot: model.runtime?.root)
+                }
+                .disabled(bundledUpdates.isCheckingKaiHEN)
+                Picker("kaiHEN version", selection: $kaiHENChannel) {
+                    ForEach(KaiHENChannel.allCases) { Text($0.title).tag($0) }
+                }
+                .pickerStyle(.inline)
+                .disabled(kaiHENRunning)
+                Divider()
+                Button("kaiHEN releases ↗") {
+                    NSWorkspace.shared.open(URL(string: "https://github.com/ouncebrew/kaihen/releases")!)
+                }
+                Button("All upstream sources…") {
+                    showBundledUpdates = true
+                    if !bundledUpdates.isChecking { bundledUpdates.check(runtimeRoot: model.runtime?.root) }
+                }
+            } label: {
+                MintDropdownLabel(title: kaiHENVersionInUse ?? "kaiHEN", width: 150)
+            }
+            .menuStyle(.button)
+            .menuIndicator(.hidden)
+            .buttonStyle(.plain)
             .disabled(model.runtime == nil)
         }
         .frame(maxWidth: .infinity, alignment: .center)
@@ -1777,7 +1911,7 @@ struct ContentView: View {
                         .background(teal.opacity(0.08), in: RoundedRectangle(cornerRadius: 16))
                     VStack(alignment: .leading, spacing: 8) {
                         Text(headline).font(.system(size: 28, weight: .bold, design: .rounded)).foregroundStyle(ink)
-                        Text(model.detail).font(.system(size: 13)).foregroundStyle(Mac2jbTheme.muted).fixedSize(horizontal: false, vertical: true)
+                        Text(headerDetail).font(.system(size: 13)).foregroundStyle(Mac2jbTheme.muted).fixedSize(horizontal: false, vertical: true)
                     }
                 }
                 if model.isBusy && model.phase != .installingSave {
@@ -2050,6 +2184,9 @@ struct ContentView: View {
                             .foregroundStyle(Mac2jbTheme.muted)
                         Text(result.statusText)
                             .font(.system(size: 11)).foregroundStyle(Mac2jbTheme.muted)
+                        if result.id == "kaihen" {
+                            kaiHENChannelControl.padding(.top, 4)
+                        }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                     if result.id != bundledUpdates.results.last?.id {

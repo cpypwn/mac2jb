@@ -54,6 +54,15 @@ mac2jb places kaiHEN first, with three entry points: **Civilization VII**,
 main screen under **kaiHEN installer**. **Upstream updates** checks the [kaiHEN releases](https://github.com/ouncebrew/kaihen/releases)
 and other bundled components.
 
+**kaiHEN version** at the top of the installer chooses which release the three
+installers download. **Pinned (reviewed)** is the default: the release this
+version of mac2jb was tested with. **Latest release** follows the newest
+[kaiHEN release](https://github.com/ouncebrew/kaihen/releases): the archive is
+checked against the SHA-256 GitHub publishes for it (and the one in the
+release notes), but it has not been reviewed for mac2jb. if the latest release
+cannot be verified, or its files are not where the hosts expect them, mac2jb
+uses the pinned release instead and says so in the activity log.
+
 ### Civilization VII
 
 the [Civ7 kaiHEN host](https://github.com/s8n/civ7-fs-kaihen) uses the

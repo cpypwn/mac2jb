@@ -10,6 +10,7 @@ const {spawn} = require('node:child_process');
 const readline = require('node:readline');
 const kaihen = require('./launch.cjs');
 const layout = require('./layout.cjs');
+const channel = require('./channel.cjs');
 
 const PREFIX = 'MAC2JB_NS2JB_KAIHEN ';
 const PACKAGE_FILES = [...layout.requiredFiles(),
@@ -167,13 +168,19 @@ async function launch(options) {
   await regularFile(path.join(hostRoot, 'run.cjs'), 'Kurumuz run.cjs');
   await privateDirectory(supportRoot);
   emit(event('preparing', 'Preparing kaiHEN for SmileBASIC'));
-  const archive = await kaihen.pinnedArchive(path.join(supportRoot, 'archives'),
-    archivePin, {...options, emit});
-  if (options.abortSignal?.aborted) {
+  // Tests pass their own spec; a real launch follows the chosen channel.
+  const chosen = options.spec ? archivePin : await channel.resolveSpec(archivePin,
+    {...options, emit, channel: options.kaihenChannel});
+  const staged = await channel.withFallback(chosen, archivePin, async pin => {
+    const archive = await kaihen.pinnedArchive(path.join(supportRoot, 'archives'),
+      pin, {...options, emit});
+    if (options.abortSignal?.aborted) return null;
+    return stagePackage(supportRoot, archive, options);
+  }, {...options, emit});
+  if (!staged) {
     emit(event('stopped', 'kaiHEN launch stopped before starting'));
     return {stopped: true};
   }
-  const staged = await stagePackage(supportRoot, archive, options);
   if (options.abortSignal?.aborted) {
     await fs.rm(staged.runRoot, {recursive: true, force: true});
     emit(event('stopped', 'kaiHEN launch stopped before starting'));
@@ -229,7 +236,8 @@ async function main(args = process.argv.slice(2)) {
   process.on('SIGTERM', stop);
   try {
     return await launch({macIp: args[0], runtimeRoot: args[1],
-      stageTimeoutMinutes: args[2], abortSignal: controller.signal});
+      stageTimeoutMinutes: args[2], abortSignal: controller.signal,
+      kaihenChannel: process.env[channel.CHANNEL_ENV]});
   } finally {
     process.removeListener('SIGINT', stop);
     process.removeListener('SIGTERM', stop);

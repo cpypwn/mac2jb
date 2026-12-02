@@ -112,6 +112,7 @@ import Combine
         task.arguments = [script.path, address, runtimeRoot.path] +
             (stageTimeoutMinutes.map { [String($0)] } ?? [])
         task.currentDirectoryURL = runtimeRoot
+        task.environment = KaiHENChannel.launchEnvironment()
         task.standardInput = FileHandle.nullDevice
         task.standardOutput = output
         task.standardError = output

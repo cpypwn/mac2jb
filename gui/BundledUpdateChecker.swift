@@ -1,6 +1,39 @@
 import Combine
 import Foundation
 
+/// Which kaiHEN release the launchers download. Pinned is the reviewed
+/// release in provenance.json; latest follows the newest GitHub release,
+/// checked against GitHub's published SHA-256, and falls back to pinned.
+enum KaiHENChannel: String, CaseIterable, Identifiable {
+    case pinned
+    case latest
+
+    static let defaultsKey = "kaiHENChannel"
+    static let environmentKey = "MAC2JB_KAIHEN_CHANNEL"
+
+    var id: String { rawValue }
+    var title: String { self == .pinned ? "Pinned (reviewed)" : "Latest release" }
+    var summary: String {
+        switch self {
+        case .pinned:
+            return "Uses the kaiHEN release this version of mac2jb was tested with."
+        case .latest:
+            return "Uses the newest kaiHEN release on GitHub, checked against its published SHA-256. Not reviewed for mac2jb; falls back to the pinned release if it can’t be verified or prepared."
+        }
+    }
+
+    static func current(_ defaults: UserDefaults = .standard) -> KaiHENChannel {
+        KaiHENChannel(rawValue: defaults.string(forKey: defaultsKey) ?? "") ?? .pinned
+    }
+
+    /// The launcher environment: this process's environment plus the channel.
+    static func launchEnvironment(_ defaults: UserDefaults = .standard) -> [String: String] {
+        var environment = ProcessInfo.processInfo.environment
+        environment[environmentKey] = current(defaults).rawValue
+        return environment
+    }
+}
+
 struct BundledUpdateResult: Identifiable {
     enum Status: String {
         case current
@@ -200,29 +233,46 @@ enum BundledUpdateService {
     private let responseCache = BundledUpdateResponseCache()
     private var bootCheckedRoot: String?
 
+    /// The latest kaiHEN check, shown in the home status row.
+    @Published private(set) var kaiHEN: BundledUpdateResult?
+    @Published private(set) var isCheckingKaiHEN = false
+    /// The kaiHEN release bundled with this app, read from provenance.json.
+    @Published private(set) var bundledKaiHEN: String?
+
     func checkKaiHENAtBoot(runtimeRoot: URL?) {
-        guard let runtimeRoot, !isChecking,
-              bootCheckedRoot != runtimeRoot.path,
-              let source = BundledUpdateService.loadSources(runtimeRoot: runtimeRoot).first,
-              source.id == "kaihen" else { return }
+        guard let runtimeRoot, bootCheckedRoot != runtimeRoot.path else { return }
         bootCheckedRoot = runtimeRoot.path
-        isChecking = true
-        message = "Checking kaiHEN release…"
+        checkKaiHEN(runtimeRoot: runtimeRoot, fresh: false)
+    }
+
+    /// Compare the bundled kaiHEN release with the newest one on GitHub.
+    /// `fresh` skips the 30-minute response cache (a manual "Check again").
+    func checkKaiHEN(runtimeRoot: URL?, fresh: Bool = true) {
+        guard let runtimeRoot, !isCheckingKaiHEN,
+              let source = BundledUpdateService.loadSources(runtimeRoot: runtimeRoot)
+                .first(where: { $0.id == "kaihen" }) else { return }
+        if source.pinned != "Unknown" { bundledKaiHEN = source.pinned }
+        isCheckingKaiHEN = true
         Task {
-            let result = await BundledUpdateService.inspect(source) { url in
-                try await responseCache.fetch(url)
+            kaiHEN = await BundledUpdateService.inspect(source) { url in
+                try await responseCache.fetch(url, fresh: fresh)
             }
-            results = [result]
-            switch result.status {
-            case .current:
-                message = "kaiHEN \(result.pinned) is up to date"
-            case .changed:
-                message = "kaiHEN \(result.latest) is available upstream"
-            case .unknown:
-                message = "Could not check the kaiHEN release"
-            }
-            isChecking = false
+            isCheckingKaiHEN = false
         }
+    }
+
+    /// Whether kaiHEN release tag `a` (YYYYMMDD or YYYYMMDD.N) is newer than `b`.
+    nonisolated static func kaiHENRelease(_ a: String, isNewerThan b: String) -> Bool {
+        func parts(_ tag: String) -> (String, Int)? {
+            let pieces = tag.split(separator: ".", omittingEmptySubsequences: false)
+            guard (1...2).contains(pieces.count), pieces[0].count == 8,
+                  pieces[0].allSatisfy(\.isASCII), pieces[0].allSatisfy(\.isNumber) else { return nil }
+            guard pieces.count == 2 else { return (String(pieces[0]), 0) }
+            guard let suffix = Int(pieces[1]), suffix >= 0 else { return nil }
+            return (String(pieces[0]), suffix)
+        }
+        guard let x = parts(a), let y = parts(b) else { return a != b }
+        return x.0 == y.0 ? x.1 > y.1 : x.0 > y.0
     }
 
     func check(runtimeRoot: URL?) {
@@ -244,7 +294,9 @@ enum BundledUpdateService {
                     }
                 }
                 for task in tasks {
-                    results.append(await task.value)
+                    let result = await task.value
+                    results.append(result)
+                    if result.id == "kaihen" { kaiHEN = result }
                     message = "Checked \(results.count) of \(sources.count) bundled components"
                 }
             }
@@ -260,8 +312,8 @@ private actor BundledUpdateResponseCache {
     private var tasks: [URL: Task<Data, Error>] = [:]
     private var responses: [URL: (data: Data, checkedAt: Date)] = [:]
 
-    func fetch(_ url: URL) async throws -> Data {
-        if let response = responses[url], Date().timeIntervalSince(response.checkedAt) < 30 * 60 {
+    func fetch(_ url: URL, fresh: Bool = false) async throws -> Data {
+        if !fresh, let response = responses[url], Date().timeIntervalSince(response.checkedAt) < 30 * 60 {
             return response.data
         }
         if let task = tasks[url] { return try await task.value }

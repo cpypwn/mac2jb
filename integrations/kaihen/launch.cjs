@@ -12,6 +12,7 @@ const {Readable, Transform} = require('node:stream');
 const {pipeline} = require('node:stream/promises');
 const readline = require('node:readline');
 const layout = require('./layout.cjs');
+const channel = require('./channel.cjs');
 
 const PREFIX = 'MAC2JB_KAIHEN ';
 const SOURCE_COMMIT = '0b6906a829286630255af2842a7b83946091f933';
@@ -292,26 +293,25 @@ async function launch(options) {
   await privateDirectory(supportRoot);
   emit(event('preparing', 'Preparing kaiHEN'));
   const cacheRoot = path.join(supportRoot, 'archives');
-  let sourceArchive, kaihenArchive;
+  let staged;
   try {
-    [sourceArchive, kaihenArchive] = await Promise.all([
-      pinnedArchive(cacheRoot, specs.source, options),
-      pinnedArchive(cacheRoot, specs.kaihen, options),
-    ]);
+    // Tests pass their own specs; a real launch follows the chosen channel.
+    const kaihenSpec = options.specs ? specs.kaihen : await channel.resolveSpec(specs.kaihen,
+      {...options, emit, channel: options.kaihenChannel});
+    staged = await channel.withFallback(kaihenSpec, specs.kaihen, async spec => {
+      const [sourceArchive, kaihenArchive] = await Promise.all([
+        pinnedArchive(cacheRoot, specs.source, options),
+        pinnedArchive(cacheRoot, spec, options),
+      ]);
+      if (options.abortSignal?.aborted) return null;
+      return stageArchives(supportRoot, {source: sourceArchive, kaihen: kaihenArchive}, options);
+    }, {...options, emit});
   } catch (error) {
     if (!options.abortSignal?.aborted) throw error;
     emit(event('stopped', 'kaiHEN launch stopped before starting'));
     return {stopped: true};
   }
-  if (options.abortSignal?.aborted) {
-    emit(event('stopped', 'kaiHEN launch stopped before starting'));
-    return {stopped: true};
-  }
-  let staged;
-  try {staged = await stageArchives(supportRoot,
-    {source: sourceArchive, kaihen: kaihenArchive}, options);}
-  catch (error) {
-    if (!options.abortSignal?.aborted) throw error;
+  if (!staged) {
     emit(event('stopped', 'kaiHEN launch stopped before starting'));
     return {stopped: true};
   }
@@ -370,7 +370,8 @@ async function main(args = process.argv.slice(2)) {
   const stop = () => controller.abort();
   process.on('SIGINT', stop);
   process.on('SIGTERM', stop);
-  try {return await launch({consoleIp: args[0], runtimeRoot: args[1], abortSignal: controller.signal});}
+  try {return await launch({consoleIp: args[0], runtimeRoot: args[1], abortSignal: controller.signal,
+    kaihenChannel: process.env[channel.CHANNEL_ENV]});}
   finally {
     process.removeListener('SIGINT', stop);
     process.removeListener('SIGTERM', stop);
