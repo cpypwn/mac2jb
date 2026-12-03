@@ -121,7 +121,7 @@ test('stage lines become progress events and success requires the HEN completion
   const events = [];
   const state = observe(child, value => events.push(value), '/tmp/seedsow-source');
   child.stdout.write('run directory: /tmp/seedsow-source/runs/switch-abc\n');
-  child.stdout.write('1/4 Checking the console\n2/4 Acquiring FS memory\n');
+  child.stdout.write('[1/4] Checking the console\n[2/4] Acquiring FS memory (probe)\n');
   child.stderr.write('Staging HEN to SD and starting it through ldr:ro...\n');
   child.stdout.write('kaiHEN started. Quit the game, then hold R\n');
   child.stdout.end();
@@ -159,7 +159,7 @@ test('launch reports verified four-stage completion using pinned archives', asyn
         child.stderr = new PassThrough();
         child.kill = () => {};
         setImmediate(() => {
-          child.stdout.end('1/4 Checking the console\n2/4 Acquiring FS memory\n3/4 Starting native worker\n' +
+          child.stdout.end('[1/4] Checking the console\n[2/4] Acquiring FS memory (probe)\n[3/4] Starting the native helper (retained/RO)\n' +
             'kaiHEN started. Quit the game, then hold R while launching a native game.\n');
           child.stderr.end();
           child.emit('close', 0, null);

@@ -113,7 +113,7 @@ function observe(child, emit, source) {
       const candidate = path.resolve(run[1]);
       if (candidate.startsWith(path.join(source, 'runs') + path.sep)) state.runPath = candidate;
     }
-    const progress = /^([1-4])\/4\s+(.+)$/i.exec(line.trim());
+    const progress = /^\[?([1-4])\/4\]?\s+(.+)$/i.exec(line.trim());
     if (progress) {
       state.step = Math.max(state.step, Number(progress[1]));
       emit({type: 'progress', step: state.step, message: line.trim()});
