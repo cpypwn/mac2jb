@@ -47,9 +47,6 @@ OMITTED_RUNTIME_FOLDERS = (
 )
 PERSONAL_SHOWCASE_PATHS = (
     'scripts/build-seedsow-full-showcase.cjs',
-    'integrations/civswitch/hello.js',
-    'integrations/civswitch/send-hello.cjs',
-    'integrations/civswitch/send-hello.test.cjs',
     'integrations/balatro-rce/showcase.lua',
     'integrations/balatro-rce/build-showcase.py',
     'integrations/seedsow-lua',
@@ -97,6 +94,9 @@ REMOVED_COMPONENTS = (
     'assets/homebrew-apps', 'scripts/prepare-homebrew-apps.cjs',
     'packaging/ftpd-sb-v0.1.0-SHA256SUMS', 'packaging/ftpd-sb-v0.1.0-release-SHA256SUMS',
     'packaging/ftpd-sb-v0.1.0-provenance.json',
+    'integrations/civswitch/send-payload.cjs', 'integrations/civswitch/send-payload.test.cjs',
+    'integrations/civswitch/send-hello.cjs', 'integrations/civswitch/send-hello.test.cjs',
+    'integrations/civswitch/hello.js', 'integrations/civswitchfs-kaihen/upstream/dist/chain.js',
     'integrations/mintbrew-file-explorer', 'integrations/mintnes',
     'scripts/gui-mintbrew.cjs', 'scripts/prepare-mintbrew.cjs',
     'scripts/gui-izlauncher.cjs', 'scripts/gui-civswitch-izlauncher.cjs',

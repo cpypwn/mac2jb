@@ -53,9 +53,6 @@ required = {
     'mac2jb/integrations/civswitch/provenance.json',
     'mac2jb/integrations/civswitch/verify.cjs',
     'mac2jb/integrations/civswitch/probe.cjs',
-    'mac2jb/integrations/civswitch/send-hello.cjs',
-    'mac2jb/integrations/civswitch/send-hello.test.cjs',
-    'mac2jb/integrations/civswitch/hello.js',
     'mac2jb/gui/PostBootstrapCommand.swift',
     'mac2jb/scripts/gui-keyboard.cjs',
     'mac2jb/scripts/usb-controllers.cjs',
@@ -119,6 +116,9 @@ with zipfile.ZipFile(archive) as z:
         'assets/homebrew-apps', 'scripts/prepare-homebrew-apps.cjs',
         'packaging/ftpd-sb-v0.1.0-SHA256SUMS', 'packaging/ftpd-sb-v0.1.0-release-SHA256SUMS',
         'packaging/ftpd-sb-v0.1.0-provenance.json',
+        'integrations/civswitch/send-payload.cjs', 'integrations/civswitch/send-payload.test.cjs',
+        'integrations/civswitch/send-hello.cjs', 'integrations/civswitch/send-hello.test.cjs',
+        'integrations/civswitch/hello.js', 'integrations/civswitchfs-kaihen/upstream/dist/chain.js',
         'integrations/mintbrew-file-explorer', 'integrations/mintnes',
         'scripts/gui-mintbrew.cjs', 'scripts/prepare-mintbrew.cjs',
         'scripts/gui-izlauncher.cjs', 'scripts/gui-civswitch-izlauncher.cjs',
@@ -140,13 +140,7 @@ with zipfile.ZipFile(archive) as z:
         test_build = json.loads(z.read('mac2jb/packaging/test-build.json')).get('testBuild') is True
     except (KeyError, ValueError, TypeError):
         test_build = False
-    personal_required = {
-        'mac2jb/integrations/civswitch/hello.js',
-        'mac2jb/integrations/civswitch/send-hello.cjs',
-        'mac2jb/integrations/civswitch/send-hello.test.cjs',
-    }
     if not test_build:
-        required.difference_update(personal_required)
         allowed_save_packages = {
             'mac2jb/integrations/balatro-rce/balatro-cpypwn-showcase.zip',
             'mac2jb/integrations/gravcirc-rce/GC-v1.1-cpypwn-showcase.zip',
@@ -154,8 +148,6 @@ with zipfile.ZipFile(archive) as z:
         for name in names:
             if name not in allowed_save_packages and ('cpypwn' in name.lower() or 'showcase' in name.lower()) and name.startswith('mac2jb/integrations/'):
                 violations.append('personal showcase in public source: ' + name)
-            if name in personal_required:
-                violations.append('personal demo in public source: ' + name)
             if name == 'mac2jb/scripts/build-seedsow-full-showcase.cjs':
                 violations.append('personal showcase builder in public source')
     def audit_inventory(label, manifest, prefix, manifest_sha256, count, exact=True):

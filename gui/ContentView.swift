@@ -1383,37 +1383,21 @@ struct ContentView: View {
                         .background(teal.opacity(0.08), in: RoundedRectangle(cornerRadius: 16))
                     VStack(alignment: .leading, spacing: 8) {
                         Text(civKaiHEN.phase == .failed ? "kaiHEN needs attention" :
-                             civKaiHEN.phase == .complete && civKaiHEN.operation == .install ? "kaiHEN trigger installed" :
-                             civKaiHEN.phase == .complete ? "kaiHEN ready" :
-                             civKaiHEN.operation == .runOnce ? "Jailbreaking…" : "Installing kaiHEN…")
+                             civKaiHEN.phase == .complete ? "kaiHEN trigger installed" : "Installing kaiHEN…")
                             .font(.system(size: 28, weight: .bold, design: .rounded))
                             .foregroundStyle(ink)
-                        Text(civKaiHEN.isRunning && civKaiHEN.operation == .runOnce
-                             ? "Jailbreak has four steps. Each can take several minutes. Please be patient and keep Civilization VII and mac2jb open."
-                             : civKaiHEN.status)
+                        Text(civKaiHEN.status)
                             .font(.system(size: 13)).foregroundStyle(Mac2jbTheme.muted)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                 }
                 if civKaiHEN.isRunning {
                     ProgressView(value: civKaiHEN.progressStep).tint(teal)
-                    if civKaiHEN.operation == .runOnce {
-                        Text(civKaiHEN.status)
-                            .font(.system(size: 11, design: .monospaced))
-                            .foregroundStyle(Mac2jbTheme.muted)
-                            .monospacedDigit()
-                    }
                 }
                 if civKaiHEN.phase == .complete {
-                    if civKaiHEN.operation == .install {
-                        Text("Close Civilization VII normally. On later boots, open it and choose Load Game to run kaiHEN from the saved trigger")
-                            .font(.system(size: 12)).foregroundStyle(Mac2jbTheme.muted)
-                            .fixedSize(horizontal: false, vertical: true)
-                    } else {
-                        Text("After kaiHEN loads, hold R when opening a native Switch 2 game. The first launch may save its policy; hold R again on the next launch for hbmenu")
-                            .font(.system(size: 12)).foregroundStyle(Mac2jbTheme.muted)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
+                    Text("Close Civilization VII normally. On later boots, open it and choose Load Game to run kaiHEN from the saved trigger")
+                        .font(.system(size: 12)).foregroundStyle(Mac2jbTheme.muted)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
                 DisclosureGroup("Session details") {
                     ScrollView {

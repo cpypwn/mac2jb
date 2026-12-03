@@ -50,28 +50,3 @@ test('verified backup precedes persistent trigger transfer', async () => {
     fs.rmSync(root, {recursive: true, force: true});
   }
 });
-
-test('one-shot chain only succeeds after HEN confirmation', async () => {
-  await assert.rejects(
-    bridge.runOnce('10.0.0.91', runtimeRoot, async (_host, _code, _timeout, onLine) => {
-      onLine('CHAIN: promotion did not retain a session');
-    }),
-    /without confirming HEN/
-  );
-  await bridge.runOnce('10.0.0.91', runtimeRoot, async (_host, code, _timeout, onLine) => {
-    assert.ok(Buffer.byteLength(code) < 500000);
-    onLine('KH: === HEN IS RUNNING ===');
-  });
-});
-
-test('chain progress follows actual upstream landmarks without invented stage counts', () => {
-  assert.deepEqual(bridge.chainProgress('Preparing file-system access and save data...'),
-    {phase: 'fs-preparation', message: 'Preparing filesystem access'});
-  assert.deepEqual(bridge.chainProgress('Checking the canary window...'),
-    {phase: 'canary', message: 'Checking the canary window'});
-  assert.deepEqual(bridge.chainProgress('MEMORY ADDRESS VERIFIED'),
-    {phase: 'memory-verified', message: 'Memory address verified'});
-  assert.deepEqual(bridge.chainProgress('CHAIN: promotion retained a session — starting kaiHEN'),
-    {phase: 'hen-starting', message: 'Starting kaiHEN'});
-  assert.equal(bridge.chainProgress('KH: --- stage: loader-copy'), null);
-});

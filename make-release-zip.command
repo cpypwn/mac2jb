@@ -102,6 +102,8 @@ for removed in \
     assets/homebrew-apps scripts/prepare-homebrew-apps.cjs \
     packaging/ftpd-sb-v0.1.0-SHA256SUMS packaging/ftpd-sb-v0.1.0-release-SHA256SUMS \
     packaging/ftpd-sb-v0.1.0-provenance.json \
+    integrations/civswitch/send-payload.cjs integrations/civswitch/send-payload.test.cjs \
+    integrations/civswitchfs-kaihen/upstream/dist/chain.js \
     integrations/mintbrew-file-explorer integrations/mintnes \
     scripts/gui-mintbrew.cjs scripts/prepare-mintbrew.cjs \
     integrations/izlauncher-shell integrations/blitbun integrations/vacootube \

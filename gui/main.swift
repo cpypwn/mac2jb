@@ -12,7 +12,7 @@ if CommandLine.arguments.contains("--self-test") {
         let testParent = FileManager.default.temporaryDirectory.appendingPathComponent("mac2jb-selftest-" + UUID().uuidString)
         let runtime = try BundledRuntime.prepare(sessionParent: testParent)
         defer { try? FileManager.default.removeItem(at: testParent) }
-        var checks: [(String, [String])] = [
+        let checks: [(String, [String])] = [
             ("scripts/install-driver.sh", ["--verify"]),
             ("node", ["--version"]),
             ("mac2jb-send", ["assets/bootstrap.bas", "--dry-run"]),
@@ -40,7 +40,6 @@ if CommandLine.arguments.contains("--self-test") {
             ("node", ["scripts/prepare-seedsow-host.cjs", "--check"]),
             ("node", ["integrations/civswitch/verify.cjs", "--runtime"]),
             ("node", ["--check", "integrations/civswitch/probe.cjs"]),
-            ("node", ["--check", "integrations/civswitch/send-payload.cjs"]),
             ("node", ["--check", "integrations/civswitch/install-persistent.cjs"]),
             ("node", ["--check", "integrations/civswitch/fs-host.cjs"]),
             ("node", ["--check", "scripts/prepare-civswitch-savekit.cjs"]),
@@ -59,12 +58,6 @@ if CommandLine.arguments.contains("--self-test") {
             ("node", ["scripts/gui-ouncecake.cjs", "--self-test"]),
             ("node", ["scripts/gui-host.cjs", "--self-test"])
         ]
-        if AppBuildIdentity.isTestBuild {
-            checks += [
-                ("node", ["--check", "integrations/civswitch/send-hello.cjs"]),
-                ("node", ["--check", "integrations/civswitch/hello.js"])
-            ]
-        }
         for (tool, arguments) in checks {
             let task = Process()
             task.executableURL = tool.hasSuffix(".sh") ? URL(fileURLWithPath: "/bin/bash") : runtime.root.appendingPathComponent(tool)

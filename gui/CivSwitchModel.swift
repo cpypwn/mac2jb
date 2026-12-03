@@ -2,7 +2,7 @@ import Foundation
 import Combine
 
 @MainActor final class CivSwitchModel: ObservableObject {
-    enum Phase { case idle, typing, verifying, installingTrigger, sendingDemo, sendingPayload, stopping, verified, failed, cancelled }
+    enum Phase { case idle, typing, verifying, installingTrigger, stopping, verified, failed, cancelled }
 
     @Published private(set) var phase: Phase = .idle
     @Published private(set) var status = "Ready to connect"
@@ -11,14 +11,12 @@ import Combine
     @Published private(set) var log = ""
     @Published private(set) var diagnosticLogURL: URL?
 
-    var isRunning: Bool { phase == .typing || phase == .verifying || phase == .installingTrigger || phase == .sendingDemo || phase == .sendingPayload || phase == .stopping }
+    var isRunning: Bool { phase == .typing || phase == .verifying || phase == .installingTrigger || phase == .stopping }
     var canStart: Bool { !isRunning && phase != .verified && !transferCompleted && !needsReset }
     var canAttach: Bool { !isRunning }
-    var canCancel: Bool { phase == .typing || phase == .verifying || phase == .sendingDemo || phase == .sendingPayload }
+    var canCancel: Bool { phase == .typing || phase == .verifying }
     var canRetryProbe: Bool { transferCompleted && !isRunning && phase != .verified }
     var canReset: Bool { !isRunning && phase != .idle }
-    var canShowDemo: Bool { phase == .verified && probeConfirmed }
-    var canSendPayload: Bool { phase == .verified && probeConfirmed }
     var canInstallTrigger: Bool { probeConfirmed && !triggerInstalled && !isRunning }
     @Published private(set) var triggerInstalled = false
     @Published private(set) var backupFolder: URL?
@@ -29,8 +27,6 @@ import Combine
     private var consoleAddress = ""
     private var transferCompleted = false
     private var probeConfirmed = false
-    private var demoConfirmed = false
-    private var payloadConfirmed = false
     private var reportedFailure: String?
     private var needsReset = false
     private var diagnosticLog: FileHandle?
@@ -54,7 +50,7 @@ import Combine
             fail("The CivSwitch USB helper or payload is missing from this app"); return
         }
         attempt = UUID(); self.runtimeRoot = runtimeRoot; self.consoleAddress = address
-        transferCompleted = false; probeConfirmed = false; demoConfirmed = false; payloadConfirmed = false
+        transferCompleted = false; probeConfirmed = false
         triggerInstalled = false; backupFolder = nil
         reportedFailure = nil; needsReset = false
         progress = 0; log = ""
@@ -95,7 +91,7 @@ import Combine
         guard Self.validIPv4(address) else { fail("Enter the Switch IPv4 address before connecting"); return }
         guard let runtimeRoot else { fail("Wait for the bundled runtime to finish preparing"); return }
         attempt = UUID(); self.runtimeRoot = runtimeRoot; self.consoleAddress = address
-        transferCompleted = false; probeConfirmed = false; demoConfirmed = false; payloadConfirmed = false
+        transferCompleted = false; probeConfirmed = false
         triggerInstalled = false; backupFolder = nil
         reportedFailure = nil; needsReset = false
         log = ""
@@ -127,43 +123,10 @@ import Combine
         ], stage: .installingTrigger)
     }
 
-    func sendPayload(_ file: URL) {
-        guard canSendPayload, let runtimeRoot else { return }
-        attempt = UUID()
-        reportedFailure = nil; payloadConfirmed = false
-        phase = .sendingPayload
-        status = "Sending CivSwitch JavaScript"
-        detail = "Sending \(file.lastPathComponent) to the open Remote JS Loader"
-        progress = nil
-        launch(runtimeRoot.appendingPathComponent("node"), arguments: [
-            runtimeRoot.appendingPathComponent("integrations/civswitch/send-payload.cjs").path,
-            consoleAddress, file.path
-        ], stage: .sendingPayload)
-    }
-
-    func showDemo() {
-        guard canShowDemo, let runtimeRoot else { return }
-        let node = runtimeRoot.appendingPathComponent("node")
-        let script = runtimeRoot.appendingPathComponent("integrations/civswitch/send-hello.cjs")
-        let display = runtimeRoot.appendingPathComponent("integrations/civswitch/hello.js")
-        guard FileManager.default.isExecutableFile(atPath: node.path),
-              FileManager.default.fileExists(atPath: script.path),
-              FileManager.default.fileExists(atPath: display.path) else {
-            actionProblem("The CivSwitch demo is missing from this app")
-            return
-        }
-        attempt = UUID()
-        reportedFailure = nil; demoConfirmed = false
-        phase = .sendingDemo
-        status = "Sending cpypwn demo"
-        detail = "Keep Civilization VII open while the Mac sends the display to the verified loader"
-        launch(node, arguments: [script.path, consoleAddress], stage: .sendingDemo)
-    }
-
     func reset() {
         guard !isRunning else { return }
         attempt = UUID()
-        transferCompleted = false; probeConfirmed = false; demoConfirmed = false; payloadConfirmed = false
+        transferCompleted = false; probeConfirmed = false
         triggerInstalled = false; backupFolder = nil
         reportedFailure = nil; needsReset = false
         runtimeRoot = nil; consoleAddress = ""
@@ -186,7 +149,7 @@ import Combine
         do { try task.run() }
         catch {
             let message = "CivSwitch could not start: \(error.localizedDescription)"
-            if stage == .sendingDemo || stage == .sendingPayload || stage == .installingTrigger {
+            if stage == .installingTrigger {
                 actionProblem(message)
             } else { fail(message) }
             return
@@ -252,17 +215,6 @@ import Combine
             triggerInstalled = true
             if let backup = value["backup"] as? String { backupFolder = URL(fileURLWithPath: backup) }
             detail = message ?? "The persistent CivSwitch trigger is installed"
-        case "demo-sending":
-            status = "Sending cpypwn demo"
-            detail = message ?? "Sending display to the verified loader"
-        case "demo-ready":
-            demoConfirmed = true
-            detail = message ?? "The cpypwn display is running on the Switch"
-        case "payload-sending":
-            detail = message ?? detail
-        case "payload-ready":
-            payloadConfirmed = true
-            detail = message ?? "The CivSwitch loader ran the JavaScript"
         case "failed":
             reportedFailure = message ?? "CivSwitch stopped before verification"
         default: break
@@ -274,13 +226,6 @@ import Combine
         guard current == attempt else { return }
         process = nil
         if phase == .stopping {
-            if stage == .sendingDemo || stage == .sendingPayload {
-                phase = .verified
-                status = "CivSwitch loader ready"
-                detail = "The demo transfer stopped. You can send it again"
-                progress = 1
-                return
-            }
             phase = .cancelled
             needsReset = stage == .typing
             status = "CivSwitch stopped"
@@ -288,22 +233,6 @@ import Combine
                 ? "The chat payload may be partial. Return to the game menu, then reset this transfer before retrying"
                 : "The typed payload remains on the Switch. You can check the loader again"
             progress = nil
-            return
-        }
-        if stage == .sendingDemo || stage == .sendingPayload {
-            let confirmed = stage == .sendingDemo ? demoConfirmed : payloadConfirmed
-            if code == 0 && reportedFailure == nil && confirmed {
-                phase = .verified
-                status = stage == .sendingDemo ? "cpypwn demo on Switch" : "JavaScript sent to CivSwitch"
-                detail = stage == .sendingDemo
-                    ? "The CivSwitch loader confirmed the display. You can send it again while the game remains open"
-                    : "The CivSwitch loader confirmed execution. You can send another file while the connection remains open"
-                progress = 1
-            } else {
-                actionProblem(reportedFailure ?? (stage == .sendingDemo
-                    ? "The CivSwitch loader did not confirm the cpypwn display"
-                    : "The CivSwitch loader did not confirm JavaScript execution"))
-            }
             return
         }
         if stage == .installingTrigger {

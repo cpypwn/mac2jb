@@ -2,10 +2,8 @@ import Foundation
 import Combine
 
 @MainActor final class CivSwitchKaiHENModel: ObservableObject {
-    enum Operation: Equatable { case install, runOnce }
     enum Phase: Equatable { case idle, preparing, backup, transfer, running, stopping, complete, failed }
 
-    @Published private(set) var operation: Operation = .install
     @Published private(set) var phase: Phase = .idle
     @Published private(set) var status = ""
     @Published private(set) var log = ""
@@ -23,14 +21,10 @@ import Combine
     private var completed = false
 
     func startInstall(consoleAddress: String, runtimeRoot: URL?) {
-        launch(.install, consoleAddress: consoleAddress, runtimeRoot: runtimeRoot)
+        launch(consoleAddress: consoleAddress, runtimeRoot: runtimeRoot)
     }
 
-    func startRunOnce(consoleAddress: String, runtimeRoot: URL?) {
-        launch(.runOnce, consoleAddress: consoleAddress, runtimeRoot: runtimeRoot)
-    }
-
-    private func launch(_ selectedOperation: Operation, consoleAddress: String?, runtimeRoot: URL?) {
+    private func launch(consoleAddress: String?, runtimeRoot: URL?) {
         guard !isRunning else { return }
         diagnosticLogURL = nil
         guard consoleAddress.map(CivSwitchFSModel.validIPv4) == true else {
@@ -56,21 +50,14 @@ import Combine
         let task = Process()
         let output = Pipe()
         task.executableURL = node
-        switch selectedOperation {
-        case .install: task.arguments = [script.path, "install", consoleAddress ?? "", runtimeRoot.path]
-        case .runOnce: task.arguments = [script.path, "run-once", consoleAddress ?? "", runtimeRoot.path]
-        }
+        task.arguments = [script.path, "install", consoleAddress ?? "", runtimeRoot.path]
         task.currentDirectoryURL = runtimeRoot
         task.standardInput = FileHandle.nullDevice
         task.standardOutput = output
         task.standardError = output
 
-        operation = selectedOperation
         phase = .preparing
-        switch selectedOperation {
-        case .install: status = "Preparing CivSwitchFS kaiHEN install"
-        case .runOnce: status = "Preparing CivSwitchFS kaiHEN"
-        }
+        status = "Preparing CivSwitchFS kaiHEN install"
         log = ""
         errorMessage = nil
         progressStep = 0
@@ -141,11 +128,6 @@ import Combine
             case "backup": phase = .backup; progressStep = max(progressStep, 0.3)
             case "transfer": phase = .transfer; progressStep = max(progressStep, 0.6)
             case "installed": phase = .running; progressStep = max(progressStep, 0.9)
-            case "running": phase = .running; progressStep = max(progressStep, 0.12)
-            case "fs-preparation": phase = .running; progressStep = max(progressStep, 0.25)
-            case "canary": phase = .running; progressStep = max(progressStep, 0.45)
-            case "memory-verified": phase = .running; progressStep = max(progressStep, 0.7)
-            case "hen-starting": phase = .running; progressStep = max(progressStep, 0.9)
             default: break
             }
         }
@@ -168,10 +150,7 @@ import Combine
         } else if code == 0 && completed && errorMessage == nil {
             phase = .complete
             if status.isEmpty {
-                switch operation {
-                case .install: status = "CivSwitchFS kaiHEN trigger installed"
-                case .runOnce: status = "CivSwitchFS kaiHEN run sent"
-                }
+                status = "CivSwitchFS kaiHEN trigger installed"
             }
         } else {
             let failure = errorMessage ?? "CivSwitchFS kaiHEN stopped before completion. See the session log."

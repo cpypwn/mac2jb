@@ -54,10 +54,7 @@ bash scripts/test-typing-preferences.sh
 bash scripts/test-network-selection.sh
 "$NODE_BINARY" integrations/civswitch/verify.cjs --source
 MACOSX_DEPLOYMENT_TARGET=14.0 make vendor/libusbd/libusbd.dylib
-civswitch_tests=(integrations/civswitch/probe.test.cjs integrations/civswitch/send-payload.test.cjs integrations/civswitch/install-persistent.test.cjs integrations/civswitch/fs-host.test.cjs scripts/test-civswitch-hid.cjs)
-if [ -f integrations/civswitch/send-hello.test.cjs ] && [ -f integrations/civswitch/send-hello.cjs ]; then
-    civswitch_tests+=(integrations/civswitch/send-hello.test.cjs)
-fi
+civswitch_tests=(integrations/civswitch/probe.test.cjs integrations/civswitch/install-persistent.test.cjs integrations/civswitch/fs-host.test.cjs scripts/test-civswitch-hid.cjs)
 "$NODE_BINARY" --test "${civswitch_tests[@]}"
 "$NODE_BINARY" --test integrations/kaihen/launch.test.cjs integrations/kaihen/ns2jb-launch.test.cjs integrations/kaihen/channel.test.cjs
 "$NODE_BINARY" --test integrations/seedsow-kaihen/launch.test.cjs
@@ -141,18 +138,11 @@ bash -n "$PAYLOAD/integrations/offline-ethernet/helper.sh"
 perl -c "$PAYLOAD/integrations/offline-ethernet/Responder.pl"
 "$NODE_BINARY" "$PAYLOAD/integrations/civswitch/verify.cjs" --runtime
 "$NODE_BINARY" "$PAYLOAD/integrations/seedsow-semi-untethered/upload.cjs" --check
-if [ -f "$PAYLOAD/integrations/civswitch/send-hello.cjs" ]; then
-    "$NODE_BINARY" --check "$PAYLOAD/integrations/civswitch/send-hello.cjs"
-fi
-"$NODE_BINARY" --check "$PAYLOAD/integrations/civswitch/send-payload.cjs"
 "$NODE_BINARY" --check "$PAYLOAD/integrations/civswitch/install-persistent.cjs"
 "$NODE_BINARY" --check "$PAYLOAD/integrations/civswitch/backup-single.js"
 "$NODE_BINARY" --check "$PAYLOAD/integrations/civswitchfs-kaihen/launch.cjs"
 "$NODE_BINARY" -e 'require(process.argv[1]).verifyAssets(process.argv[2])' \
   "$PAYLOAD/integrations/civswitchfs-kaihen/launch.cjs" "$PAYLOAD"
-if [ -f "$PAYLOAD/integrations/civswitch/hello.js" ]; then
-    "$NODE_BINARY" --check "$PAYLOAD/integrations/civswitch/hello.js"
-fi
 "$PAYLOAD/mac2jb-civswitch-hid" --payload "$PAYLOAD/integrations/civswitch/payload.txt" --dry-run
 "$NODE_BINARY" "$PAYLOAD/scripts/check-savekit-research.cjs" --root "$PAYLOAD" --compare "$ROOT"
 python3 scripts/package-gui-payload.py verify-runtime "$ROOT" "$PAYLOAD"

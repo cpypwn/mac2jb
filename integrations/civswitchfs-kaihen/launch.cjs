@@ -33,7 +33,6 @@ function paths(runtimeRoot) {
   const root = path.resolve(runtimeRoot, relativeRoot);
   return {
     root,
-    chain: path.join(root, 'upstream', 'dist', 'chain.js'),
     bootstrap: path.join(root, 'upstream', 'dist', 'persist', 'persist-bootstrap.js'),
     template: path.join(root, 'upstream', 'dist', 'persist', 'save-template.bin'),
     manifest: path.join(root, 'upstream', 'dist', 'persist', 'install-image.json'),
@@ -43,7 +42,6 @@ function paths(runtimeRoot) {
 
 function verifyAssets(runtimeRoot) {
   const files = paths(runtimeRoot);
-  checkedFile(files.chain, provenance.chainSha256);
   checkedFile(files.bootstrap, provenance.persistBootstrapSha256);
   checkedFile(files.template, provenance.saveTemplateSha256);
   const manifest = JSON.parse(fs.readFileSync(files.manifest, 'utf8'));
@@ -57,7 +55,7 @@ function assertActive() {
   if (cancelled) throw Error('Operation cancelled');
 }
 
-function send(host, code, timeoutMs = 300000, onLine = () => {}) {
+function send(host, code, timeoutMs = 300000) {
   if (Buffer.byteLength(code) >= 500000) throw Error('Remote JS loader payload exceeds 500 KB');
   assertActive();
   return new Promise((resolve, reject) => {
@@ -87,8 +85,6 @@ function send(host, code, timeoutMs = 300000, onLine = () => {}) {
         const at = pending.indexOf('\n');
         const line = pending.slice(0, at).replace(/\r$/, '');
         pending = pending.slice(at + 1);
-        try { onLine(line); }
-        catch (error) { finish(error); return; }
         response = (response + line + '\n').slice(-32768);
       }
     });
@@ -163,44 +159,14 @@ async function install(host, runtimeRoot, transport = send, options = {}) {
   return backupFolder;
 }
 
-function chainProgress(line) {
-  if (line.includes('Preparing file-system access and save data'))
-    return {phase: 'fs-preparation', message: 'Preparing filesystem access'};
-  if (line.includes('Checking the canary window'))
-    return {phase: 'canary', message: 'Checking the canary window'};
-  if (line.includes('MEMORY ADDRESS VERIFIED'))
-    return {phase: 'memory-verified', message: 'Memory address verified'};
-  if (line.includes('CHAIN: promotion retained a session'))
-    return {phase: 'hen-starting', message: 'Starting kaiHEN'};
-  return null;
-}
-
-async function runOnce(host, runtimeRoot, transport = send) {
-  const files = verifyAssets(runtimeRoot);
-  const chain = fs.readFileSync(files.chain, 'ascii');
-  let running = false;
-  let failure = null;
-  emit('progress', 'running', 'Sending the CivSwitchFS-kaiHEN chain');
-  await transport(host, chain, 900000, line => {
-    if (line.includes('=== HEN IS RUNNING ===')) running = true;
-    const progress = chainProgress(line);
-    if (progress) emit('progress', progress.phase, progress.message);
-    if (line.includes('FAILED at stage') || line.startsWith('PAYLOAD ERROR:'))
-      failure = line;
-    if (line) emit('log', 'running', line);
-  });
-  if (!running) throw Error(failure || 'The kaiHEN chain ended without confirming HEN is running');
-  emit('complete', 'running', 'kaiHEN is running for this boot');
-}
-
 async function main(args = process.argv.slice(2)) {
   const command = args[0];
-  if ((command === 'install' || command === 'run-once') && args.length === 3) {
+  if (command === 'install' && args.length === 3) {
     const host = consoleAddress(args[1]);
     emit('progress', 'preflight', 'Checking bundled CivSwitchFS-kaiHEN files');
-    return command === 'install' ? install(host, args[2]) : runOnce(host, args[2]);
+    return install(host, args[2]);
   }
-  throw Error('usage: launch.cjs install SWITCH_IPV4 RUNTIME_ROOT | run-once SWITCH_IPV4 RUNTIME_ROOT');
+  throw Error('usage: launch.cjs install SWITCH_IPV4 RUNTIME_ROOT');
 }
 
 if (require.main === module) {
@@ -212,4 +178,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = {paths, verifyAssets, backup, install, runOnce, chainProgress, main};
+module.exports = {paths, verifyAssets, backup, install, main};
