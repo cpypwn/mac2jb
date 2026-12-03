@@ -146,6 +146,23 @@ test('does not claim installation from a HEN PID alone', async t => {
   assert.equal(events.some(item => item.type === 'installed'), false);
 });
 
+test('reports the acquisition error instead of the host wrapper', async t => {
+  const f = await fixture(t);
+  await assert.rejects(launcher.launch({macIp: '10.0.0.205', runtimeRoot: f.root,
+    supportRoot: path.join(f.root, 'support'), hostRoot: f.hostRoot,
+    spec: f.spec, node: '/fixture/node', download: f.download, extract: f.extract,
+    emit() {}, spawnProcess() {
+      const child = new FakeChild();
+      setImmediate(() => {
+        child.stderr.write('General-heap allocation changed while the cache was retained; stop overwrites and recover\n');
+        child.stderr.write('Error: Process exited before RO frontend verified: 1\n');
+        child.stderr.write('    at ChildProcess.onExit (hen.cjs:129:33)\n');
+        child.end(1);
+      });
+      return child;
+    }}), /SmileBASIC kaiHEN failed: General-heap allocation changed while the cache was retained; stop overwrites and recover$/);
+});
+
 test('stops the acquisition host after native HEN startup fails', async t => {
   const f = await fixture(t);
   const events = [];

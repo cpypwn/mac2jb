@@ -230,16 +230,25 @@ async function stageArchives(supportRoot, archives, options = {}) {
   }
 }
 
+const STEP_LINE = /^(?:\[\s*\d+(?:\.\d+)?s\]\s+)?([1-4])\/4 (.+)$/;
+const WRAPPER_ERROR = /^Error: (?:run\.cjs|Process) exited before /;
+
+function recordError(state, line) {
+  if (!line.trim() || /^\s+at |^Stop with Ctrl-C|^HEN startup failed/.test(line) || WRAPPER_ERROR.test(line)) return;
+  state.errors.push(line.trim());
+  if (state.errors.length > 20) state.errors.shift();
+}
+
 function observe(child, emit, source) {
   const state = {runPath: null, pid: null, startupRecord: null, running: false,
-    installed: false, startupFailed: false, recent: [], logged: 0};
+    installed: false, startupFailed: false, recent: [], errors: [], logged: 0};
   const record = line => {
     state.recent.push(line);
     if (state.recent.length > 40) state.recent.shift();
   };
   function receive(line, fromStdout) {
     record(line);
-    const wrapperNoise = /^Error: run\.cjs exited before "RO frontend verified"/.test(line) ||
+    const wrapperNoise = WRAPPER_ERROR.test(line) ||
       /^\s+at ChildProcess\./.test(line) ||
       /^\s+at ChildProcess\.wrapper/.test(line);
     if (line.trim() && state.logged < 2000 && !/\bfps\b/i.test(line) &&
@@ -247,10 +256,11 @@ function observe(child, emit, source) {
       emit(event('log', line.slice(0, 2048)));
       state.logged++;
     }
-    const phase = /^([1-4])\/4 (.+)$/.exec(line.trim());
-    if (phase) emit(event('progress', line.trim(), {step: Number(phase[1]),
+    const phase = STEP_LINE.exec(line.trim());
+    if (phase) emit(event('progress', `${phase[1]}/4 ${phase[2]}`, {step: Number(phase[1]),
       ...(state.runPath ? {runPath: state.runPath} : {})}));
     if (!fromStdout) {
+      recordError(state, line);
       if (/^HEN startup failed/.test(line)) {
         state.startupFailed = true;
         child.kill('SIGTERM');
@@ -291,8 +301,8 @@ function failureReason(state, outcome) {
   const verification = [...state.recent].reverse().find(line =>
     /\bverified\s+NO - Error: /.test(line));
   if (verification) return verification.split(/\bverified\s+NO - Error: /)[1];
-  return state.recent.find(line => /^Error: (?!run\.cjs exited before)/.test(line)) ||
-    `Host exited with ${outcome.signal || outcome.code}`;
+  return state.recent.find(line => /^Error: /.test(line) && !WRAPPER_ERROR.test(line)) ||
+    state.errors?.at(-1) || `Host exited with ${outcome.signal || outcome.code}`;
 }
 
 async function preserveFailureDiagnostics(supportRoot, state) {
@@ -427,6 +437,6 @@ if (require.main === module) main().catch(error => {
   process.exitCode = 1;
 });
 
-module.exports = {ARCHIVES, PREFIX, CIV7_PROGRAMS, CIV7_STAGE_GAME, requireIPv4, sha256, pinnedArchive,
+module.exports = {ARCHIVES, PREFIX, STEP_LINE, recordError, CIV7_PROGRAMS, CIV7_STAGE_GAME, requireIPv4, sha256, pinnedArchive,
   validateEntries, extractArchive, routeSdcardFiles, stageArchives, observe, failureReason,
   preserveFailureDiagnostics, launch, main};

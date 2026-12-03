@@ -304,6 +304,28 @@ test('failed FS acquisition reports the canary error instead of the wrapper stac
   assert.equal(emitted.some(value => value.type === 'installed'), false);
 });
 
+test('an early host failure reports the error the engine printed', async t => {
+  const f = await fixture(t);
+  const emitted = [];
+  await assert.rejects(launcher.launch({consoleIp: '192.168.2.118', runtimeRoot: f.root,
+    supportRoot: path.join(f.root, 'support'), specs: f.specs, node: '/fixture/node',
+    download: f.download, extract: f.extract, emit: value => emitted.push(value),
+    spawnProcess() {
+      const child = new FakeChild();
+      setImmediate(() => {
+        child.stdout.write('[   0.4s] 1/4 Checking the console\n');
+        child.stderr.write('connect ECONNREFUSED 192.168.2.118:39380\n');
+        child.stderr.write('Error: run.cjs exited before "RO frontend verified": 1\n');
+        child.stderr.write('    at ChildProcess._handle.onexit (node:internal/child_process:324:12)\n');
+        child.end(1);
+      });
+      return child;
+    }}), /Civ7 kaiHEN failed: connect ECONNREFUSED 192\.168\.2\.118:39380$/);
+  const progress = emitted.find(value => value.type === 'progress');
+  assert.equal(progress.step, 1);
+  assert.equal(progress.message, '1/4 Checking the console');
+});
+
 test('copies bounded failure details before removing the staged host', async t => {
   const root = await temporary(t);
   const runPath = path.join(root, 'run');

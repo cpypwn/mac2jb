@@ -94,7 +94,7 @@ function startCommand(line, macIp) {
 
 function observe(child, emit, hostRoot, macIp) {
   const state = {runPath: null, startCommand: null, pid: null, startupRecord: null,
-    installed: false, startupFailed: false, recent: [], logged: 0};
+    installed: false, startupFailed: false, recent: [], errors: [], logged: 0};
   function receive(line, fromStdout) {
     state.recent.push(line);
     if (state.recent.length > 50) state.recent.shift();
@@ -102,10 +102,11 @@ function observe(child, emit, hostRoot, macIp) {
       emit(event('log', line.slice(0, 2048)));
       state.logged++;
     }
-    const phase = /^([1-4])\/4 (.+)$/.exec(line.trim());
-    if (phase) emit(event('progress', line.trim(), {step: Number(phase[1]),
+    const phase = kaihen.STEP_LINE.exec(line.trim());
+    if (phase) emit(event('progress', `${phase[1]}/4 ${phase[2]}`, {step: Number(phase[1]),
       ...(state.runPath ? {runPath: state.runPath} : {})}));
     if (!fromStdout) {
+      kaihen.recordError(state, line);
       if (/^HEN startup failed/.test(line)) {
         state.startupFailed = true;
         child.kill('SIGTERM');
