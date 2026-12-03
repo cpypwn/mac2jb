@@ -96,46 +96,83 @@ async function baseMatches(stagedRoot, base = NX2FLOW.base) {
   return {ok: true};
 }
 
-// Put the fork's HEN in place of the release's own, in a staged release tree. The
-// official file is kept beside it as hen/main.official, so that what was replaced is
-// still there to look at, and nothing else in the tree is touched. The hosts read
-// either the sdcard/ path (ns2jb, Seedsow) or the flat one normalizeRelease made
-// (Civ7), so both are replaced.
+// The file operations that change the staged tree, so that a test can make one fail.
+const FILE_IO = Object.freeze({copyFile: fs.copyFile, rename: fs.rename, rm: fs.rm});
+
+// A failure after which the staged tree is not known to be either the official
+// release or the fork. Nothing of that stage may reach the card: the launcher's own
+// staging removes its run folder when this reaches it.
+function stateUnknown(message, cause) {
+  return Object.assign(Error(message, {cause}), {stagedStateUnknown: true});
+}
+
+// Put the fork's HEN in place of the release's own, in a staged release tree. The hosts
+// read either the sdcard/ path (ns2jb, Seedsow) or the flat copy normalizeRelease made
+// (Civ7), and both have to hold the same HEN, so both are replaced or neither is.
+//
+// Nothing is written into the tree the hosts send until the fork has been checked, and
+// nothing is added to it: the work is done in a folder beside the tree, and each file is
+// put in place by a rename, so that it is at every moment either the official HEN or the
+// fork, whole. If anything fails once a file has been replaced, the official HEN is put
+// back and checked; if that cannot be done, the error says the stage is unknown.
 //
 // `extract` is launch.cjs's extractArchive and `requireRegular` its file check: both
 // are passed in, so that this module needs nothing of launch.cjs, which needs this.
 // `base` and `henSha256` are what the fork is held to, the pinned ones unless given.
-//
-// Returns what was done, or throws. The caller decides what a failure means: staging
-// without the fork is the official HEN, which is a choice, so a failure here is
-// reported and the official tree is left as it was.
+// `io` is the file operations, the real ones unless given.
 async function applyFork(stagedRoot, forkArchive,
-  {extract, requireRegular, emit = () => {}, base = NX2FLOW.base, henSha256 = NX2FLOW.henSha256}) {
+  {extract, requireRegular, emit = () => {}, base = NX2FLOW.base, henSha256 = NX2FLOW.henSha256,
+    io = FILE_IO}) {
   const held = await baseMatches(stagedRoot, base);
   if (!held.ok) throw Error(`The nx2-flow HEN cannot be used with this kaiHEN: ${held.reason}`);
-  const target = path.join(stagedRoot, HEN_CARD_PATH);
-  await requireRegular(target, `kaiHEN ${HEN_CARD_PATH}`);
-  const unpack = path.join(stagedRoot, '.nx2flow-hen');
-  await fs.rm(unpack, {recursive: true, force: true});
-  await fs.mkdir(unpack, {recursive: true, mode: 0o700});
+  const targets = [path.join(stagedRoot, HEN_CARD_PATH), path.join(stagedRoot, HEN_FLAT_PATH)];
+  for (const target of targets)
+    await requireRegular(target, `kaiHEN ${path.relative(stagedRoot, target)}`);
+  const official = await digest(targets[0]);
+  if (await digest(targets[1]) !== official)
+    throw Error('the staged kaiHEN holds two different HENs');
+  // (beside the tree, in the launcher's own private run folder: never sent to the card)
+  const work = await fs.mkdtemp(path.join(path.dirname(stagedRoot), '.nx2flow-hen-'));
+  const replaced = [];
   try {
-    await extract(forkArchive, unpack, null);
-    const fork = path.join(unpack, HEN_CARD_PATH);
+    await extract(forkArchive, path.join(work, 'unpack'), null);
+    const fork = path.join(work, 'unpack', HEN_CARD_PATH);
     await requireRegular(fork, `nx2-flow HEN ${HEN_CARD_PATH}`);
     if (await digest(fork) !== henSha256)
       throw Error('the nx2-flow HEN does not match its pinned SHA-256');
-    const kept = path.join(stagedRoot, `${HEN_CARD_PATH}.official`);
-    await fs.copyFile(target, kept);
-    await fs.copyFile(fork, target);
-    let flatReplaced = false;
-    const flat = path.join(stagedRoot, HEN_FLAT_PATH);
-    try { await requireRegular(flat, 'kaiHEN hen/main'); await fs.copyFile(fork, flat); flatReplaced = true; }
-    catch { /* (a flat release has no sdcard/ tree and no normalizeRelease copy: nothing to do) */ }
-    emit({type: 'log', message:
-      `Using the nx2-flow HEN from ${NX2FLOW.repository} ${NX2FLOW.release}; the official one is kept as ${HEN_CARD_PATH}.official`});
-    return {henSource: 'nx2flow', kept, flatReplaced};
+    const kept = path.join(work, 'official');
+    await io.copyFile(targets[0], kept);
+    if (await digest(kept) !== official) throw Error('the official HEN could not be kept aside');
+    for (const [index, target] of targets.entries()) {
+      const next = path.join(work, `next-${index}`);
+      await io.copyFile(fork, next);
+      if (await digest(next) !== henSha256) throw Error('the nx2-flow HEN was not copied whole');
+      await io.rename(next, target);
+      replaced.push(target);
+    }
+    for (const target of targets)
+      if (await digest(target) !== henSha256) throw Error('the nx2-flow HEN is not where it was put');
+    emit({type: 'log', message: `Using the nx2-flow HEN from ${NX2FLOW.repository} ${NX2FLOW.release}`});
+    return {henSource: 'nx2flow'};
+  } catch (error) {
+    if (!replaced.length) throw error;
+    try {
+      for (const [index, target] of replaced.entries()) {
+        const back = path.join(work, `back-${index}`);
+        await io.copyFile(path.join(work, 'official'), back);
+        if (await digest(back) !== official) throw Error('the official HEN kept aside is not whole');
+        await io.rename(back, target);
+      }
+      for (const target of targets)
+        if (await digest(target) !== official) throw Error('the official HEN is not back in place');
+    } catch (restoreError) {
+      throw stateUnknown(`the nx2-flow HEN failed (${error.message}) and the official HEN could not be put back (${restoreError.message})`, error);
+    }
+    throw error;
   } finally {
-    await fs.rm(unpack, {recursive: true, force: true});
+    // (outside the tree the hosts send, and inside a run folder the launcher removes:
+    //  a folder left here is untidy, not a different card)
+    try { await io.rm(work, {recursive: true, force: true}); } catch { /* see above */ }
   }
 }
 
@@ -143,18 +180,20 @@ async function applyFork(stagedRoot, forkArchive,
 // put it in the staged tree. Returns what applyFork did, or null when the official
 // HEN is used.
 //
-// A failure is not fatal: the official release is staged as it was, and the reason is
-// said. Asking for the fork and silently getting the official HEN would be worse than
-// saying so, because a card that looks right and is not is what this option exists to
-// end.
+// A failure before the tree is changed, or after which the official HEN was put back
+// and checked, stages the official release and says why: asking for the fork and
+// silently getting the official HEN would be worse than saying so. A failure that
+// leaves the tree unknown is thrown, so that the launcher's staging removes it and
+// nothing is sent.
 async function withFork(stagedRoot, cacheRoot, options,
-  {pinnedArchive, extract, requireRegular, emit = () => {}, base, henSha256}) {
+  {pinnedArchive, extract, requireRegular, emit = () => {}, base, henSha256, io}) {
   if (henSourceFrom(options.henSource) !== 'nx2flow') return null;
   try {
     const archive = await pinnedArchive(cacheRoot, forkSpec(), options);
     if (options.abortSignal?.aborted) return null;
-    return await applyFork(stagedRoot, archive, {extract, requireRegular, emit, base, henSha256});
+    return await applyFork(stagedRoot, archive, {extract, requireRegular, emit, base, henSha256, io});
   } catch (error) {
+    if (error.stagedStateUnknown) throw error;
     if (options.abortSignal?.aborted) return null;
     emit({type: 'log', message:
       `Could not use the nx2-flow HEN: ${error.message}. Using the official kaiHEN HEN instead`});
@@ -162,5 +201,5 @@ async function withFork(stagedRoot, cacheRoot, options,
   }
 }
 
-module.exports = {HEN_SOURCE_ENV, HEN_SOURCES, HEN_CARD_PATH, HEN_FLAT_PATH, NX2FLOW,
+module.exports = {HEN_SOURCE_ENV, HEN_SOURCES, HEN_CARD_PATH, HEN_FLAT_PATH, NX2FLOW, FILE_IO,
   henSourceFrom, forkSpec, digest, baseMatches, applyFork, withFork};

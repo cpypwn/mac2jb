@@ -39,7 +39,8 @@ async function regularFile(file, label) {
 
 // A staged release as normalizeRelease leaves it: the sdcard/ tree, and the flat
 // copies the hosts that read the flat paths expect.
-async function staged(root, {ro = BASE_RO, bootstrap = BASE_BOOTSTRAP} = {}) {
+async function staged(parent, {ro = BASE_RO, bootstrap = BASE_BOOTSTRAP} = {}) {
+  const root = path.join(parent, 'tree');
   for (const [name, bytes] of [
     ['sdcard/kaihen/bin/hen/main', OFFICIAL], ['hen/main', OFFICIAL],
     ['sdcard/kaihen/bin/ro/main', ro], ['bootstrap.bin', bootstrap],
@@ -50,6 +51,49 @@ async function staged(root, {ro = BASE_RO, bootstrap = BASE_BOOTSTRAP} = {}) {
     await fs.writeFile(file, bytes);
   }
   return root;
+}
+
+// Every file in a tree, dotfiles too, with its digest: what a host that sends the
+// tree could send.
+async function snapshot(root) {
+  const files = {};
+  const walk = async (dir, prefix) => {
+    for (const entry of await fs.readdir(dir, {withFileTypes: true})) {
+      const child = path.join(dir, entry.name), name = prefix + entry.name;
+      if (entry.isDirectory()) await walk(child, name + '/');
+      else files[name] = digest(await fs.readFile(child));
+    }
+  };
+  await walk(root, '');
+  return files;
+}
+
+// The real file operations, with one call made to fail: `failAt` names the operation
+// and which of its calls fails (1 is the first). `short` makes that copy write only
+// part of the file instead of failing.
+function failingIo(op, failAt, {short = false} = {}) {
+  const calls = {copyFile: 0, rename: 0, rm: 0};
+  const io = {};
+  for (const name of Object.keys(calls)) {
+    io[name] = async (...args) => {
+      if (name === op && ++calls[name] === failAt) {
+        if (short) {
+          const bytes = await fs.readFile(args[0]);
+          await fs.writeFile(args[1], bytes.subarray(0, Math.max(1, bytes.length >> 1)));
+          return;
+        }
+        throw Object.assign(Error(`${name} failed on cue`), {code: 'EIO'});
+      }
+      if (name !== op) calls[name]++;
+      return henSource.FILE_IO[name](...args);
+    };
+  }
+  return io;
+}
+
+function collect() {
+  const lines = [];
+  return {lines, emit: value => lines.push(value.message)};
 }
 
 // The fork asset as extractArchive would unpack it into a destination.
@@ -112,22 +156,23 @@ test('the pinned digests are those of the real asset and the real kaiHEN release
   }
 });
 
-test('the fork replaces the HEN the card gets, and the official one is kept beside it', async t => {
-  const root = await staged(await temporary(t));
+test('the fork replaces the HEN in both layouts, and adds no file to the tree', async t => {
+  const parent = await temporary(t);
+  const root = await staged(parent);
+  const before = await snapshot(root);
   const done = await henSource.applyFork(root, 'fork.zip',
     {extract: forkExtract(), requireRegular: regularFile, ...harness});
-  assert.equal(done.henSource, 'nx2flow');
-  assert.equal(done.flatReplaced, true);
-  // what the ns2jb and Seedsow hosts push, and what the Civ7 host reads
-  assert.deepEqual(await fs.readFile(path.join(root, henSource.HEN_CARD_PATH)), FORK);
-  assert.deepEqual(await fs.readFile(path.join(root, henSource.HEN_FLAT_PATH)), FORK);
-  // the official HEN is still there to put back
-  assert.deepEqual(await fs.readFile(path.join(root, `${henSource.HEN_CARD_PATH}.official`)), OFFICIAL);
-  // and nothing else in the release was touched
-  assert.deepEqual(await fs.readFile(path.join(root, 'sdcard/kaihen/bin/ro/main')), BASE_RO);
-  assert.deepEqual(await fs.readFile(path.join(root, 'sdcard/kaihen/bin/game/main')), Buffer.from('game'));
-  // the unpacked copy is not left in the tree the hosts push
-  await assert.rejects(fs.lstat(path.join(root, '.nx2flow-hen')));
+  assert.deepEqual(done, {henSource: 'nx2flow'});
+  const after = await snapshot(root);
+  // the same files, and only the two HEN copies changed: what the ns2jb and Seedsow
+  // hosts send, and what the Civ7 host reads
+  assert.deepEqual(Object.keys(after).sort(), Object.keys(before).sort());
+  for (const [name, sum] of Object.entries(after)) {
+    const changed = name === henSource.HEN_CARD_PATH || name === henSource.HEN_FLAT_PATH;
+    assert.equal(sum, changed ? FORK_SHA256 : before[name], name);
+  }
+  // and the work folder beside the tree is gone
+  assert.deepEqual((await fs.readdir(parent)).sort(), ['tree']);
 });
 
 test('a staged release whose RO is not the fork\'s base is refused', async t => {
@@ -153,7 +198,6 @@ test('an asset whose HEN is not the pinned one is refused, and the official HEN 
     /does not match its pinned SHA-256/);
   assert.deepEqual(await fs.readFile(path.join(root, henSource.HEN_CARD_PATH)), OFFICIAL);
   assert.deepEqual(await fs.readFile(path.join(root, henSource.HEN_FLAT_PATH)), OFFICIAL);
-  await assert.rejects(fs.lstat(path.join(root, `${henSource.HEN_CARD_PATH}.official`)));
 });
 
 test('the base is held by digest, not by the release\'s name', async t => {
@@ -165,12 +209,83 @@ test('the base is held by digest, not by the release\'s name', async t => {
   assert.equal((await henSource.baseMatches(missing, BASE)).ok, false);
 });
 
-// withFork, as the launchers call it: fetch, check, replace; and say what happened.
+test('a release without the flat copy, or with two different HENs, is refused before anything is written', async t => {
+  const noFlat = await staged(await temporary(t));
+  await fs.rm(path.join(noFlat, henSource.HEN_FLAT_PATH));
+  const before = await snapshot(noFlat);
+  await assert.rejects(henSource.applyFork(noFlat, 'fork.zip',
+    {extract: forkExtract(), requireRegular: regularFile, ...harness}), /Missing kaiHEN hen\/main|ENOENT/);
+  assert.deepEqual(await snapshot(noFlat), before);
+  const twoHens = await staged(await temporary(t));
+  await fs.writeFile(path.join(twoHens, henSource.HEN_FLAT_PATH), 'another HEN');
+  const was = await snapshot(twoHens);
+  await assert.rejects(henSource.applyFork(twoHens, 'fork.zip',
+    {extract: forkExtract(), requireRegular: regularFile, ...harness}), /two different HENs/);
+  assert.deepEqual(await snapshot(twoHens), was);
+});
 
-function collect() {
-  const lines = [];
-  return {lines, emit: value => lines.push(value.message)};
+// Each file operation in turn made to fail, before and after the first HEN is replaced:
+// the tree is always the official release again, whole, and the error is an ordinary
+// one, so the launcher may go on with the official HEN.
+for (const [op, at, what] of [
+  ['copyFile', 1, 'keeping the official HEN aside'],
+  ['copyFile', 2, 'copying the fork for the first layout'],
+  ['rename', 1, 'putting the fork in the first layout'],
+  ['copyFile', 3, 'copying the fork for the second layout'],
+  ['rename', 2, 'putting the fork in the second layout'],
+]) {
+  test(`a failure ${what} leaves the official release, whole`, async t => {
+    const parent = await temporary(t);
+    const root = await staged(parent);
+    const before = await snapshot(root);
+    const error = await henSource.applyFork(root, 'fork.zip',
+      {extract: forkExtract(), requireRegular: regularFile, ...harness, io: failingIo(op, at)})
+      .then(() => null, e => e);
+    assert.ok(error, 'it did not fail');
+    assert.equal(error.stagedStateUnknown, undefined);
+    assert.deepEqual(await snapshot(root), before);
+    assert.deepEqual((await fs.readdir(parent)).sort(), ['tree']);
+  });
 }
+
+test('a copy of the fork that comes out short is caught, and the official release stays whole', async t => {
+  const root = await staged(await temporary(t));
+  const before = await snapshot(root);
+  await assert.rejects(henSource.applyFork(root, 'fork.zip',
+    {extract: forkExtract(), requireRegular: regularFile, ...harness,
+      io: failingIo('copyFile', 3, {short: true})}), /not copied whole/);
+  assert.deepEqual(await snapshot(root), before);
+});
+
+test('when the official HEN cannot be put back, the stage is said to be unknown', async t => {
+  const root = await staged(await temporary(t));
+  // (the second layout fails, and so does putting the first one back)
+  let renames = 0;
+  const io = {...henSource.FILE_IO, rename: async (...args) => {
+    renames++;
+    if (renames >= 2) throw Object.assign(Error('rename failed on cue'), {code: 'EIO'});
+    return henSource.FILE_IO.rename(...args);
+  }};
+  const error = await henSource.applyFork(root, 'fork.zip',
+    {extract: forkExtract(), requireRegular: regularFile, ...harness, io}).then(() => null, e => e);
+  assert.equal(error?.stagedStateUnknown, true);
+  assert.match(error.message, /could not be put back/);
+});
+
+test('a work folder that cannot be removed does not change what was done', async t => {
+  const root = await staged(await temporary(t));
+  const {emit, lines} = collect();
+  const done = await henSource.withFork(root, 'cache', {henSource: 'nx2flow'}, {
+    pinnedArchive: async () => 'fork.zip', extract: forkExtract(), requireRegular: regularFile,
+    emit, ...harness, io: failingIo('rm', 1),
+  });
+  assert.deepEqual(done, {henSource: 'nx2flow'});
+  assert.ok(lines.some(line => /^Using the nx2-flow HEN/.test(line)));
+  assert.ok(!lines.some(line => /official kaiHEN HEN instead/.test(line)));
+  assert.equal((await snapshot(root))[henSource.HEN_CARD_PATH], FORK_SHA256);
+});
+
+// withFork, as the launchers call it: fetch, check, replace; and say what happened.
 
 test('asking for the official HEN leaves the staged release as it is', async t => {
   const root = await staged(await temporary(t));
@@ -234,4 +349,57 @@ test('a stop while the fork is being fetched leaves the official HEN and says no
   assert.equal(done, null);
   assert.deepEqual(lines, []);
   assert.deepEqual(await fs.readFile(path.join(root, henSource.HEN_CARD_PATH)), OFFICIAL);
+});
+
+test('a failure after the first layout was replaced, put back, is the official HEN and said', async t => {
+  const root = await staged(await temporary(t));
+  const before = await snapshot(root);
+  const {emit, lines} = collect();
+  const done = await henSource.withFork(root, 'cache', {henSource: 'nx2flow'}, {
+    pinnedArchive: async () => 'fork.zip', extract: forkExtract(), requireRegular: regularFile,
+    emit, ...harness, io: failingIo('rename', 2),
+  });
+  assert.equal(done, null);
+  assert.ok(lines.some(line => /Using the official kaiHEN HEN instead/.test(line)));
+  assert.deepEqual(await snapshot(root), before);
+});
+
+test('a stage left unknown is thrown, not reported as the official HEN', async t => {
+  const root = await staged(await temporary(t));
+  const {emit, lines} = collect();
+  let renames = 0;
+  const io = {...henSource.FILE_IO, rename: async (...args) => {
+    if (++renames >= 2) throw Object.assign(Error('rename failed on cue'), {code: 'EIO'});
+    return henSource.FILE_IO.rename(...args);
+  }};
+  await assert.rejects(henSource.withFork(root, 'cache', {henSource: 'nx2flow'}, {
+    pinnedArchive: async () => 'fork.zip', extract: forkExtract(), requireRegular: regularFile,
+    emit, ...harness, io,
+  }), error => error.stagedStateUnknown === true);
+  assert.ok(!lines.some(line => /official kaiHEN HEN instead/.test(line)));
+});
+
+// The launchers, end to end on this point: a stage left unknown reaches the launcher's
+// own staging, which removes its run folder, so nothing of it is handed to a host.
+test('a stage left unknown is never handed on: each launcher removes its run folder', async t => {
+  const original = henSource.withFork;
+  henSource.withFork = async () => { throw Object.assign(Error('unknown on cue'), {stagedStateUnknown: true}); };
+  t.after(() => { henSource.withFork = original; });
+  const extract = async (_archive, destination, archiveRoot) => {
+    await fs.mkdir(archiveRoot ? path.join(destination, archiveRoot) : destination, {recursive: true});
+  };
+  const quiet = () => {};
+  const cases = [
+    ['ns2jb (SmileBASIC)', support => require('./ns2jb-launch.cjs').stagePackage(support, 'kaihen.zip',
+      {extract, emit: quiet}), 'ns2jb-runs'],
+    ['Civilization VII', support => require('./launch.cjs').stageArchives(support,
+      {source: 'source.zip', kaihen: 'kaihen.zip'}, {extract, emit: quiet}), 'runs'],
+    ['Seedsow', support => require('../seedsow-kaihen/launch.cjs').stage(support,
+      {source: 'source.zip', kaihen: 'kaihen.zip'}, {extract, emit: quiet, skipSetupGuard: true}), 'runs'],
+  ];
+  for (const [name, stage, runs] of cases) {
+    const support = await temporary(t);
+    await assert.rejects(stage(support), /unknown on cue/, name);
+    assert.deepEqual(await fs.readdir(path.join(support, runs)), [], `${name} left its run folder`);
+  }
 });

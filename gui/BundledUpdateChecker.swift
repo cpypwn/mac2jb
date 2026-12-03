@@ -34,7 +34,7 @@ enum KaiHENChannel: String, CaseIterable, Identifiable {
 /// Which HEN the installers put on the card: kaiHEN's own, or the one from the nx2-flow
 /// fork, which nx2-flow needs to start its games through LayeredFS. The fork is
 /// downloaded from the nx2-flow release that carries it and checked against the
-/// SHA-256 GitHub publishes for it; the official HEN is kept beside it on the card.
+/// SHA-256 GitHub publishes for it, and takes the official HEN's place, nothing more.
 enum KaiHENSource: String, CaseIterable, Identifiable {
     case official
     case nx2flow
@@ -49,7 +49,7 @@ enum KaiHENSource: String, CaseIterable, Identifiable {
         case .official:
             return "The HEN from the kaiHEN release above."
         case .nx2flow:
-            return "The modified HEN from nx2-flow's kaiHEN fork, which nx2-flow needs to start its games through LayeredFS. Downloaded from the nx2-flow release and checked against its published SHA-256; the official HEN is kept beside it on the card. Falls back to the official HEN if it can’t be verified or prepared, and says so."
+            return "The modified HEN from nx2-flow's kaiHEN fork, which nx2-flow needs to start its games through LayeredFS. Downloaded from the nx2-flow release and checked against its published SHA-256. If it can’t be verified or put in place, the official HEN is used and the activity log says why."
         }
     }
 
