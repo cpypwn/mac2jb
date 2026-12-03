@@ -121,6 +121,7 @@ with zipfile.ZipFile(archive) as z:
         'gui/ArtemisHTTPView.swift', 'gui/ArtemisUpdateChecker.swift',
         'scripts/test-artemis-http.sh', 'scripts/test-artemis-http.swift',
         'scripts/test-artemis-update.sh', 'scripts/test-artemis-update.swift',
+        'scripts/test-webkit-staging.sh', 'scripts/test-webkit-staging.swift',
         'integrations/mintbrew-file-explorer', 'integrations/mintnes',
         'scripts/gui-mintbrew.cjs', 'scripts/prepare-mintbrew.cjs',
         'scripts/gui-izlauncher.cjs', 'scripts/gui-civswitch-izlauncher.cjs',
