@@ -69,7 +69,7 @@ test('the HEN source is official unless the fork is asked for by name', () => {
   assert.equal(henSource.henSourceFrom('nx2flow'), 'nx2flow');
 });
 
-test('the fork is pinned to the asset of a release, and the HEN in it', async () => {
+test('the fork is pinned to the asset of a release, and the HEN in it', () => {
   const spec = henSource.forkSpec();
   assert.equal(spec.henSource, 'nx2flow');
   assert.equal(spec.url,
@@ -77,12 +77,18 @@ test('the fork is pinned to the asset of a release, and the HEN in it', async ()
   assert.match(spec.sha256, /^[0-9a-f]{64}$/);
   assert.match(henSource.NX2FLOW.henSha256, /^[0-9a-f]{64}$/);
   assert.ok(spec.maxBytes > 0 && spec.maxBytes <= 64 * 1024 * 1024);
-  // (what the asset is said to hold is what is put on the card: checked against the
-  //  real asset, so that the two pinned digests cannot drift apart unnoticed)
+});
+
+// The pinned digests against the real files, which is the only thing that catches a
+// stale pin. It downloads, so it is not part of a build: run it with
+// MAC2JB_LIVE_ASSETS=1 node --test integrations/kaihen/hen-source.test.cjs
+test('the pinned digests are those of the real asset and the real kaiHEN release',
+  {skip: process.env.MAC2JB_LIVE_ASSETS === '1' ? false : 'set MAC2JB_LIVE_ASSETS=1 to download and check'}, async () => {
+  const spec = henSource.forkSpec();
+  const {execFileSync} = require('node:child_process');
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'mac2jb-hen-asset-'));
   try {
     const file = path.join(root, henSource.NX2FLOW.filename);
-    const {execFileSync} = require('node:child_process');
     execFileSync('/usr/bin/curl', ['-sL', '--max-time', '60', '-o', file, spec.url]);
     assert.equal(await henSource.digest(file), spec.sha256, 'the asset is not the one pinned');
     const unpack = path.join(root, 'unpack');

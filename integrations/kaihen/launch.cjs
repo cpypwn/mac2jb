@@ -309,7 +309,7 @@ async function launch(options) {
         pinnedArchive(cacheRoot, spec, options),
       ]);
       if (options.abortSignal?.aborted) return null;
-      return stageArchives(supportRoot, {source: sourceArchive, kaihen: kaihenArchive}, options);
+      return stageArchives(supportRoot, {source: sourceArchive, kaihen: kaihenArchive}, {...options, emit});
     }, {...options, emit});
   } catch (error) {
     if (!options.abortSignal?.aborted) throw error;

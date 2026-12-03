@@ -169,7 +169,7 @@ async function launch(options) {
     ]);
     if (options.abortSignal?.aborted) return null;
     emit({type: 'preparing', message: 'Preparing Seedsow source and kaiHEN files'});
-    return stage(supportRoot, {source: sourceArchive, kaihen: kaihenArchive}, options);
+    return stage(supportRoot, {source: sourceArchive, kaihen: kaihenArchive}, {...options, emit});
   }, {...options, emit});
   if (!staged) return {stopped: true};
   let child;

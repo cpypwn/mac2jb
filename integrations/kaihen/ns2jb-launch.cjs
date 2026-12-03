@@ -181,7 +181,7 @@ async function launch(options) {
     const archive = await kaihen.pinnedArchive(path.join(supportRoot, 'archives'),
       pin, {...options, emit});
     if (options.abortSignal?.aborted) return null;
-    return stagePackage(supportRoot, archive, options);
+    return stagePackage(supportRoot, archive, {...options, emit});
   }, {...options, emit});
   if (!staged) {
     emit(event('stopped', 'kaiHEN launch stopped before starting'));
