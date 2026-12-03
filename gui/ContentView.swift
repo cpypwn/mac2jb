@@ -1057,10 +1057,10 @@ struct ContentView: View {
                             .foregroundStyle(Mac2jbTheme.muted).textSelection(.enabled)
                             .frame(maxWidth: .infinity, alignment: .leading).padding(12)
                     }
-                    .frame(height: 160)
+                    .frame(height: 140)
                     .background(.black.opacity(0.2), in: RoundedRectangle(cornerRadius: 10))
                     if let logURL = civSwitch.diagnosticLogURL {
-                        Button("Open CivSwitch log") { NSWorkspace.shared.open(logURL) }
+                        Button("Open session log") { NSWorkspace.shared.open(logURL) }
                             .font(.system(size: 11))
                     }
                 }
@@ -1287,7 +1287,7 @@ struct ContentView: View {
                         Text("Close \(kaiHEN.launchPath == .ns2jb ? "SmileBASIC" : "Civilization VII") normally. Hold R when opening a native game. If the game opens, close it and hold R on the next launch for hbmenu.")
                             .font(.system(size: 11)).foregroundStyle(Mac2jbTheme.muted)
                     } else if kaiHEN.isRunning {
-                        Text("Keep \(kaiHEN.launchPath == .ns2jb ? "SmileBASIC" : "Civilization VII") and mac2jb open until this step finishes.")
+                        Text("Keep \(kaiHEN.launchPath == .ns2jb ? "SmileBASIC" : "Civilization VII") and mac2jb open until the session finishes.")
                             .font(.system(size: 11)).foregroundStyle(Mac2jbTheme.muted)
                     }
                     Spacer()
@@ -1351,7 +1351,10 @@ struct ContentView: View {
                 .font(.system(size: 11, weight: .medium))
                 HStack {
                     if seedsowKaiHEN.phase == .complete {
-                        Text("Close Seedsow normally. Hold R when opening a native game; repeat if the first launch opens the game.")
+                        Text("Close Seedsow Lullaby normally. Hold R when opening a native game. If the game opens, close it and hold R on the next launch for hbmenu.")
+                            .font(.system(size: 11)).foregroundStyle(Mac2jbTheme.muted)
+                    } else if seedsowKaiHEN.isRunning {
+                        Text("Keep Seedsow Lullaby and mac2jb open until the session finishes.")
                             .font(.system(size: 11)).foregroundStyle(Mac2jbTheme.muted)
                     }
                     Spacer()
@@ -1378,7 +1381,8 @@ struct ContentView: View {
                         .background(teal.opacity(0.08), in: RoundedRectangle(cornerRadius: 16))
                     VStack(alignment: .leading, spacing: 8) {
                         Text(civKaiHEN.phase == .failed ? "kaiHEN needs attention" :
-                             civKaiHEN.phase == .complete ? "kaiHEN trigger installed" : "Installing kaiHEN…")
+                             civKaiHEN.phase == .complete ? "kaiHEN trigger installed" :
+                             civKaiHEN.phase == .stopping ? "Stopping kaiHEN" : "Jailbreaking…")
                             .font(.system(size: 28, weight: .bold, design: .rounded))
                             .foregroundStyle(ink)
                         Text(civKaiHEN.status)
@@ -1389,14 +1393,9 @@ struct ContentView: View {
                 if civKaiHEN.isRunning {
                     ProgressView(value: civKaiHEN.progressStep).tint(teal)
                 }
-                if civKaiHEN.phase == .complete {
-                    Text("Close Civilization VII normally. On later boots, open it and choose Load Game to run kaiHEN from the saved trigger")
-                        .font(.system(size: 12)).foregroundStyle(Mac2jbTheme.muted)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
                 DisclosureGroup("Session details") {
                     ScrollView {
-                        Text(civKaiHEN.log.isEmpty ? "Activity will appear here" : civKaiHEN.log)
+                        Text(civKaiHEN.log.isEmpty ? "Activity will appear here." : civKaiHEN.log)
                             .font(.system(size: 11, design: .monospaced))
                             .foregroundStyle(Mac2jbTheme.muted)
                             .textSelection(.enabled)
@@ -1412,13 +1411,16 @@ struct ContentView: View {
                 }
                 .font(.system(size: 11, weight: .medium))
                 HStack {
-                    if civKaiHEN.isRunning {
-                        Text("Keep Civilization VII and mac2jb open until this step finishes.")
+                    if civKaiHEN.phase == .complete {
+                        Text("Close Civilization VII normally. On later boots, open it and choose Load Game to run kaiHEN from the saved trigger.")
+                            .font(.system(size: 11)).foregroundStyle(Mac2jbTheme.muted)
+                    } else if civKaiHEN.isRunning {
+                        Text("Keep Civilization VII and mac2jb open until the session finishes.")
                             .font(.system(size: 11)).foregroundStyle(Mac2jbTheme.muted)
                     }
                     Spacer()
                     if civKaiHEN.isRunning {
-                        Button(civKaiHEN.phase == .stopping ? "Stopping…" : "Stop session", role: .destructive) {
+                        Button(civKaiHEN.phase == .stopping ? "Stopping session…" : "Stop session", role: .destructive) {
                             civKaiHEN.stop()
                         }
                         .disabled(civKaiHEN.phase == .stopping)
@@ -1459,11 +1461,12 @@ struct ContentView: View {
                     .foregroundStyle(Mac2jbTheme.muted)
                     .monospacedDigit()
                 HStack {
-                    Text("Keep Civilization VII and mac2jb open until the transfer finishes.")
+                    Text("Keep Civilization VII and mac2jb open until the session finishes.")
                         .font(.system(size: 11)).foregroundStyle(Mac2jbTheme.muted)
                     Spacer()
-                    if civSwitch.canCancel {
-                        Button("Stop session", role: .destructive) { civSwitch.cancel() }
+                    if civSwitch.canCancel || civSwitch.phase == .stopping {
+                        Button(civSwitch.phase == .stopping ? "Stopping session…" : "Stop session", role: .destructive) { civSwitch.cancel() }
+                            .disabled(civSwitch.phase == .stopping)
                     }
                 }
             }
@@ -1948,7 +1951,7 @@ struct ContentView: View {
                     HStack {
                         Text(model.phase == .preparing
                              ? "Preparing bundled tools for \(model.selectedHost.label) and checking this Mac’s USB driver and network."
-                             : "Keep SmileBASIC open until the session finishes.")
+                             : "Keep SmileBASIC and mac2jb open until the session finishes.")
                             .font(.system(size: 11)).foregroundStyle(Mac2jbTheme.muted)
                         Spacer()
                         if !model.isInitialPreparation || model.phase != .preparing {

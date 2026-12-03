@@ -97,7 +97,7 @@ struct SeedsowSemiUntetheredView: View {
                     .disabled(!canStart || model.isRunning ||
                               !CivSwitchFSModel.validIPv4(address) || runtimeRoot == nil)
                 if model.isRunning {
-                    Button("Stop upload") { model.stop() }
+                    Button("Stop upload", role: .destructive) { model.stop() }
                 }
             }
             if !model.status.isEmpty {

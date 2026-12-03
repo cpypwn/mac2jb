@@ -151,7 +151,7 @@ import Combine
                 status = "CivSwitchFS kaiHEN trigger installed"
             }
         } else {
-            let failure = errorMessage ?? "CivSwitchFS kaiHEN stopped before completion. See the session log."
+            let failure = errorMessage ?? "CivSwitchFS kaiHEN stopped before installation completed. See session details."
             fail(failure)
         }
     }
