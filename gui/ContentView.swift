@@ -1266,10 +1266,12 @@ struct ContentView: View {
                             .font(.system(size: 11)).foregroundStyle(Mac2jbTheme.muted)
                     }
                 }
-                Text(kaiHEN.status)
-                    .font(.system(size: 11, design: .monospaced))
-                    .foregroundStyle(Mac2jbTheme.muted)
-                    .monospacedDigit()
+                if kaiHEN.isRunning && kaiHEN.phase != .installed {
+                    Text(kaiHEN.status)
+                        .font(.system(size: 11, design: .monospaced))
+                        .foregroundStyle(Mac2jbTheme.muted)
+                        .monospacedDigit()
+                }
                 DisclosureGroup("Session details") {
                     ScrollView {
                         Text(kaiHEN.log.isEmpty ? "Activity will appear here." : kaiHEN.log)
@@ -1330,11 +1332,11 @@ struct ContentView: View {
                 }
                 if seedsowKaiHEN.isRunning {
                     ProgressView(value: seedsowKaiHEN.progressStep, total: 4).tint(teal)
+                    Text(seedsowKaiHEN.status)
+                        .font(.system(size: 11, design: .monospaced))
+                        .foregroundStyle(Mac2jbTheme.muted)
+                        .monospacedDigit()
                 }
-                Text(seedsowKaiHEN.status)
-                    .font(.system(size: 11, design: .monospaced))
-                    .foregroundStyle(Mac2jbTheme.muted)
-                    .monospacedDigit()
                 DisclosureGroup("Session details") {
                     ScrollView {
                         Text(seedsowKaiHEN.log.isEmpty ? "Activity will appear here." : seedsowKaiHEN.log)
@@ -1395,10 +1397,12 @@ struct ContentView: View {
                 }
                 if civKaiHEN.isRunning {
                     ProgressView(value: civKaiHEN.progressStep).tint(teal)
-                    Text(civKaiHEN.status)
-                        .font(.system(size: 11, design: .monospaced))
-                        .foregroundStyle(Mac2jbTheme.muted)
-                        .monospacedDigit()
+                    if civKaiHEN.operation == .runOnce {
+                        Text(civKaiHEN.status)
+                            .font(.system(size: 11, design: .monospaced))
+                            .foregroundStyle(Mac2jbTheme.muted)
+                            .monospacedDigit()
+                    }
                 }
                 if civKaiHEN.phase == .complete {
                     if civKaiHEN.operation == .install {
