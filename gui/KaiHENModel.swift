@@ -214,6 +214,7 @@ import Combine
                 if launchPath == .ns2jb { startTyping(command, attempt: current) }
             }
         case "progress":
+            guard !installed else { break }
             phase = .running
             advanceProgress(from: message, step: event["step"] as? Int)
         case "installed":
@@ -229,7 +230,7 @@ import Combine
     private func advanceProgress(from message: String?, step: Int?) {
         let detected = step.flatMap { (1...4).contains($0) ? $0 : nil } ??
             message.flatMap(Self.stageNumber)
-        guard let detected, !stopRequested else { return }
+        guard let detected, !stopRequested, !installed else { return }
         progressStep = max(progressStep, Double(detected) - 0.5)
         phase = .running
         if let message { status = message.trimmingCharacters(in: .whitespacesAndNewlines) }

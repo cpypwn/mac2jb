@@ -143,6 +143,22 @@ test('the Civ7 host stages every sdcard file and removes the replaced OunceShell
   assert.match(start, /root-native-file-delete', root: fsRoot, target: '\/switch\/ounceshell\.nro'/);
 });
 
+test('a release without OunceShell still stages', async t => {
+  const f = await fixture(t);
+  const extract = async (_archive, destination, archiveRoot) => {
+    if (archiveRoot) return writeSource(path.join(destination, archiveRoot));
+    for (const name of ['bootstrap.bin', 'licenses/kaiHEN-GPL-2.0.txt', 'sdcard/kaihen/bin/ro/main',
+      'sdcard/kaihen/bin/hen/main', 'sdcard/kaihen/bin/game/main', 'sdcard/hbmenu.nro']) {
+      const file = path.join(destination, name);
+      await fs.mkdir(path.dirname(file), {recursive: true});
+      await fs.writeFile(file, name);
+    }
+  };
+  const staged = await launcher.stageArchives(path.join(f.root, 'support'),
+    {source: path.join(f.root, 'source.zip'), kaihen: path.join(f.root, 'kaihen.zip')}, {extract});
+  assert.ok(layout.isFile(path.join(staged.testship, 'hen/main')));
+});
+
 test('a changed Civ7 host is not run with partial SD staging', async t => {
   const root = await temporary(t);
   await writeSource(root);

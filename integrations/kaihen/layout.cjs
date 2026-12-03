@@ -61,7 +61,7 @@ function normalizeRelease(root) {
 }
 
 function requiredFiles() {
-  return [...ROOT_FILES, ...Object.keys(SDCARD_PROGRAMS)];
+  return [...ROOT_FILES];
 }
 
 module.exports = {detectLayout, normalizeRelease, requiredFiles, isFile};
