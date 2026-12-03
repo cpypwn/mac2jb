@@ -13,7 +13,7 @@ async function until(check){for(let n=0;n<200;n++){if(check())return;await wait(
 async function folder(t){const value=await fs.mkdtemp(path.join(await fs.realpath(os.tmpdir()),'ouncecake-fixture-'));t.after(()=>fs.rm(value,{recursive:true,force:true}));return value;}
 test('real self-test verifies the complete pin and image without a run or native connection',async()=>{
  const result=spawnSync(process.execPath,[path.join(root,'scripts/gui-ouncecake.cjs'),'--self-test'],{encoding:'utf8',timeout:10000});
- assert.equal(result.status,0,result.stderr);assert.equal(JSON.parse(result.stdout).files,36);
+ assert.equal(result.status,0,result.stderr);assert.equal(JSON.parse(result.stdout).files,38);
  assert.equal(JSON.parse(result.stdout).commit,'6dfd7750752f8b6c18f2c40b34fdadc628cd9a6e');
 });
 test('changed bundled code is refused before loading any console interface',async t=>{

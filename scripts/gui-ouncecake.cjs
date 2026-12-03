@@ -4,7 +4,7 @@ process.umask(0o077);
 const fs=require('node:fs/promises'),sync=require('node:fs'),path=require('node:path'),net=require('node:net'),crypto=require('node:crypto');
 const PIN='6dfd7750752f8b6c18f2c40b34fdadc628cd9a6e';
 const UPSTREAM_NATIVE_SHA='857153593a13bc0cc41b3a7da49fdc828067c12dad1ea3e7ea233a78e8d7b1a6';
-const NATIVE_SHA='aa2ca4e1351217dbd8d16940672552632d3275f8d313dc4cc0a75e6af534e525';
+const NATIVE_SHA='28d59816ff9d379576bf7fd5e3097ccaa29ca451f7e49b4617e87a8ea5b39bd7';
 const check=(value,message)=>{if(!value)throw Error(message);};
 const blocked=error=>Boolean(error?.cleanupBlocked||error?.errors?.some(blocked));
 async function verifySnapshot(root){
@@ -20,11 +20,11 @@ async function verifySnapshot(root){
   check(info.isFile()&&!info.isSymbolicLink()&&info.size<=2*1024*1024&&await fs.realpath(file)===file,'Invalid bundled OunceCake source.');
   check(crypto.createHash('sha256').update(await fs.readFile(file)).digest('hex')===match[1],'Changed bundled OunceCake file: '+match[2]);
  }
- check(names.size===36&&names.has('LICENSE')&&names.has('engine/oz-code/native.bin')&&names.has('engine/server.cjs')&&names.has('engine/zip-download.cjs')&&!names.has('engine/ftp.cjs'),'Incomplete OunceCake snapshot.');
+ check(names.size===38&&names.has('LICENSE')&&names.has('engine/oz-code/native.bin')&&names.has('engine/server.cjs')&&names.has('engine/zip-download.cjs')&&!names.has('engine/ftp.cjs'),'Incomplete OunceCake snapshot.');
  const upstream=(await fs.readFile(path.join(root,'packaging/OunceCake-upstream-SHA256SUMS'),'utf8')).trim().split('\n');
  check(upstream.length===35&&upstream.includes(UPSTREAM_NATIVE_SHA+'  engine/oz-code/native.bin'),'Missing pinned OunceCake upstream inventory.');
  const image=await fs.readFile(path.join(vendor,'engine/oz-code/native.bin'));
- check(image.length===16491&&crypto.createHash('sha256').update(image).digest('hex')===NATIVE_SHA,'Changed OunceCake native image.');
+ check(image.length===17423&&crypto.createHash('sha256').update(image).digest('hex')===NATIVE_SHA,'Changed OunceCake native image.');
  return {vendor,image,ready:true,application:'OunceCake',version:'1.0.0',commit:PIN,files:names.size,nativeImageSha256:NATIVE_SHA};
 }
 async function privateJSON(file,run){

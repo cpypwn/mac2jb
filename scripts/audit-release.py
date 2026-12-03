@@ -291,14 +291,14 @@ with zipfile.ZipFile(archive) as z:
             actual = {name for name in names if name.startswith(ounce_prefix) and not name.endswith('/')}
             upstream_manifest = 'mac2jb/packaging/OunceCake-upstream-SHA256SUMS'
             bundled_upstream_manifest = ounce_prefix + 'SHA256SUMS'
-            if (len(expected) != 36 or actual != set(expected) | {bundled_upstream_manifest}
+            if (len(expected) != 38 or actual != set(expected) | {bundled_upstream_manifest}
                     or z.read(bundled_upstream_manifest) != z.read(upstream_manifest)):
                 violations.append('incomplete or unexpected OunceCake source distribution')
             for name, digest in expected.items():
                 if name not in names or hashlib.sha256(z.read(name)).hexdigest() != digest:
                     violations.append('missing or changed OunceCake source: ' + name)
             native = ounce_prefix + 'engine/oz-code/native.bin'
-            if hashlib.sha256(z.read(native)).hexdigest() != 'aa2ca4e1351217dbd8d16940672552632d3275f8d313dc4cc0a75e6af534e525':
+            if hashlib.sha256(z.read(native)).hexdigest() != '28d59816ff9d379576bf7fd5e3097ccaa29ca451f7e49b4617e87a8ea5b39bd7':
                 violations.append('changed pinned OunceCake native image')
             provenance = json.loads(z.read('mac2jb/packaging/OunceCake-provenance.json'))
             if provenance.get('commit') != '6dfd7750752f8b6c18f2c40b34fdadc628cd9a6e' or provenance.get('license') != 'GPLv2':

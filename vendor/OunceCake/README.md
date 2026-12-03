@@ -20,7 +20,7 @@ For a native digital base title:
 node ouncecake.cjs <held-run-directory> 040029A01D3E0000 --base-only --port 8080
 ```
 
-Open the printed HTTP address. `/base/exefs/` contains CodeFS files; `/base/romfs/` contains the RomFS tree. The same paths support read-only WebDAV. `--base-only` omits update and DLC discovery. Without a title ID, the CLI offers title selection.
+Open the printed HTTP address. `/base/program/0/exefs/` contains CodeFS files and `/base/program/0/romfs/` the RomFS tree; other program indexes, control, manual and legal data sit beside them, with updates under `/updates/` and DLC under `/dlc/`. The same paths support read-only WebDAV. For NSO titles, open the title on the console before mounting it. `--base-only` omits update and DLC discovery. Without a title ID, the CLI offers title selection.
 
 ELicense preparation uses the content's FS606 RightsId and installed owner accounts. The rights context stays open throughout serving. No separate registration script or plaintext titlekey is needed. A prior FS206 RomFS read succeeded; complete native-title ExeFS and HTTP serving still require the [manual checks](docs/VALIDATION.md).
 

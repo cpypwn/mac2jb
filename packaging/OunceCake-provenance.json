@@ -1,14 +1,18 @@
 {
   "repository": "https://github.com/Cellenseres/OunceCake",
   "commit": "6dfd7750752f8b6c18f2c40b34fdadc628cd9a6e",
+  "merged": {
+    "repository": "https://github.com/misshexa66/OunceCake",
+    "commit": "ef81b7f3ef4bb8db6d429b6dddd7a476e6b0ce02"
+  },
   "version": "1.0.0",
   "license": "GPLv2",
   "upstreamManifest": "OunceCake-upstream-SHA256SUMS",
   "distributionManifest": "OunceCake-SHA256SUMS",
   "nativeImage": {
     "path": "engine/oz-code/native.bin",
-    "bytes": 16491,
-    "sha256": "aa2ca4e1351217dbd8d16940672552632d3275f8d313dc4cc0a75e6af534e525"
+    "bytes": 17423,
+    "sha256": "28d59816ff9d379576bf7fd5e3097ccaa29ca451f7e49b4617e87a8ea5b39bd7"
   },
   "modifications": [
     {
@@ -45,6 +49,26 @@
       "date": "2026-11-03",
       "file": "engine/mounts.cjs",
       "description": "Report game-card content whose direct mount still requires unavailable rights."
+    },
+    {
+      "date": "2026-12-03",
+      "file": "engine/content.cjs, engine/program.cjs, engine/mounts.cjs, engine/fs-context.cjs, engine/fs.cjs, engine/dlc.cjs, engine/session.cjs, engine/protocol.cjs",
+      "description": "Merge misshexa66/OunceCake ef81b7f (NSO titles, every program index, control, manual and legal data, DLC updates, shared FS sessions, sparse NCAs) while keeping ELicense rights, storage fallback, game-card rights reporting and base-only views."
+    },
+    {
+      "date": "2026-12-03",
+      "file": "engine/oz-code/native.c",
+      "description": "Open filesystems by path and address FS sessions by object ID; open, read and close each chunk under the shared lock. Tar archives are left out in favour of the ZIP endpoint."
+    },
+    {
+      "date": "2026-12-03",
+      "file": "engine/server.cjs",
+      "description": "Write configuration version 2 with 24-byte sources carrying proxy type, program ID and FS object ID."
+    },
+    {
+      "date": "2026-12-03",
+      "file": "engine/firmware.cjs",
+      "description": "Read CodeFS through the shared FS object API."
     }
   ]
 }

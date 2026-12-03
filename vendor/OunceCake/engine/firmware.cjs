@@ -105,7 +105,7 @@ async function openDataIdStorage(attachment, title, storage) {
 /// Walk a CodeFS tree (filesystem handle from `OpenCodeFileSystem`) recursively
 /// and return a flat list of entries.
 async function walkCodeFs(attachment, codeHandle) {
-  const { s, domain, filesystem } = attachment;
+  const { s, fs: gameFs } = attachment;
   const pending = ['/'];
   const entries = [];
 
@@ -114,20 +114,13 @@ async function walkCodeFs(attachment, codeHandle) {
     const mode = Buffer.alloc(4);
     mode.writeUInt32LE(3); // Both files and directories.
 
-    const opened = success(
-      await filesystem.pathMethod(s, codeHandle, 9, dir, mode),
-      'Open firmware CodeFS directory',
-    );
-    const dirHandle = domain.oneHandle(opened);
+    const dirHandle = await gameFs.openPath(codeHandle, 'Open firmware CodeFS directory', 9, mode, dir);
 
     try {
       for (;;) {
-        const reply = success(
-          await s.ipc('Read firmware CodeFS directory', dirHandle, 0, Buffer.alloc(0), {
-            receive: [{ address: s.base + 0x6000, size: 32 * 0x310, mode: 0 }],
-          }),
-          'Read firmware CodeFS directory',
-        );
+        const reply = await gameFs.call(dirHandle, 'Read firmware CodeFS directory', 0, Buffer.alloc(0), {
+          receive: [{ address: s.base + 0x6000, size: 32 * 0x310, mode: 0 }],
+        }, 8);
         const count = Number(reply.data.readBigUInt64LE());
 
         if (!count) break;
@@ -148,7 +141,7 @@ async function walkCodeFs(attachment, codeHandle) {
         }
       }
     } finally {
-      await s.close(dirHandle);
+      await gameFs.close(dirHandle);
     }
   }
 
@@ -157,26 +150,24 @@ async function walkCodeFs(attachment, codeHandle) {
 
 /// Stream a single CodeFS file to disk, returning its SHA-256 hex digest.
 async function streamCodeFile(attachment, codeHandle, mountPath, size, outFile) {
-  const { s, filesystem } = attachment;
-  const opened = success(
-    await filesystem.openFile(s, codeHandle, mountPath),
-    'Open firmware CodeFS file',
-  );
-  const file = opened.handle;
+  const { fs: gameFs } = attachment;
+  const mode = Buffer.alloc(4);
+  mode.writeUInt32LE(1);
+  const file = await gameFs.openPath(codeHandle, 'Open firmware CodeFS file', 8, mode, mountPath);
   const hasher = crypto.createHash('sha256');
   const out = await fs.open(outFile, 'w');
 
   try {
     for (let at = 0; at < size; at += STREAM_CHUNK) {
       const length = Math.min(STREAM_CHUNK, size - at);
-      const chunk = await filesystem.readFile(s, file, at, length);
+      const chunk = await gameFs.read(file, at, length, true);
       hasher.update(chunk);
       await out.write(chunk);
     }
     return hasher.digest('hex');
   } finally {
     await out.close();
-    await s.close(file);
+    await gameFs.close(file);
   }
 }
 
@@ -332,7 +323,7 @@ async function dumpExefs({ attachment, source, title, outputDir, cancel, openCod
     console.log('  ExeFS: ' + files.length + ' files, ' + totalBytes + ' bytes');
     return { runtimeProgramId, files };
   } finally {
-    await s.close(codeHandle);
+    await attachment.fs.close(codeHandle);
   }
 }
 

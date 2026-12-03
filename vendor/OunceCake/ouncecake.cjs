@@ -11,7 +11,7 @@ const { deployServer, readImage } = require('./engine/server.cjs');
 const USAGE = 'Usage: node ouncecake.cjs <run-directory> [title-id] [--port 8080] [--base-only] [--nca [--out dir]]\n' +
               'Use the run dir given by ns2jb (Run folder: <whatever>)\n' +
               'You can also provide a title ID to skip the selection menu and just mount a specific game\n' +
-              '--base-only serves base/exefs and base/romfs without preparing updates or DLC\n' +
+              '--base-only serves the base game without preparing updates or DLC\n' +
               '--nca dumps the raw (encrypted) NCA file(s) to --out instead of serving romfs/exefs\n' +
               '--skip-program omits the Program NCA during --nca export\n';
 

@@ -156,8 +156,8 @@ async function registryReader(a) {
   return { memory, layout };
 }
 
-// your romfs. hand it over.
-async function openProgramRomfs({ attachment: a, title, storage, policy }) {
+// your program content. hand it over.
+async function openProgramContent({ attachment: a, title, storage, policy, manual = false }) {
   const controls = accessControls(policy, title);
   const reader = await registryReader(a);
   // random ID for telling the system "look this very real process that's totally the game wants data"
@@ -181,6 +181,13 @@ async function openProgramRomfs({ attachment: a, title, storage, policy }) {
       ],
     }), 'Register owned temporary program context');
     registered = true;
+    // special handling for game manuals
+    if (manual) {
+      const input = Buffer.alloc(16);
+      input.writeUInt32LE(4);
+      idBytes(title).copy(input, 8);
+      return a.fs.open(await a.fs.root(), 'Open composed game manual', 7, input);
+    }
     return openCurrentProgramRomfs({ attachment: a, reader, owner });
   }, async () => {
     if (!registered) return;
@@ -206,9 +213,9 @@ async function openCurrentProgramRomfs({ attachment: a, reader, owner }) {
 
   try {
     return await withCleanup(async () => {
-      client = await a.domain.openDomain(a.s, 'Owned update program FS');
+      client = await a.fs.program();
 
-      const entry = layout.table + (client.root - 1) * 0x30;
+      const entry = layout.table + (client.objectId - 1) * 0x30;
       const b = await memory.read(entry, 0x30);
       const domain = ptr(b, 0x18);
       const root = ptr(b, 0x20);
@@ -236,30 +243,11 @@ async function openCurrentProgramRomfs({ attachment: a, reader, owner }) {
         await memory.write(field.address, Buffer.from(field.original, 'hex'), u64(owner));
       }
 
-      const reply = await a.domain.send(
-        a.s,
-        'Open composed current-program RomFS',
-        client.handle,
-        a.domain.wire.domain(client.root, 200),
-        { domain: true },
-      );
-
-      if (reply.result) throw resultError('Open composed current-program RomFS', reply.result);
-
-      const copied = await a.domain.send(
-        a.s,
-        'Copy composed program storage',
-        client.handle,
-        a.domain.wire.control(1, u32(reply.objects[0])),
-      );
-
-      if (copied.result) throw resultError('Copy composed program storage', copied.result);
-
-      storage = a.domain.oneHandle(copied);
+      storage = await a.fs.open(client, 'Open composed current-program RomFS', 200);
       return storage;
-    }, () => restoreProgramRoot(memory, owner, fields), () => client && a.s.close(client.handle));
+    }, () => restoreProgramRoot(memory, owner, fields));
   } catch (error) {
-    await cleanup([() => storage && a.s.close(storage)], error);
+    await cleanup([() => storage && a.fs.close(storage)], error);
   }
 }
 
@@ -324,17 +312,14 @@ async function programMapReader(attachment) {
   return { entries };
 }
 
-async function withProgramIndexMap({ attachment: a, title, runtimeProgramId, operation }) {
+async function withProgramIndexMap({ attachment: a, title, runtimeProgramId, programIndex = 0, operation }) {
   const reader = await programMapReader(a);
   const before = await reader.entries();
-  const mapping = { programId: runtimeProgramId, applicationId: title, programIndex: 0, flags: 0 };
   const existing = before.find((row) => row.programId === runtimeProgramId);
-  if (existing) {
-    return withCleanup(operation, async () => {
-    });
-  }
+  if (existing && existing.applicationId === title && existing.programIndex === programIndex) return operation();
+  const mapping = { programId: runtimeProgramId, applicationId: title, programIndex, flags: existing?.flags || 0 };
   // fs 810 counts 0 as a no-op
-  const active = normalized([...before, mapping]);
+  const active = normalized([...before.filter(row => row.programId !== runtimeProgramId), mapping]);
   let attempted = false;
   async function register(rows, label) {
     const bytes = mapBytes(rows);
@@ -358,4 +343,7 @@ async function withProgramIndexMap({ attachment: a, title, runtimeProgramId, ope
   });
 }
 
-module.exports = { openProgramRomfs, withProgramIndexMap };
+const openProgramRomfs = options => openProgramContent(options);
+const openProgramManual = options => openProgramContent({ ...options, manual: true });
+
+module.exports = { openProgramRomfs, openProgramManual, withProgramIndexMap };

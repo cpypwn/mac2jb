@@ -103,22 +103,20 @@ _Static_assert(sizeof(ClientSlot)<=4096, "client slot ABI");
 
 static int io_enter(ServerConfig* c) {
     ServerConfig* owner=c->owner?(ServerConfig*)c->owner:c;
-    while(__atomic_exchange_n(&owner->io_lock,1,__ATOMIC_ACQUIRE)) {
-        if(c->stop)return 0;
-        // we share fs connections. everyone play nice and wait for the system to finish your request
+    while(!c->stop) {
+        if(!__atomic_exchange_n(&owner->io_lock,1,__ATOMIC_ACQUIRE))return 1;
+        // one complete open/read/close at a time, without waiting on a network client
         PollFd delay={-1,0,0};
         c->functions->poll(&delay,1,1);
     }
-    return 1;
+    return 0;
 }
 static void io_leave(ServerConfig* c) {
     ServerConfig* owner=c->owner?(ServerConfig*)c->owner:c;
     __atomic_store_n(&owner->io_lock,0,__ATOMIC_RELEASE);
 }
 static u32 ipc_call(ServerConfig* c,u32 handle) {
-    if(!io_enter(c))return BAD;
-    u32 result=c->functions->ipc(c->ipc_buffer,4096,handle);
-    io_leave(c);return result;
+    return c->functions->ipc(c->ipc_buffer,4096,handle);
 }
 
 static int wait_fd(ServerConfig* c,int fd,short events,int attempts) {
@@ -190,11 +188,15 @@ static int index_valid(Server* s) {
         if(n->type) {
             if(n->mount>=c->source_count)return 0;
             const Source* source=c->sources+n->mount;
-            if(!source->handle||source->kind>2||source->reserved||source->attributes>15||
-                (source->kind!=2&&source->attributes)||n->offset+n->size<n->offset)return 0;
-            if(source->kind!=1&&n->offset+n->size>source->size)return 0;
+            if(!source->handle||source->kind>3||source->reserved||source->padding||source->attributes>15||
+                source->proxy_type>6||(source->kind<2&&(source->attributes||source->proxy_type)))return 0;
+            if(source->kind==0||source->kind==2) {
+                if(n->offset+n->size<n->offset||n->offset+n->size>source->size)return 0;
+            }
             if(source->kind&&(!string_valid(s,n->source_path,0x300)||
-                s->strings[n->source_path]!=(source->kind==1?'/':'@')))return 0;
+                s->strings[n->source_path]!=(source->kind==2?'@':'/')))return 0;
+            if(source->kind==3&&(n->offset>0xffffffffULL||!string_valid(s,(u32)n->offset,0x300)||
+                s->strings[n->offset]!='@'))return 0;
         }
     }
     return 1;
@@ -428,68 +430,110 @@ static int send_generated(Client* p,const char* status,const char* type,u32 id,i
 }
 
 // put together the fs ipc requests for downloads
-static void packet(ServerConfig* c,u32 command,const void* input,u32 bytes,u8* output,u32 count) {
-    u32* p=(u32*)c->ipc_buffer;memset(p,0,256);p[0]=4|(count?1u<<24:0);p[1]=(32+bytes+3)/4;
+static FsObject source_object(const Source* source) {return (FsObject){source->handle,source->object_id};}
+static void packet(ServerConfig* c,FsObject object,u32 command,const void* input,u32 bytes,u8* output,u32 count) {
+    u32* p=(u32*)c->ipc_buffer;memset(p,0,256);p[0]=4|(count?1u<<24:0);p[1]=(32+bytes+3)/4+(object.object_id?4:0);
     u32 at=16;
     if(count) {u64 a=(u64)output;p[2]=count;p[3]=(u32)a;p[4]=1u|((u32)(a>>36)<<2)|((u32)((a>>32)&15)<<28);at=32;}
+    if(object.object_id) {*(u32*)(c->ipc_buffer+at)=1|((16+bytes)<<16);*(u32*)(c->ipc_buffer+at+4)=object.object_id;at+=16;}
     *(u32*)((u8*)p+at)=0x49434653;*(u32*)((u8*)p+at+8)=command;memcpy((u8*)p+at+16,input,bytes);
 }
-static u8* response(ServerConfig* c,u32* moved) {
-    u32* p=(u32*)c->ipc_buffer;u32 at=2;*moved=0;
+static u8* response(ServerConfig* c,FsObject parent,u32 data_bytes,FsObject* child) {
+    u32* p=(u32*)c->ipc_buffer;u32 at=2,moved=0,objects=0;*child=(FsObject){0};
     if(p[1]>>31) {
         u32 special=p[at++],copies=(special>>1)&15,moves=(special>>5)&15;
         if(special&1)at+=2;
-        if(copies||moves>1)return 0;
-        if(moves)*moved=p[at++];
+        if(copies||moves>1||(parent.object_id&&moves))return 0;
+        if(moves)moved=p[at++];
     }
     at+=((p[0]>>16)&15)*2+(((p[0]>>20)&15)+((p[0]>>24)&15)+((p[0]>>28)&15))*3;at=(at+3)&~3u;
+    if(parent.object_id) {if(at+4>64)return 0;objects=p[at];at+=4;}
     if(at+4>64||p[at]!=0x4f434653)return 0;
     if(p[at+2]) {c->native_result=p[at+2];return 0;}
+    if(at*4+16+data_bytes+(u64)objects*4>256||objects>1)return 0;
+    if(objects) {
+        u32 id=*(u32*)((u8*)(p+at+4)+data_bytes);if(!id)return 0;
+        *child=(FsObject){parent.handle,id};
+    } else if(moved)*child=(FsObject){moved,0};
     return (u8*)(p+at+4);
 }
-static u32 open_source(Server* s,const Node* n) {
-    ServerConfig* c=s->c;const char* filename=s->strings+n->source_path;u8* name=c->ipc_buffer+4096;
-    const Source* source=c->sources+n->mount;
-    u64 bytes=length(filename);if(bytes>0x300)return 0;memset(name,0,0x301);memcpy(name,filename,bytes);
-    u32 input[2]={source->kind==1?1:source->attributes,6};
-    packet(c,source->kind==1?8:206,input,source->kind==1?4:8,0,0);u32* p=(u32*)c->ipc_buffer;u64 a=(u64)name;
+static u32 close_object(ServerConfig* c,FsObject object) {
+    if(!object.object_id)return c->functions->close_handle(object.handle);
+    u32* p=(u32*)c->ipc_buffer;memset(p,0,256);p[0]=4;p[1]=8;p[4]=2;p[5]=object.object_id;
+    return ipc_call(c,object.handle);
+}
+static FsObject open_path(ServerConfig* c,FsObject parent,u32 command,const void* input,u32 input_bytes,const char* filename) {
+    u8* name=c->ipc_buffer+4096;
+    u64 bytes=length(filename);if(bytes>0x300)return (FsObject){0};memset(name,0,0x301);memcpy(name,filename,bytes);
+    packet(c,parent,command,input,input_bytes,0,0);u32* p=(u32*)c->ipc_buffer;u64 a=(u64)name;
     p[0]=4|1u<<16;p[2]=(0x301u<<16)|((u32)((a>>36)&7)<<6)|((u32)((a>>32)&15)<<12);p[3]=(u32)a;
-    c->native_result=ipc_call(c,source->handle);if(c->native_result)return 0;
-    u32 handle;if(!response(c,&handle)||!handle)return 0;
+    c->native_result=ipc_call(c,parent.handle);if(c->native_result)return (FsObject){0};
+    FsObject object;if(!response(c,parent,0,&object))return (FsObject){0};
+    return object;
+}
+static FsObject open_source(Server* s,const Node* n) {
+    ServerConfig* c=s->c;const Source* source=c->sources+n->mount;
+    FsObject parent=source_object(source);
+    if(source->kind==3) {
+        u64 input[2]={source->attributes|((u64)source->proxy_type<<32),source->program_id};
+        parent=open_path(c,parent,10,input,16,s->strings+n->offset);
+        if(!parent.handle)return (FsObject){0};
+    }
+    u32 input[2]={source->kind==2?source->attributes:1,source->proxy_type};
+    FsObject object=open_path(c,parent,source->kind==2?206:8,input,source->kind==2?8:4,s->strings+n->source_path);
+    if(source->kind==3)close_object(c,parent);
+    if(!object.handle)return object;
     if(source->kind==2) {
-        packet(c,4,0,0,0,0);c->native_result=ipc_call(c,handle);
-        u32 moved=0;u8* out=c->native_result?0:response(c,&moved);
-        if(!out||moved||*(u64*)out!=source->size) {
-            if(moved)c->functions->close_handle(moved);
-            c->functions->close_handle(handle);return 0;
+        packet(c,object,4,0,0,0,0);c->native_result=ipc_call(c,object.handle);
+        FsObject child={0};u8* out=c->native_result?0:response(c,object,8,&child);
+        if(!out||child.handle||*(u64*)out!=source->size) {
+            if(child.handle)close_object(c,child);
+            close_object(c,object);return (FsObject){0};
         }
     }
-    return handle;
+    return object;
 }
-static int read_storage(Server* s,u32 handle,int file,u64 offset,u32 count) {
+static int read_storage(Server* s,FsObject object,int file,u64 offset,u32 count) {
     ServerConfig* c=s->c;u64 input[3]={file?0:offset,file?offset:count,count};
-    packet(c,0,input,file?24:16,c->data,count);
-    c->native_result=ipc_call(c,handle);if(c->native_result)return 0;
-    u32 moved;u8* out=response(c,&moved);if(!out||moved)return 0;
+    packet(c,object,0,input,file?24:16,c->data,count);
+    c->native_result=ipc_call(c,object.handle);if(c->native_result)return 0;
+    FsObject child;u8* out=response(c,object,file?8:0,&child);if(!out||child.handle)return 0;
     if(file&&*(u64*)out!=count)return 0;
     return 1;
 }
+static int read_source(Server* s,const Node* n,u64 offset,u32 count) {
+    ServerConfig* c=s->c;const Source* source=c->sources+n->mount;
+    if(!io_enter(c))return 0;
+    FsObject object=source->kind?open_source(s,n):source_object(source);
+    int ok=object.handle&&read_storage(s,object,source->kind==1||source->kind==3,offset,count);
+    if(source->kind&&object.handle&&close_object(c,object))ok=0;
+    io_leave(c);return ok;
+}
+static int source_available(Server* s,const Node* n) {
+    ServerConfig* c=s->c;const Source* source=c->sources+n->mount;
+    if(!source->kind)return 1;
+    if(!io_enter(c))return 0;
+    FsObject object=open_source(s,n);
+    int ok=object.handle&&!close_object(c,object);
+    io_leave(c);return ok;
+}
 
 /// Send bytes [start, end) of a file node. Storage reads go through the per-slot block cache.
-static int stream_file(Client* p,const Node* n,u32 handle,u64 start,u64 end) {
+static int stream_file(Client* p,const Node* n,u64 start,u64 end) {
     Server* s=p->server;ServerConfig* c=s->c;const Source* source=c->sources+n->mount;
     int ok=1;u64 offset=start;
-    if(source->kind)s->cache_source=NONE;
+    if(source->kind==1||source->kind==3)s->cache_source=NONE;
     while(ok&&offset<end&&!c->stop) {
         u64 count,inside=0;
-        if(source->kind==1) {
+        if(source->kind==1||source->kind==3) {
             count=minimum(end-offset,c->data_bytes);
-            ok=read_storage(s,handle,1,offset,(u32)count);
+            ok=read_source(s,n,offset,(u32)count);
         } else {
             u64 at=n->offset+offset,block=(at/c->data_bytes)*c->data_bytes;
             if(s->cache_source!=n->mount||s->cache_offset!=block) {
+                s->cache_source=NONE;
                 count=minimum(source->size-block,c->data_bytes);
-                ok=read_storage(s,handle,0,block,(u32)count);if(!ok)break;
+                ok=read_source(s,n,block,(u32)count);if(!ok)break;
                 s->cache_source=n->mount;s->cache_offset=block;s->cache_bytes=count;
             }
             inside=at-s->cache_offset;count=minimum(s->cache_bytes-inside,end-offset);
@@ -548,11 +592,9 @@ static int serve_file(Client* p,u32 id,Range range) {
     if(!t.ok)return 0;
     const char* status=range.present&&n->size?"206 Partial Content":"200 OK";
     if(p->head)return send_head(p,status,"application/octet-stream",end-start,extra);
-    u32 handle=source->kind?open_source(s,n):source->handle;
-    if(!handle)return send_status(p,"500 Source file could not be opened",0);
-    int ok=send_head(p,status,"application/octet-stream",end-start,extra)&&stream_file(p,n,handle,start,end);
-    if(source->kind&&c->functions->close_handle(handle))ok=0;
-    if(source->kind)s->cache_source=NONE;
+    if(!source_available(s,n))return send_status(p,"500 Source file could not be opened",0);
+    int ok=send_head(p,status,"application/octet-stream",end-start,extra)&&stream_file(p,n,start,end);
+    if(source->kind==1||source->kind==3)s->cache_source=NONE;
     if(ok)c->files++;
     return ok;
 }
@@ -736,7 +778,7 @@ static void discover_address(ServerConfig* c) {
  */
 void* server_main(void* configuration) {
     ServerConfig* c=configuration;
-    if(!c||c->magic!=CFG_MAGIC||c->version!=1)return (void*)(u64)BAD;
+    if(!c||c->magic!=CFG_MAGIC||c->version!=2)return (void*)(u64)BAD;
     Server s;memset(&s,0,sizeof(s));s.c=c;s.cache_source=NONE;c->state=0;c->result=BAD;c->phase=0;
     if(!c->functions||!c->ipc_buffer||!c->data||c->data_bytes<4096||c->data_bytes>0x400000||
         !c->port||c->port>65535||!c->slots||!c->reserved||c->reserved>SERVER_MAX_CLIENTS||
