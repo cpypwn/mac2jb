@@ -72,15 +72,7 @@
     "packaging/OunceCake-SHA256SUMS",
     "packaging/OunceCake-upstream-SHA256SUMS",
     "packaging/OunceCake-Civ7-SHA256SUMS",
-    "scripts/install-driver.sh",
-    "packaging/ArtemisLauncher-v2.json",
-    "packaging/ArtemisLauncher-nora1.json",
-    "packaging/ArtemisLauncher-bundles.json",
-    "packaging/ArtemisLauncher-upstream-saves.json",
-    "packaging/ArtemisLauncher-seedsow-full.json",
-    "packaging/SeedsowEditorPro-v0.4.0.json",
-    "packaging/GravCirc-v1.1.json",
-    "packaging/GravCirc-v1.1-SHA256SUMS"
+    "scripts/install-driver.sh"
   ],
   "requiredPaths": [
     "node",
@@ -210,35 +202,11 @@
     "vendor/ns2jb/run.cjs",
     "assets/bootstrap.bas",
     "source/LICENSE",
-    "packaging/runtime-files.json",
-    "packaging/ArtemisLauncher-v2.json",
-    "packaging/ArtemisLauncher-nora1.json",
-    "packaging/ArtemisLauncher-bundles.json",
-    "packaging/ArtemisLauncher-upstream-saves.json",
-    "packaging/ArtemisLauncher-seedsow-full.json",
-    "packaging/SeedsowEditorPro-v0.4.0.json",
-    "packaging/GravCirc-v1.1.json",
-    "packaging/GravCirc-v1.1-SHA256SUMS",
-    "integrations/artemis/seedsowhax-v2-mac2jb.zip",
-    "integrations/artemis/norahax-v2-mac2jb.zip",
-    "integrations/artemis/hamihax-v2-mac2jb.zip",
-    "integrations/artemis/norahax-nora1-mac2jb.zip",
-    "integrations/balatro-rce/balatro-switch-rce-1.1.0.zip",
-    "integrations/balatro-rce/balatro-cpypwn-showcase.zip",
-    "integrations/gravcirc-rce/GC-v1.1.zip",
-    "vendor/ns2-savekit/Seedsow-Lua-Editor-Save.zip"
+    "packaging/runtime-files.json"
   ],
   "testRequiredPaths": [
     "integrations/kaihen/launch.cjs",
     "integrations/gravcirc-fs/lovera1n.cjs",
-    "integrations/balatro-fs/probe-readonly.cjs",
-    "integrations/artemis/seedsowhax-v2-mac2jb.zip",
-    "integrations/artemis/norahax-v2-mac2jb.zip",
-    "integrations/artemis/hamihax-v2-mac2jb.zip",
-    "integrations/artemis/norahax-nora1-mac2jb.zip",
-    "integrations/balatro-rce/balatro-switch-rce-1.1.0.zip",
-    "integrations/balatro-rce/balatro-cpypwn-showcase.zip",
-    "integrations/gravcirc-rce/GC-v1.1.zip",
-    "vendor/ns2-savekit/Seedsow-Lua-Editor-Save.zip"
+    "integrations/balatro-fs/probe-readonly.cjs"
   ]
 }

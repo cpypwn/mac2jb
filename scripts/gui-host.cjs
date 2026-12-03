@@ -434,7 +434,7 @@ async function main(args = process.argv.slice(2)) {
   if (args[0] === 'host' && args.length === 4 && args[2] === '--post-run-options' &&
       args[3] === '--seedsow-save') {
     if (!selectedProfile(root).supportsSaveKit)
-      throw Error('Seedsow save installation requires a SaveKit-capable host.');
+      throw Error('SaveKit tools require a SaveKit-capable host.');
     return require('./gui-session.cjs').main({root, address: args[1], emit, lines,
       verifiedResult, seedsowSave: true, savekitTools: true, stageTimeoutMinutes});
   }

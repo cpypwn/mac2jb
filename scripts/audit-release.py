@@ -132,6 +132,18 @@ with zipfile.ZipFile(archive) as z:
         'packaging/IZMYSH-legacy-provenance.json',
         'packaging/IZMYSH-legacy-SHA256SUMS',
         'packaging/IZCIVSwitch-izlauncher-save.json',
+        'scripts/gui-savekit.cjs', 'scripts/test-gui-savekit.cjs',
+        'scripts/build-artemis-bundles.cjs', 'scripts/build-seedsow-full-showcase.cjs',
+        'scripts/seedsow-full-save.cjs',
+        'integrations/artemis', 'integrations/balatro-rce', 'integrations/gravcirc-rce',
+        'integrations/seedsow-editor-pro', 'integrations/seedsow-lua',
+        'packaging/ArtemisLauncher-v1.json', 'packaging/ArtemisLauncher-v2.json',
+        'packaging/ArtemisLauncher-nora1.json', 'packaging/ArtemisLauncher-bundles.json',
+        'packaging/ArtemisLauncher-upstream-saves.json', 'packaging/ArtemisLauncher-seedsow-full.json',
+        'packaging/SeedsowEditorPro-v0.4.0.json',
+        'packaging/GravCirc-v1.1.json', 'packaging/GravCirc-v1.1-SHA256SUMS',
+        'vendor/ns2-savekit/Seedsow-Lua-Editor-Save.zip', 'vendor/ns2-savekit/EDITOR-LICENSE',
+        'vendor/ns2-savekit/EDITOR-THIRD-PARTY-NOTICES.md',
     )
     for name in names:
         relative = name.removeprefix('mac2jb/').rstrip('/')
@@ -143,15 +155,9 @@ with zipfile.ZipFile(archive) as z:
     except (KeyError, ValueError, TypeError):
         test_build = False
     if not test_build:
-        allowed_save_packages = {
-            'mac2jb/integrations/balatro-rce/balatro-cpypwn-showcase.zip',
-            'mac2jb/integrations/gravcirc-rce/GC-v1.1-cpypwn-showcase.zip',
-        }
         for name in names:
-            if name not in allowed_save_packages and ('cpypwn' in name.lower() or 'showcase' in name.lower()) and name.startswith('mac2jb/integrations/'):
+            if ('cpypwn' in name.lower() or 'showcase' in name.lower()) and name.startswith('mac2jb/integrations/'):
                 violations.append('personal showcase in public source: ' + name)
-            if name == 'mac2jb/scripts/build-seedsow-full-showcase.cjs':
-                violations.append('personal showcase builder in public source')
     def audit_inventory(label, manifest, prefix, manifest_sha256, count, exact=True):
         try:
             data = z.read(manifest)

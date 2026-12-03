@@ -34,7 +34,7 @@ enum SessionRunMode: String, CaseIterable, Identifiable {
         case .bootstrapOnly: return "Type the selected host’s bootstrap into the editor, then save it under that host’s program name."
         case .exploitOnly: return "Run the exploit and finish after verification."
         case .heldRPC: return "Run the exploit, hold RPC and choose what to open."
-        case .seedsowSave: return "Run the exploit, hold RPC, then choose homebrew or an Artemis launcher save."
+        case .seedsowSave: return "Run the exploit, hold RPC, then choose homebrew or save data tools."
         case .savekitTools: return "Run the exploit and open read, backup and write tools for game saves."
         case .systemCodeDump: return "Run the exploit, save system code, then finish."
         case .commandsOnly: return "Type selected commands without starting a host."

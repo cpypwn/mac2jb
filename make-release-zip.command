@@ -140,7 +140,18 @@ for removed in \
     integrations/gravcirc-rce/send-showcase.py \
     packaging/IZ2S-Platform-provenance.json packaging/IZ2S-Platform-SHA256SUMS \
     packaging/IZMYSH-legacy-provenance.json packaging/IZMYSH-legacy-SHA256SUMS \
-    packaging/IZCIVSwitch-izlauncher-save.json
+    packaging/IZCIVSwitch-izlauncher-save.json \
+    scripts/gui-savekit.cjs scripts/test-gui-savekit.cjs \
+    scripts/build-artemis-bundles.cjs scripts/seedsow-full-save.cjs \
+    integrations/artemis integrations/balatro-rce integrations/gravcirc-rce \
+    integrations/seedsow-editor-pro \
+    packaging/ArtemisLauncher-v1.json packaging/ArtemisLauncher-v2.json \
+    packaging/ArtemisLauncher-nora1.json packaging/ArtemisLauncher-bundles.json \
+    packaging/ArtemisLauncher-upstream-saves.json packaging/ArtemisLauncher-seedsow-full.json \
+    packaging/SeedsowEditorPro-v0.4.0.json \
+    packaging/GravCirc-v1.1.json packaging/GravCirc-v1.1-SHA256SUMS \
+    vendor/ns2-savekit/Seedsow-Lua-Editor-Save.zip vendor/ns2-savekit/EDITOR-LICENSE \
+    vendor/ns2-savekit/EDITOR-THIRD-PARTY-NOTICES.md
 do
     rm -rf "$TMP/mac2jb/$removed"
 done

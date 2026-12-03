@@ -42,46 +42,9 @@ enum HomebrewAppID: Equatable {
     }
 }
 
-enum ArtemisSaveGame: String {
-    case seedsow, nora, nora1, hamidashi, balatro, gravcirc
-
-    var title: String {
-        switch self {
-        case .seedsow: return "Seedsow Lullaby"
-        case .nora: return "Nora Princess 2"
-        case .nora1: return "Nora, Princess and Stray Cat HD"
-        case .hamidashi: return "Hamidashi Creative"
-        case .balatro: return "Balatro"
-        case .gravcirc: return "Gravity Circuit"
-        }
-    }
-
-    var launcher: String {
-        switch self {
-        case .seedsow: return "seedsowhax"
-        case .nora: return "nora2hax"
-        case .nora1: return "norahax"
-        case .hamidashi: return "hamihax"
-        case .balatro: return "Balatro"
-        case .gravcirc: return "Gravity Circuit RCE"
-        }
-    }
-}
-
-enum SeedsowEdition: String {
-    case demo, full
-
-    var title: String { self == .full ? "full game" : "demo" }
-}
-
-enum BalatroSaveVariant: String {
-    case upstream, showcase
-}
-
 private struct GUIEvent: Decodable {
     let type: String
     let action: String?
-    let game: String?
     let message: String?
     let kind: String?
     let path: String?
@@ -113,7 +76,6 @@ private struct GUIEvent: Decodable {
     let profileId: String?
     let users: [String]?
     let backupPath: String?
-    let files: Int?
     let bytes: Int?
     let titles: [String]?
     let names: [String: String]?
@@ -157,34 +119,6 @@ private struct GUIEvent: Decodable {
     @Published private(set) var lastSuccessfulController: String?
     @Published private(set) var runMode: SessionRunMode = .heldRPC
     @Published private(set) var activeRunMode: SessionRunMode = .heldRPC
-    @Published private(set) var seedsowUsers: [String] = []
-    @Published var selectedSeedsowUser = ""
-    @Published private(set) var seedsowBackupFolder: URL?
-    @Published private(set) var seedsowInstallStarted = false
-    @Published private(set) var seedsowInstallCompleted = false
-    @Published private(set) var seedsowInstallSkipped = false
-    @Published private(set) var seedsowSkipMessage = ""
-    @Published private(set) var seedsowCustomSource = false
-    @Published private(set) var activeSaveGame: ArtemisSaveGame?
-    @Published private(set) var activeBalatroVariant: BalatroSaveVariant?
-    private var legacySeedsowInstall = false
-    private var seedsowEditorPro = false
-    private var activeSeedsowEdition: SeedsowEdition = .demo
-    var installingSeedsowEditorSave: Bool { legacySeedsowInstall }
-    var installingSeedsowEditorPro: Bool { legacySeedsowInstall && seedsowEditorPro }
-    var activeSaveTitle: String {
-        guard let activeSaveGame else { return "Seedsow Lullaby" }
-        return activeSaveGame == .seedsow && !legacySeedsowInstall
-            ? "Seedsow Lullaby \(activeSeedsowEdition.title)" : activeSaveGame.title
-    }
-    private var saveInstallName: String {
-        if legacySeedsowInstall { return seedsowEditorPro ? "Seedsow Lua Editor Pro" : "Seedsow Lua Editor" }
-        if activeSaveGame == .balatro {
-            return activeBalatroVariant == .showcase ? "Balatro cpypwn showcase" : "Balatro RCE"
-        }
-        if activeSaveGame == .seedsow { return "seedsowhax (\(activeSeedsowEdition.title))" }
-        return activeSaveGame?.launcher ?? "Artemis launcher"
-    }
     @Published private(set) var savekitBusy = false
     @Published private(set) var savekitSessionBlocked = false
     @Published private(set) var savekitSaveOperationUsed = false
@@ -377,7 +311,7 @@ private struct GUIEvent: Decodable {
 
     var isBusy: Bool {
         phase == .commandsSent && hasLiveWorkers || [.preparing, .bootstrap, .savingBootstrap, .hostStarting, .rpcAttaching, .commands, .waitingForConsole,
-         .rpcHeld, .dumpingFirmware, .installingSave, .rpcFinishing, .launchingHomebrew, .homebrewRunning, .homebrewStopped,
+         .rpcHeld, .dumpingFirmware, .rpcFinishing, .launchingHomebrew, .homebrewRunning, .homebrewStopped,
          .keyboardConnecting, .keyboardForwarding].contains(phase)
     }
 
@@ -491,7 +425,7 @@ private struct GUIEvent: Decodable {
         hostProcess?.isRunning == true && hostInput != nil && runFolder != nil &&
         !savekitBusy && !savekitSessionBlocked && !savekitReturnBlocked &&
         (!savekitSaveOperationUsed || savekitChoiceFinished) &&
-        (!seedsowInstallStarted || seedsowInstallCompleted) && !savekitChoicePending &&
+        !savekitChoicePending &&
         (!savekitChoiceStarted || savekitChoiceFinished) && !sdBusy && !sdRunning
     }
     var canStopCurrentHomebrew: Bool {
@@ -512,7 +446,7 @@ private struct GUIEvent: Decodable {
     var saveKitToolsAvailableInRun: Bool {
         activeRunMode == .savekitTools ||
         activeRunMode == .hostOnlyHeld && activeHost.supportsSaveKit ||
-        activeRunMode == .seedsowSave && (seedsowInstallCompleted || savekitChoiceStarted) ||
+        activeRunMode == .seedsowSave && savekitChoiceStarted ||
         isAttachedFilesystemFS
     }
     var canUseSaveKitTools: Bool {
@@ -526,35 +460,19 @@ private struct GUIEvent: Decodable {
         !savekitReturnPending && !savekitReturnBlocked && canUseSaveKitTools
     }
     var canOpenAnotherSave: Bool { canUseSaveKitTools && !savekitReturnBlocked }
-    var canInstallSeedsowSave: Bool {
-        !savekitSessionBlocked && !savekitReturnBlocked &&
-        (activeRunMode == .seedsowSave || activeRunMode == .hostOnlyHeld && activeHost.supportsSaveKit ||
-         isAttachedFilesystemFS) &&
-        phase == .rpcHeld && postRun.heldConfirmed &&
-        !seedsowInstallStarted && !savekitChoicePending &&
-        (!savekitChoiceStarted || savekitChoiceFinished) &&
-        !postRun.homebrewAttempted && pendingHomebrewAction == nil &&
-        !savekitBusy && !sdBusy && !sdRunning &&
-        hostProcess?.isRunning == true && hostInput != nil && runFolder != nil
-    }
-    var canInstallArtemisSave: Bool { canInstallSeedsowSave }
-    var canInstallSeedsowTargetSave: Bool { canInstallSeedsowSave && !isAttachedArtemisFS }
-    var canInstallBalatroSave: Bool { canInstallSeedsowSave }
-    var canInstallGravCircSave: Bool { canInstallSeedsowSave }
     var canStartSaveKit: Bool {
         !savekitSessionBlocked && !savekitReturnBlocked &&
         (activeRunMode == .seedsowSave || activeRunMode == .hostOnlyHeld && activeHost.supportsSaveKit ||
          isAttachedFilesystemFS) &&
         phase == .rpcHeld && postRun.heldConfirmed &&
         !savekitChoicePending && (!savekitChoiceStarted || savekitChoiceFinished) &&
-        !seedsowInstallStarted &&
         !postRun.homebrewAttempted && pendingHomebrewAction == nil &&
         !savekitBusy && !sdBusy && !sdRunning &&
         hostProcess?.isRunning == true && hostInput != nil && runFolder != nil
     }
     var canStartSDBrowser: Bool {
         !savekitSessionBlocked && !savekitReturnBlocked && phase == .rpcHeld && postRun.heldConfirmed && !isAttachedRPCSession &&
-        !postRun.homebrewAttempted && !postRun.dumpInProgress && !seedsowInstallStarted &&
+        !postRun.homebrewAttempted && !postRun.dumpInProgress &&
         !savekitChoicePending && !savekitChoiceStarted && pendingHomebrewAction == nil &&
         !savekitBusy && !savekitSaveOperationUsed && !sdBusy && !sdRunning &&
         Self.isIPv4(sdConsoleAddress) && hostProcess?.isRunning == true &&
@@ -569,8 +487,7 @@ private struct GUIEvent: Decodable {
         canLaunchHomebrew && OunceCakeSession.validConsoleAddress(ounceCakeConsoleAddress) != nil
     }
     var canReturnToStart: Bool {
-        ([.verified, .commandsSent, .rpcDetached].contains(phase) ||
-         phase == .failed && seedsowInstallStarted) && !hasLiveWorkers && !driverSetupRunning
+        [.verified, .commandsSent, .rpcDetached].contains(phase) && !hasLiveWorkers && !driverSetupRunning
     }
 
     func returnToStart() {
@@ -579,8 +496,6 @@ private struct GUIEvent: Decodable {
         phase = .ready; status = "Ready for a fresh session"
         detail = isAttachedRPCSession ? "The original host still owns the RPC session. Choose your next action." : "Restart the console before another exploit attempt, then choose your next run mode."
         progress = nil; progressLabel = ""; error = nil
-        seedsowInstallStarted = false
-        seedsowUsers = []
     }
 
     func selectRunMode(_ mode: SessionRunMode) {
@@ -768,11 +683,6 @@ private struct GUIEvent: Decodable {
         acquisitionLog = "Waiting for acquisition.log"
         exploitLogRefreshDate = .distantPast
         postRun = PostRunSessionState(); rpcCommand = ""; hostStartCommand = ""; rpcStatus = ""; dumpFolder = nil
-        seedsowUsers = []; selectedSeedsowUser = ""; seedsowBackupFolder = nil
-        seedsowInstallStarted = false; seedsowInstallCompleted = false
-        seedsowInstallSkipped = false; seedsowSkipMessage = ""; seedsowCustomSource = false
-        activeSaveGame = nil; activeBalatroVariant = nil; legacySeedsowInstall = false
-        seedsowEditorPro = false; activeSeedsowEdition = .demo
         savekitBusy = false; savekitSessionBlocked = false; savekitSaveOperationUsed = false; savekitPendingOperation = false
         savekitMessage = "Waiting for verified held RPC"
         savekitAccounts = []; savekitTitles = []; savekitTitleNames = [:]
@@ -1229,98 +1139,6 @@ private struct GUIEvent: Decodable {
         progress = nil; progressLabel = "Preparing the system-code dump"
     }
 
-    func installSeedsowSave(source: URL? = nil, pro: Bool = false) {
-        guard canInstallSeedsowTargetSave else { return }
-        guard !pro || source == nil else { return }
-        if let source {
-            guard source.isFileURL, source.path.hasPrefix("/"),
-                  source.path.utf8.count <= 4096,
-                  !source.path.contains("\n"), !source.path.contains("\r"),
-                  !source.path.contains("\0") else { return }
-        }
-        var control: [String: Any] = ["action": "install-seedsow-save"]
-        if let source { control["sourcePath"] = source.path }
-        if pro { control["variant"] = "pro" }
-        guard sendHostControl(control) else { return }
-        seedsowInstallStarted = true
-        seedsowInstallCompleted = false
-        seedsowInstallSkipped = false
-        seedsowBackupFolder = nil
-        seedsowUsers = []
-        seedsowCustomSource = source != nil
-        activeSaveGame = .seedsow
-        activeBalatroVariant = nil
-        legacySeedsowInstall = true
-        seedsowEditorPro = pro
-        activeSeedsowEdition = .demo
-        phase = .installingSave
-        status = pro ? "Preparing the Seedsow Lua Editor Pro save" : "Preparing the Seedsow Lua Editor save"
-        detail = "Keep the demo fully closed and \(attachedFilesystemGameName) open. The original save will be backed up before it is changed."
-        progress = nil; progressLabel = "Checking the selected save"
-    }
-
-    func installArtemisSave(game: ArtemisSaveGame, seedsowEdition: SeedsowEdition = .demo) {
-        guard [ArtemisSaveGame.seedsow, .nora, .nora1, .hamidashi].contains(game),
-              canInstallArtemisSave, game != .seedsow || !isAttachedArtemisFS else { return }
-        var control: [String: Any] = ["action": "install-artemis-save", "game": game.rawValue]
-        if game == .seedsow { control["variant"] = seedsowEdition.rawValue }
-        guard sendHostControl(control) else { return }
-        activeSaveGame = game
-        activeBalatroVariant = nil
-        legacySeedsowInstall = false
-        seedsowEditorPro = false
-        activeSeedsowEdition = game == .seedsow ? seedsowEdition : .demo
-        seedsowInstallStarted = true
-        seedsowInstallCompleted = false
-        seedsowInstallSkipped = false
-        seedsowBackupFolder = nil
-        seedsowUsers = []
-        seedsowCustomSource = false
-        seedsowSkipMessage = ""
-        phase = .installingSave
-        status = "Preparing the \(saveInstallName) save"
-        detail = "Keep the \(activeSaveTitle) fully closed and \(attachedFilesystemGameName) open. The original save will be backed up before it is changed."
-        progress = nil; progressLabel = "Checking the upstream launcher save"
-    }
-
-    func installBalatroSave(variant: BalatroSaveVariant) {
-        guard canInstallBalatroSave,
-              sendHostControl(["action": "install-balatro-save", "variant": variant.rawValue]) else { return }
-        activeSaveGame = .balatro
-        activeBalatroVariant = variant
-        legacySeedsowInstall = false
-        seedsowInstallStarted = true
-        seedsowInstallCompleted = false
-        seedsowInstallSkipped = false
-        seedsowBackupFolder = nil
-        seedsowUsers = []
-        seedsowCustomSource = false
-        seedsowSkipMessage = ""
-        phase = .installingSave
-        status = variant == .showcase ? "Preparing the Balatro cpypwn showcase" : "Preparing the Balatro RCE save"
-        detail = "Keep Balatro fully closed and \(attachedFilesystemGameName) open. The current save will be backed up before it is changed."
-        progress = nil; progressLabel = "Checking the bundled Balatro save"
-    }
-
-    func installGravCircSave() {
-        guard canInstallGravCircSave,
-              sendHostControl(["action": "install-gravcirc-save"]) else { return }
-        activeSaveGame = .gravcirc
-        activeBalatroVariant = nil
-        legacySeedsowInstall = false
-        seedsowInstallStarted = true
-        seedsowInstallCompleted = false
-        seedsowInstallSkipped = false
-        seedsowBackupFolder = nil
-        seedsowUsers = []
-        seedsowCustomSource = false
-        seedsowSkipMessage = ""
-        phase = .installingSave
-        status = "Preparing the Gravity Circuit save"
-        detail = "Keep Gravity Circuit closed and \(attachedFilesystemGameName) open. The current save will be backed up before it is changed."
-        progress = nil; progressLabel = "Checking the bundled Gravity Circuit save"
-    }
-
     func startSaveKit() {
         guard canStartSaveKit, sendHostControl(["action": "start-savekit"]) else { return }
         savekitChoicePending = true
@@ -1349,20 +1167,6 @@ private struct GUIEvent: Decodable {
 
     func openSDBrowser() {
         if let sdBrowserURL, sdRunning { NSWorkspace.shared.open(sdBrowserURL) }
-    }
-
-    func selectSeedsowUser() {
-        guard activeRunMode == .seedsowSave || activeRunMode == .hostOnlyHeld || isAttachedFilesystemFS,
-              phase == .installingSave,
-              seedsowUsers.contains(selectedSeedsowUser),
-              sendHostControl(["action": "select-seedsow-user", "uid": selectedSeedsowUser]) else { return }
-        seedsowUsers = []
-        status = "Backing up the \(activeSaveGame?.title ?? "Seedsow Lullaby") save"
-        progressLabel = "Saving a verified copy before writing"
-    }
-
-    func revealSeedsowBackup() {
-        if let seedsowBackupFolder { NSWorkspace.shared.open(seedsowBackupFolder) }
     }
 
     func runSaveKitTool(_ request: [String: Any]) {
@@ -1488,20 +1292,6 @@ private struct GUIEvent: Decodable {
                 host.lastPathComponent.range(of: "^ns2-savekit-host-[A-Za-z0-9]{6}$", options: .regularExpression) != nil,
               host.deletingLastPathComponent() == selected.appendingPathComponent("vendor") else { return nil }
         return run
-    }
-
-    private func matchesSaveInstall(_ event: GUIEvent) -> Bool {
-        guard let game = activeSaveGame else { return false }
-        return legacySeedsowInstall ? event.game == nil : event.game == game.rawValue
-    }
-
-    private func saveInstallBackup(_ event: GUIEvent) -> URL? {
-        guard matchesSaveInstall(event), let game = activeSaveGame,
-              let backup = sessionURL(event.backupPath) else { return nil }
-        let marker = legacySeedsowInstall ? "/seedsow-backups/demo-" :
-            game == .balatro ? "/balatro-backups/" :
-            game == .gravcirc ? "/gravcirc-backups/" : "/artemis-backups/\(game.rawValue)-"
-        return backup.path.contains(marker) ? backup : nil
     }
 
     private static func canonicalSessionURL(_ path: String) -> URL {
@@ -1791,92 +1581,12 @@ private struct GUIEvent: Decodable {
             if saveKitToolsAvailableInRun { savekitMessage = "RPC ready for save data tools" }
             if activeRunMode == .seedsowSave {
                 status = "Choose what to open"
-                detail = "RPC is held. Open a launcher or install a bundled game save. Close the selected game before installing its save."
+                detail = "RPC is held. Open a launcher or the save data tools."
                 progress = nil; progressLabel = "RPC verified · choose the next step"
             } else if activeRunMode == .heldRPC {
                 status = "Choose what to open"
                 detail = "RPC is held. Choose an available app."
             }
-        case "savekit-progress":
-            guard role == "host", activeRunMode == .seedsowSave || activeRunMode == .hostOnlyHeld || isAttachedFilesystemFS,
-                  seedsowInstallStarted, matchesSaveInstall(event),
-                  phase == .installingSave, let message = event.message,
-                  let stage = event.stage, ["checking", "finding", "backup", "writing"].contains(stage) else { return }
-            status = message; progressLabel = message
-        case "savekit-choose-user":
-            guard role == "host", activeRunMode == .seedsowSave || activeRunMode == .hostOnlyHeld || isAttachedFilesystemFS,
-                  phase == .installingSave, matchesSaveInstall(event),
-                  let users = event.users, (2...8).contains(users.count),
-                  Set(users).count == users.count,
-                  users.allSatisfy({ $0.range(of: "^[a-f0-9]{32}$", options: .regularExpression) != nil }) else { return }
-            seedsowUsers = users; selectedSeedsowUser = users[0]
-            status = "Choose a \(activeSaveTitle) save"
-            detail = "Select the console user whose save should be backed up and updated."
-            progressLabel = "Waiting for your account selection"
-        case "savekit-backup":
-            guard role == "host", activeRunMode == .seedsowSave || activeRunMode == .hostOnlyHeld || isAttachedFilesystemFS,
-                  phase == .installingSave,
-                  let backup = saveInstallBackup(event) else { return }
-            seedsowBackupFolder = backup
-            progressLabel = "Original save backed up"
-        case "savekit-complete":
-            guard role == "host", activeRunMode == .seedsowSave || activeRunMode == .hostOnlyHeld || isAttachedFilesystemFS,
-                  phase == .installingSave,
-                  let files = event.files, (1...500).contains(files),
-                  let backup = saveInstallBackup(event) else { return }
-            seedsowBackupFolder = backup; seedsowInstallCompleted = true
-            status = "\(saveInstallName) save files verified"
-            detail = "Finishing the save installation before returning to your options."
-            progress = 1; progressLabel = "\(files) written files verified"
-        case "savekit-skipped":
-            guard role == "host", activeRunMode == .seedsowSave || activeRunMode == .hostOnlyHeld || isAttachedFilesystemFS,
-                  phase == .installingSave,
-                  let files = event.files, (1...2048).contains(files),
-                  let backup = saveInstallBackup(event) else { return }
-            seedsowBackupFolder = backup; seedsowInstallCompleted = true
-            seedsowInstallSkipped = true; seedsowSkipMessage = event.message ?? "Existing save files were preserved."
-            status = "\(saveInstallName) save unchanged"
-            detail = seedsowSkipMessage
-            progress = 1; progressLabel = "\(files) existing files backed up and verified"
-        case "savekit-ready":
-            guard role == "host", activeRunMode == .seedsowSave || activeRunMode == .hostOnlyHeld || isAttachedFilesystemFS,
-                  seedsowInstallCompleted, matchesSaveInstall(event), phase == .installingSave,
-                  postRun.stage == .held else { return }
-            phase = .rpcHeld
-            savekitSessionBlocked = false
-            seedsowInstallStarted = false
-            let launcher = saveInstallName
-            status = seedsowInstallSkipped ? "\(launcher) save unchanged · RPC held" : "\(launcher) save ready · RPC held"
-            detail = (seedsowInstallSkipped ? seedsowSkipMessage + " " : "The save write was verified. ") +
-                "RPC remains open. Choose a homebrew app or back up another game's save below before finishing the session."
-            savekitMessage = "List titles and accounts, then choose a save to back up"
-            progressLabel = seedsowInstallSkipped ? "Original save verified · RPC held" : "Save write verified · RPC held"
-        case "savekit-failed":
-            guard role == "host", activeRunMode == .seedsowSave || activeRunMode == .hostOnlyHeld || isAttachedFilesystemFS,
-                  matchesSaveInstall(event) else { return }
-            if let backup = saveInstallBackup(event) { seedsowBackupFolder = backup }
-            seedsowUsers = []
-            seedsowInstallStarted = false
-            savekitSessionBlocked = true
-            phase = .rpcHeld
-            status = "\(saveInstallName) save installation needs attention"
-            detail = event.message ?? "The save installation stopped. Keep the backup and finish this held session before another save attempt."
-            error = detail
-            progress = nil
-            progressLabel = "RPC held · finish this session"
-        case "savekit-recoverable":
-            guard role == "host", activeRunMode == .seedsowSave || activeRunMode == .hostOnlyHeld || isAttachedFilesystemFS,
-                  phase == .installingSave, seedsowInstallStarted,
-                  matchesSaveInstall(event) else { return }
-            seedsowInstallStarted = false
-            savekitSessionBlocked = false
-            seedsowUsers = []
-            selectedSeedsowUser = ""
-            phase = .rpcHeld
-            status = "Could not prepare \(saveInstallName)"
-            detail = event.message ?? "The upstream save could not be prepared. RPC remains open."
-            progress = nil
-            progressLabel = "RPC verified · choose another option"
         case "savekit-tool-progress":
             guard role == "host", saveKitToolsAvailableInRun,
                   let message = event.message, message.utf8.count <= 512 else { return }
@@ -2104,14 +1814,6 @@ private struct GUIEvent: Decodable {
                 savekitMessage = event.message ?? "SaveKit could not return to homebrew"
                 return
             }
-            if role == "host", ["install-seedsow-save", "install-artemis-save", "install-balatro-save", "install-gravcirc-save"].contains(event.action ?? "") {
-                seedsowInstallStarted = false
-                phase = .rpcHeld
-                status = "Choose what to open"
-                detail = event.message ?? "The launcher save install could not start"
-                progressLabel = "RPC verified · choose the next step"
-                return
-            }
             if role == "host", ["start-sd-browser", "stop-sd-browser"].contains(event.action ?? "") {
                 sdBusy = false
                 sdMessage = event.message ?? "The SD browser action was rejected"
@@ -2316,21 +2018,6 @@ private struct GUIEvent: Decodable {
                 status = "Modloader installed"
                 detail = "Close SmileBASIC without restarting the Switch, then launch the game."
                 progressLabel = "Modloader handoff and RPC cleanup verified"
-            } else if activeRunMode == .seedsowSave && seedsowInstallCompleted {
-                let game = activeSaveGame ?? .seedsow
-                status = seedsowInstallSkipped ? "\(activeSaveTitle) save unchanged" :
-                    legacySeedsowInstall ? "\(saveInstallName) save ready" :
-                    game == .balatro || game == .gravcirc ? "\(saveInstallName) save ready" : "\(saveInstallName) ready"
-                detail = seedsowInstallSkipped
-                    ? seedsowSkipMessage + " RPC cleanup was verified."
-                    : legacySeedsowInstall
-                      ? "Close SmileBASIC, then open the Seedsow Lullaby demo and load the installed Lua editor save."
-                      : game == .balatro
-                        ? "Close SmileBASIC, then open Balatro to load the installed save."
-                        : game == .gravcirc
-                        ? "Close SmileBASIC, then open Gravity Circuit to load the installed save."
-                        : "Close SmileBASIC, then open the \(activeSaveTitle) and load its Artemis launcher save."
-                progressLabel = seedsowInstallSkipped ? "Original save backup and RPC cleanup verified" : "Save write and RPC cleanup verified"
             } else {
                 status = "FS execution verified"
                 detail = "The host verified execution, restored the original instructions, and cleaned up scratch space. Restart the console when finished."

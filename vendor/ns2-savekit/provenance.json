@@ -4,14 +4,6 @@
     "revision": "9d8ba7ff49e2544a8a4fe575a2f05cea90749218",
     "license": "MIT"
   },
-  "editor": {
-    "repository": "https://github.com/DialingSpoon527/seedsow-lua-editor",
-    "release": "v0.1.3",
-    "asset": "Seedsow-Lua-Editor-Save.zip",
-    "sha256": "e13f095a920831d7e8ce170d96e12b033531d97491d9d0666e253fb6d4073b34",
-    "installableFiles": 273,
-    "license": "0BSD"
-  },
   "kurumuzIpc": {
     "originalSha256": "a29650186333a7bc6b3e5ef69a5d1a48dc9c8a471325616994a8a77739304412",
     "patchedSha256": "2b29b3ecb10cf79fa7f445dd887aff3bf2280604efcf33acd19fab5ba4c68d84"

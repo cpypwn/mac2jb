@@ -10,7 +10,6 @@ const {validSavekitToolEvent, validLocalFTPURL} = require('./gui-session.cjs');
 const applications = Object.freeze({
   'launch-ouncecake': ['ouncecake', 'scripts/gui-ouncecake.cjs']
 });
-const artemisGames = new Set(['seedsow', 'nora', 'nora1', 'hamidashi']);
 function availableHomebrew(root, application) {
   const marker = path.join(root, 'packaging/runtime-homebrew.json');
   if (!fs.existsSync(marker)) return true;
@@ -80,7 +79,6 @@ async function main(options = {}) {
   let awaitingGame = false, gameTitles = new Set(), monitor, stopTimer;
   let savekitSelected = false, savekitClaimed = false, savekitBusy = false;
   let modloaderBusy = false, modloaderStarted = false, modloaderReady = false;
-  let savekitTask, savekitChild, savekitStage, savekitUsers = new Set();
   let toolBusy = false, toolTask, toolChild;
   let resolveDone;
   const done = new Promise(resolve => {resolveDone = resolve;});
@@ -120,7 +118,7 @@ async function main(options = {}) {
   function finish(reason = 'Detaching from the held session.') {
     if (finishing) return finishTask || done;
     const releaseIdleSaveKit = savekitClaimed && !savekitBusy && !toolBusy &&
-      !savekitChild && !toolChild;
+      !toolChild;
     finishing = true; ready = false; clearInterval(monitor);
     preparationAbort.abort();
     if (!child && !dumpChild && !modloaderChild && !releaseIdleSaveKit) context?.abortVerification?.();
@@ -129,12 +127,10 @@ async function main(options = {}) {
       await attachmentTask?.catch(() => {});
       stopHomebrew();
       stopDump();
-      if (savekitChild) signal(savekitChild, 'SIGTERM', false);
       if (toolChild) signal(toolChild, 'SIGTERM', false);
       await homebrewTask?.catch(() => {});
       await dumpTask?.catch(() => {});
       await modloaderTask?.catch(() => {});
-      await savekitTask?.catch(() => {});
       await toolTask?.catch(() => {});
       if (releaseIdleSaveKit && !sourceLost && !cleanupBlocked && !failure) {
         try {await releaseSaveKit();}
@@ -445,110 +441,6 @@ async function main(options = {}) {
       savekitClaimed = false;
     } finally {claiming = false;}
   }
-  async function installSave(command) {
-    savekitBusy = true; savekitStage = 'checking'; savekitUsers = new Set();
-    const game = command.action === 'install-artemis-save' ? command.game :
-      command.action === 'install-balatro-save' ? 'balatro' :
-      command.action === 'install-gravcirc-save' ? 'gravcirc' : undefined;
-    let completed = false, skipped = false, backupPath, reportedFailure;
-    try {
-      await claimSaveKit();
-      const args = [path.join(root, 'scripts/gui-savekit.cjs'), context.directory,
-        ...(command.action === 'install-balatro-save' ? ['--balatro', command.variant] :
-          command.action === 'install-gravcirc-save' ? ['--gravcirc'] :
-          command.action === 'install-artemis-save' ? ['--artemis', game,
-            ...(game === 'seedsow' && command.variant === 'full' ? ['full'] : [])] :
-          command.variant === 'pro' ? ['--editor-pro'] : command.sourcePath ? [command.sourcePath] : [])];
-      savekitChild = spawn(process.execPath, args, {cwd:root, detached:true,
-        stdio:['pipe','pipe','pipe'], env:{...process.env, MAC2JB_ATTACHED_RUN_MANIFEST:context.manifestPath}});
-      const helper = savekitChild;
-      const outcomeTask = new Promise(resolve => {
-        helper.once('error', error => resolve({error}));
-        helper.once('close', (code, signal) => resolve({code, signal}));
-      });
-      helper.stdin.on('error', error => {
-        if (error.code !== 'EPIPE') reportedFailure = 'Could not select the console account.';
-      });
-      const observe = line => {
-        if (!line.startsWith('MAC2JB_SAVEKIT ')) {safeEmit('log', {message:line}); return;}
-        let event;
-        try {event = JSON.parse(line.slice('MAC2JB_SAVEKIT '.length));} catch {}
-        if (!event || !['progress','choose-user','backup','complete','skipped','failed'].includes(event.type) ||
-            typeof event.message !== 'string' || Buffer.byteLength(event.message) > 512 ||
-            /[\x00-\x1f\x7f]/.test(event.message) || game && event.game !== game) {
-          reportedFailure = 'The save worker returned invalid progress.';
-          signal(helper, 'SIGTERM', false); return;
-        }
-        if (event.type === 'progress') {
-          savekitStage = event.stage;
-          safeEmit('savekit-progress', {game, stage:event.stage, message:event.message});
-        } else if (event.type === 'choose-user') {
-          if (!Array.isArray(event.users) || event.users.length < 2 || event.users.length > 8 ||
-              event.users.some(uid => typeof uid !== 'string' || !/^[a-f0-9]{32}$/.test(uid)) ||
-              new Set(event.users).size !== event.users.length) {
-            reportedFailure = 'The save worker returned an invalid account list.';
-            signal(helper, 'SIGTERM', false); return;
-          }
-          savekitUsers = new Set(event.users);
-          savekitStage = 'choose-user';
-          safeEmit('savekit-choose-user', {game, users:event.users, message:event.message});
-        } else if (['backup','complete','skipped'].includes(event.type)) {
-          const backupRoot = path.join(root, game === 'balatro' ? 'balatro-backups' :
-            game === 'gravcirc' ? 'gravcirc-backups' : game ? 'artemis-backups' : 'seedsow-backups');
-          if (typeof event.backupPath !== 'string' ||
-              !path.resolve(event.backupPath).startsWith(backupRoot+path.sep) ||
-              game && !path.basename(event.backupPath).startsWith(game+'-')) {
-            reportedFailure = 'The save worker reported an invalid backup path.';
-            signal(helper, 'SIGTERM', false); return;
-          }
-          backupPath = event.backupPath;
-          if (event.type !== 'backup') {
-            if (!Number.isSafeInteger(event.files) || event.files < 1 || event.files >
-                (event.type === 'skipped' ? 2048 : 500)) {
-              reportedFailure = 'The save worker reported an invalid file count.';
-              signal(helper, 'SIGTERM', false); return;
-            }
-            completed = true; skipped = event.type === 'skipped';
-            helper.stdin.end();
-          }
-          safeEmit('savekit-'+event.type, {game, backupPath, files:event.files, message:event.message});
-        } else {
-          reportedFailure = event.message;
-          if (event.reason === 'save-absent' || event.reason === 'save-preflight' ||
-              event.reason === 'save-unchanged') reportedFailure = {recoverable:event.message};
-          else safeEmit('savekit-failed', {game, backupPath:event.backupPath, message:event.message});
-        }
-      };
-      lines(helper.stdout, observe, 1024*1024);
-      lines(helper.stderr, observe, 1024*1024);
-      const outcome = await outcomeTask;
-      savekitChild = undefined;
-      if (finishing || closed) return;
-      if (!outcome.error && outcome.code === 0 && !outcome.signal && completed && !reportedFailure) {
-        await releaseSaveKit();
-        safeEmit('savekit-ready', {game, message:skipped ?
-          'Existing save preserved. Choose another option in this held session.' :
-          'Save installed and verified. Choose another option in this held session.'});
-        return;
-      }
-      if (!outcome.error && !outcome.signal && outcome.code === 1 &&
-          reportedFailure?.recoverable && ['checking','backup','writing'].includes(savekitStage)) {
-        try {
-          await releaseSaveKit();
-          safeEmit('savekit-recoverable', {game, backupPath, message:reportedFailure.recoverable});
-          return;
-        } catch {}
-      }
-      fail(typeof reportedFailure === 'string' ? reportedFailure :
-        'Save installation did not finish. Keep its backup and restart the console.', true);
-      safeEmit('savekit-failed', {game, backupPath, message:failure});
-    } catch (error) {
-      fail('Save installation failed: '+error.message, Boolean(savekitChild));
-      safeEmit('savekit-failed', {game, backupPath, message:failure});
-    } finally {
-      savekitBusy = false; savekitStage = undefined; savekitUsers.clear(); savekitChild = undefined;
-    }
-  }
   async function runSaveKitTool(value, rawRequest) {
     toolBusy = true;
     let completed, failureEvent, invalid = false;
@@ -658,7 +550,7 @@ async function main(options = {}) {
       return;
     }
     if (command.action === 'finish-savekit') {
-      if (!savekitSelected || savekitBusy || toolBusy || savekitChild || toolChild || cleanupBlocked || failure) {
+      if (!savekitSelected || savekitBusy || toolBusy || toolChild || cleanupBlocked || failure) {
         safeEmit('action-rejected', {action:command.action,
           message:'Wait for SaveKit to finish before returning to homebrew.'}); return;
       }
@@ -671,49 +563,6 @@ async function main(options = {}) {
         fail('Could not leave SaveKit safely: '+error.message, true);
         safeEmit('savekit-tool-failed', {message:failure});
       } finally {savekitBusy = false;}
-      return;
-    }
-    if (command.action === 'select-seedsow-user') {
-      if (!savekitChild?.stdin?.writable || !savekitUsers.has(command.uid) ||
-          savekitStage !== 'choose-user') {
-        safeEmit('action-rejected', {action:command.action,
-          message:'Choose an account from the current save installation.'}); return;
-      }
-      savekitUsers.clear();
-      savekitChild.stdin.end(JSON.stringify({uid:command.uid})+'\n');
-      return;
-    }
-    if (['install-seedsow-save','install-artemis-save','install-balatro-save','install-gravcirc-save'].includes(command.action)) {
-      if (!['civswitch-fs','artemis-seedsow'].includes(context.profileId) || savekitSelected || savekitBusy || toolBusy ||
-          launchAttempted || child || dumpBusy || dumpTask || claiming || cleanupBlocked || failure) {
-        safeEmit('action-rejected', {action:command.action,
-          message:'Save installation needs a free, verified filesystem session.'}); return;
-      }
-      if (command.action === 'install-artemis-save' &&
-          (!artemisGames.has(command.game) || command.sourcePath !== undefined ||
-           command.variant !== undefined && !(command.game === 'seedsow' &&
-           ['demo','full'].includes(command.variant)))) {
-        safeEmit('action-rejected', {action:command.action, message:'Choose a supported Artemis save.'}); return;
-      }
-      if (command.action === 'install-seedsow-save' &&
-          (command.variant !== undefined && command.variant !== 'pro' ||
-           command.variant === 'pro' && command.sourcePath !== undefined || command.game !== undefined)) {
-        safeEmit('action-rejected', {action:command.action, message:'Choose a Seedsow editor save.'}); return;
-      }
-      if (command.action === 'install-balatro-save' &&
-          (!['upstream','showcase'].includes(command.variant) || command.sourcePath !== undefined)) {
-        safeEmit('action-rejected', {action:command.action, message:'Choose a supported Balatro save.'}); return;
-      }
-      if (command.action === 'install-gravcirc-save' &&
-          (command.sourcePath !== undefined || command.game !== undefined || command.variant !== undefined)) {
-        safeEmit('action-rejected', {action:command.action, message:'The Gravity Circuit save is bundled.'}); return;
-      }
-      if (command.sourcePath !== undefined &&
-          (typeof command.sourcePath !== 'string' || !path.isAbsolute(command.sourcePath) ||
-           command.sourcePath.length > 4096 || /[\x00\r\n]/.test(command.sourcePath))) {
-        safeEmit('action-rejected', {action:command.action, message:'Choose a local Seedsow editor ZIP or folder.'}); return;
-      }
-      savekitTask = installSave(command);
       return;
     }
     if (command.action === 'savekit-tool') {

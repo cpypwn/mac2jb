@@ -12,12 +12,6 @@ const homebrewScripts = Object.freeze({
   ouncecake: 'scripts/gui-ouncecake.cjs'
 });
 const nativeCleanupApps = new Set(['ouncecake']);
-const artemisGameNames = Object.freeze({
-  seedsow: 'Seedsow Lullaby',
-  nora: 'Nora Princess 2',
-  nora1: 'Nora, Princess and Stray Cat HD',
-  hamidashi: 'Hamidashi Creative'
-});
 
 function availableHomebrew(root, application) {
   const marker = path.join(root, 'packaging/runtime-homebrew.json');
@@ -185,10 +179,7 @@ async function main({root, address, emit, lines, verifiedResult, input = process
   let finishTimer, helperTimer, dumpTask, dumpBusy = false, statusBusy = false;
   let rpcHeldConfirmed = false, homebrewAttempted = false, homebrewChild, homebrewTask;
   let modloaderChild, modloaderTask, modloaderBusy = false, modloaderStarted = false, modloaderReady = false;
-  let savekitChild, savekitTask, savekitBusy = false, savekitCompleted = false, savekitSkipped = false, savekitStage;
-  let savekitCustom = false, savekitGame, savekitVariant,
-    savekitSelected = false, savekitFinishedForHomebrew = false;
-  let savekitUsers = new Set();
+  let savekitSelected = false, savekitFinishedForHomebrew = false;
   let toolChild, toolTask, toolBusy = false, toolAction, savekitSaveTouched = false;
   let savekitToolFailed = false;
   let homebrewRunning = false, homebrewSettled = false, homebrewStopTimer, homebrewFailurePublished = false;
@@ -223,7 +214,6 @@ async function main({root, address, emit, lines, verifiedResult, input = process
   function finish(reason = 'Finishing the session.') {
     if (closed || finishing) return;
     finishing = true;
-    if (savekitChild && savekitStage !== 'writing') signalGroup(savekitChild, 'SIGTERM');
     if (toolChild && !['write', 'delete'].includes(toolAction)) signalGroup(toolChild, 'SIGTERM');
     if (statusBusy) fail('The RPC status check was interrupted. Restart the console before another attempt.');
     if (helper) {
@@ -251,8 +241,7 @@ async function main({root, address, emit, lines, verifiedResult, input = process
         }, graceMs);
         finishTimer.unref();
       };
-      if (savekitChild) savekitTask.finally(releaseRunner);
-      else if (toolChild) toolTask.finally(releaseRunner);
+      if (toolChild) toolTask.finally(releaseRunner);
       else if (homebrewChild) {stopHomebrew(); homebrewTask.finally(releaseRunner);}
       else if (modloaderChild) {
         fail('The modloader was interrupted. Restart the Switch before trying again.');
@@ -368,112 +357,6 @@ async function main({root, address, emit, lines, verifiedResult, input = process
       if (status?.ready !== true) throw Error('The held RPC session is no longer ready for the system-code dump.');
       if (finishing || closed) return;
       await dump(true);
-    }
-    async function installSeedsowSave(sourcePath, artemisGame, balatroVariant, variant) {
-      savekitBusy = true;
-      const previousSavekitCompleted = savekitCompleted;
-      savekitCompleted = false; savekitSkipped = false; savekitStage = undefined;
-      savekitUsers.clear();
-      let reportedSaveFailure, verifiedBackupPath;
-      savekitChild = spawn(process.execPath,
-        [path.join(root, 'scripts/gui-savekit.cjs'), directory,
-          ...(balatroVariant ? ['--balatro', balatroVariant] :
-            artemisGame === 'gravcirc' ? ['--gravcirc'] :
-            artemisGame ? ['--artemis', artemisGame,
-              ...(artemisGame === 'seedsow' && variant === 'full' ? ['full'] : [])] :
-              variant === 'pro' ? ['--editor-pro'] : sourcePath ? [sourcePath] : [])],
-        {cwd: root, detached: true, stdio: ['pipe', 'pipe', 'pipe']});
-      const child = savekitChild, done = finished(child);
-      child.stdin.on('error', error => {if (error.code !== 'EPIPE') fail('Could not select the save user.');});
-      const observe = line => {
-        if (!line.startsWith('MAC2JB_SAVEKIT ')) {safeEmit('log', {message: line}); return;}
-        let event;
-        try {event = JSON.parse(line.slice('MAC2JB_SAVEKIT '.length));}
-        catch {fail('The save worker returned invalid progress.'); return;}
-        if (!event || !['progress','choose-user','backup','complete','skipped','failed'].includes(event.type) ||
-            typeof event.message !== 'string' || Buffer.byteLength(event.message) > 512 ||
-            /[\x00-\x1f\x7f]/.test(event.message) ||
-            artemisGame && event.game !== artemisGame) {
-          fail('The save worker returned invalid progress.'); return;
-        }
-        if (event.type === 'progress') {
-          savekitStage = event.stage;
-          safeEmit('savekit-progress', {game: artemisGame, stage: event.stage, message: event.message});
-        } else if (event.type === 'choose-user') {
-          if (!Array.isArray(event.users) || event.users.length < 2 || event.users.length > 8 ||
-              event.users.some(uid => typeof uid !== 'string' || !/^[a-f0-9]{32}$/.test(uid)) ||
-              new Set(event.users).size !== event.users.length) {
-            fail('The save worker returned an invalid account list.');
-            child.kill('SIGTERM'); return;
-          }
-          savekitUsers = new Set(event.users);
-          savekitStage = 'choose-user';
-          safeEmit('savekit-choose-user', {game: artemisGame, users: event.users, message: event.message});
-        } else if (['backup', 'complete', 'skipped'].includes(event.type)) {
-          const backup = typeof event.backupPath === 'string' && path.resolve(event.backupPath);
-          const backupRoot = path.join(root, artemisGame === 'balatro' ? 'balatro-backups' :
-            artemisGame === 'gravcirc' ? 'gravcirc-backups' :
-            artemisGame ? 'artemis-backups' : 'seedsow-backups');
-          if (!backup || !backup.startsWith(backupRoot + path.sep) ||
-              artemisGame && !path.basename(backup).startsWith(artemisGame + '-')) {
-            fail('The save worker reported an invalid backup path.');
-            child.kill('SIGTERM'); return;
-          }
-          if (event.type === 'backup') verifiedBackupPath = backup;
-          if (event.type === 'complete' || event.type === 'skipped') {
-            if (!Number.isSafeInteger(event.files) || event.files < 1 ||
-                event.files > (event.type === 'skipped' ? 2048 : 500)) {
-              fail('The save worker reported an invalid file count.'); return;
-            }
-            savekitCompleted = true;
-            savekitSkipped = event.type === 'skipped';
-            child.stdin.end();
-          }
-          safeEmit('savekit-' + event.type,
-            {game: artemisGame, backupPath: backup, files: event.files, message: event.message});
-        } else {
-          reportedSaveFailure = event;
-        }
-      };
-      lines(child.stdout, observe, 1024 * 1024);
-      lines(child.stderr, observe);
-      const outcome = await done;
-      savekitChild = undefined; savekitUsers.clear();
-      if (outcome.error || outcome.code !== 0 || outcome.signal || !savekitCompleted) {
-        let rpcReady = false;
-        if (!outcome.error && !outcome.signal && outcome.code === 1 && !failure &&
-            reportedSaveFailure?.safeToContinue === true && savekitStage !== 'writing') {
-          try {
-            rpcReady = (await require(path.join(folder, 'rpc.cjs')).request(directory,
-              {command: 'status'}))?.ready === true;
-          } catch {}
-        }
-        if (rpcReady) {
-          savekitBusy = false; savekitTask = undefined; savekitStage = undefined;
-          savekitCompleted = previousSavekitCompleted;
-          savekitGame = undefined; savekitCustom = false;
-          safeEmit('savekit-recoverable', {game: artemisGame,
-            backupPath: verifiedBackupPath,
-            message: reportedSaveFailure.message + ' Held RPC is ready; choose another action.'});
-          return;
-        }
-        savekitBusy = false;
-        savekitToolFailed = true;
-        const message = (reportedSaveFailure?.message ||
-          'Save installation did not finish. Keep the backup.') +
-          ' Held RPC remains open; finish this session before another save operation.';
-        fail(message);
-        safeEmit('savekit-failed', {game: artemisGame,
-          backupPath: verifiedBackupPath, message});
-      } else {
-        savekitBusy = false;
-        savekitFinishedForHomebrew = true;
-        safeEmit('savekit-ready', {game: artemisGame, message: savekitSkipped
-          ? 'Existing save preserved. Held RPC is ready for homebrew or a game save backup.'
-          : `${artemisGame === 'balatro' ? 'Balatro' :
-            artemisGame === 'gravcirc' ? 'Gravity Circuit' :
-            artemisGame ? 'Artemis launcher' : 'Seedsow'} save installed and verified. Held RPC is ready for homebrew or a game save backup.`});
-      }
     }
     async function runSavekitTool(value, rawRequest) {
       toolBusy = true; toolAction = value.action;
@@ -703,19 +586,9 @@ async function main({root, address, emit, lines, verifiedResult, input = process
           message: 'Modloader is the final action for this boot. Finish the session before launching the game.'});
         return;
       }
-      if (command.action === 'select-seedsow-user') {
-        if (!(seedsowSave || savekitTools) || savekitStage !== 'choose-user' || !savekitChild?.stdin?.writable ||
-            typeof command.uid !== 'string' || !savekitUsers.has(command.uid)) {
-          safeEmit('action-rejected', {message: 'Choose a save user from this session.'}); return;
-        }
-        savekitStage = 'backup';
-        savekitUsers.clear();
-        savekitChild.stdin.write(JSON.stringify({action: 'select-user', uid: command.uid}) + '\n');
-        return;
-      }
       if (command.action === 'finish') {
         if (cleanupBlocked) {safeEmit('action-rejected', {message:'Restart the console, then stop this session. Native shutdown was not confirmed.'}); return;}
-        if (savekitBusy || toolBusy || dumpBusy || helper || statusBusy || modloaderBusy ||
+        if (toolBusy || dumpBusy || helper || statusBusy || modloaderBusy ||
             homebrewChild && !homebrewRunning && !homebrewSettled && !awaitingGame) {
           safeEmit('action-rejected', {message: 'Wait for the current operation to finish.'}); return;
         }
@@ -724,7 +597,7 @@ async function main({root, address, emit, lines, verifiedResult, input = process
       if (command.action === 'stop-homebrew') {
         if (!rpcHeldConfirmed || !homebrewChild || homebrewSettled || homebrewStopRequested ||
             !(homebrewRunning || awaitingGame) || cleanupBlocked || failure || statusBusy ||
-            dumpBusy || savekitBusy || toolBusy ) {
+            dumpBusy || toolBusy ) {
           safeEmit('action-rejected', {action: command.action,
             message: 'The current homebrew app is not ready for a controlled stop.'});
           return;
@@ -735,9 +608,9 @@ async function main({root, address, emit, lines, verifiedResult, input = process
         return;
       }
       if (command.action === 'finish-savekit') {
-        if (!savekitTools || !(savekitSelected || savekitCompleted ||
+        if (!savekitTools || !(savekitSelected ||
             savekitSaveTouched) ||
-            savekitFinishedForHomebrew || !rpcHeldConfirmed || savekitBusy || toolBusy ||
+            savekitFinishedForHomebrew || !rpcHeldConfirmed || toolBusy ||
             statusBusy || helper || dumpBusy  || homebrewAttempted || failure) {
           safeEmit('action-rejected', {action: command.action,
             message: 'Wait for SaveKit to finish before returning to homebrew.'}); return;
@@ -753,7 +626,7 @@ async function main({root, address, emit, lines, verifiedResult, input = process
       }
       if (command.action === 'start-savekit') {
         if (!savekitTools || !rpcHeldConfirmed || savekitSelected || savekitToolFailed ||
-            savekitBusy || toolBusy ||
+            toolBusy ||
             homebrewAttempted  || helper || statusBusy || dumpBusy || failure) {
           safeEmit('action-rejected', {action: command.action,
             message: 'SaveKit needs a free, verified held RPC session.'}); return;
@@ -763,67 +636,10 @@ async function main({root, address, emit, lines, verifiedResult, input = process
         safeEmit('savekit-selected', {message: 'SaveKit is ready in this held RPC session'});
         return;
       }
-      if (['install-seedsow-save', 'install-artemis-save', 'install-balatro-save', 'install-gravcirc-save'].includes(command.action)) {
-        if (!(seedsowSave || savekitTools) || !rpcHeldConfirmed  || savekitSelected ||
-            savekitBusy || savekitToolFailed || toolBusy ||
-            cleanupBlocked || failure || homebrewAttempted ||
-            helper || statusBusy || dumpBusy) {
-          safeEmit('action-rejected', {action: command.action,
-            message: 'Save installation needs this session’s verified held RPC.'});
-          return;
-        }
-        const artemisGame = command.action === 'install-artemis-save' ? command.game :
-          command.action === 'install-balatro-save' ? 'balatro' :
-          command.action === 'install-gravcirc-save' ? 'gravcirc' : undefined;
-        if (command.action === 'install-artemis-save' &&
-            (!Object.hasOwn(artemisGameNames, artemisGame) || command.sourcePath !== undefined ||
-             command.variant !== undefined &&
-             !(artemisGame === 'seedsow' && ['demo', 'full'].includes(command.variant)))) {
-          safeEmit('action-rejected', {action: command.action,
-            message: 'Choose a supported Artemis game for the launcher.'}); return;
-        }
-        if (command.action === 'install-seedsow-save' &&
-            (command.variant !== undefined && command.variant !== 'pro' ||
-             command.variant === 'pro' && command.sourcePath !== undefined ||
-             command.game !== undefined)) {
-          safeEmit('action-rejected', {action: command.action,
-            message: 'Choose the bundled Pro editor or a local Seedsow editor save.'}); return;
-        }
-        if (command.action === 'install-balatro-save' &&
-            (!['upstream', 'showcase'].includes(command.variant) ||
-             command.sourcePath !== undefined || command.game !== undefined)) {
-          safeEmit('action-rejected', {action: command.action,
-            message: 'Choose the original Balatro save or the cpypwn showcase.'}); return;
-        }
-        if (command.action === 'install-gravcirc-save' &&
-            (command.sourcePath !== undefined || command.game !== undefined || command.variant !== undefined)) {
-          safeEmit('action-rejected', {action: command.action,
-            message: 'The Gravity Circuit save is bundled with this app.'}); return;
-        }
-        if (command.sourcePath !== undefined &&
-            (typeof command.sourcePath !== 'string' || !path.isAbsolute(command.sourcePath) ||
-             command.sourcePath.length > 4096 || /[\x00\r\n]/.test(command.sourcePath))) {
-          safeEmit('action-rejected', {action: command.action,
-            message: 'Choose a local Seedsow editor ZIP or folder.'}); return;
-        }
-        savekitCustom = command.sourcePath !== undefined;
-        savekitGame = artemisGame;
-        savekitVariant = command.variant;
-        savekitTask = installSeedsowSave(command.sourcePath, artemisGame,
-          command.action === 'install-balatro-save' ? command.variant : undefined,
-          command.action === 'install-artemis-save' || command.action === 'install-seedsow-save' ?
-            command.variant : undefined).catch(error => {
-          fail(error.message);
-          savekitBusy = false;
-          savekitToolFailed = true;
-          safeEmit('savekit-failed', {game: artemisGame, message: error.message});
-        });
-        return;
-      }
       if (command.action === 'savekit-tool') {
-        if (!savekitTools || !rpcHeldConfirmed || toolBusy || savekitBusy || savekitToolFailed ||
+        if (!savekitTools || !rpcHeldConfirmed || toolBusy || savekitToolFailed ||
             homebrewAttempted || helper || statusBusy || dumpBusy || failure ||
-            seedsowSave && !savekitCompleted && !savekitSelected) {
+            seedsowSave && !savekitSelected) {
           safeEmit('action-rejected', {action: command.action,
             message: savekitToolFailed
               ? 'Finish this session before another save operation after an uncertain failure.'
@@ -853,7 +669,7 @@ async function main({root, address, emit, lines, verifiedResult, input = process
         try {modsFolder = require('./gui-modloader.cjs').modsFolderFromCommand(command);}
         catch (error) {safeEmit('action-rejected', {action: command.action, message: error.message}); return;}
         if (!selectedProfile(root).supportsModloader || !rpcHeldConfirmed ||
-            homebrewAttempted || savekitSelected || savekitBusy || toolBusy ||
+            homebrewAttempted || savekitSelected || toolBusy ||
             savekitSaveTouched && !savekitFinishedForHomebrew  || helper ||
             statusBusy || dumpBusy || cleanupBlocked || failure) {
           safeEmit('action-rejected', {action: command.action,
@@ -885,7 +701,7 @@ async function main({root, address, emit, lines, verifiedResult, input = process
       }
       if (command.action === 'dump-system-code') {
         if (!rpcHeldConfirmed || dumpTask || dumpBusy || helper || statusBusy || cleanupBlocked ||
-            savekitBusy || savekitCompleted || toolBusy ||
+            toolBusy ||
             failure || homebrewChild && (!homebrewRunning || homebrewSettled)) {
           safeEmit('action-rejected', {action:'dump-system-code',
             message:'Wait for a verified held RPC session and a safely running or stopped app before dumping system code.'});
@@ -898,7 +714,7 @@ async function main({root, address, emit, lines, verifiedResult, input = process
         return;
       }
       if (command.action === 'launch-ouncecake') {
-        if (savekitSelected || savekitBusy || toolBusy ||
+        if (savekitSelected || toolBusy ||
             savekitSaveTouched && !savekitFinishedForHomebrew) {
           safeEmit('action-rejected', {action: command.action,
             message: 'Wait for the save operation to finish, or start a fresh session after another save operation.'}); return;
@@ -927,7 +743,7 @@ async function main({root, address, emit, lines, verifiedResult, input = process
         return;
       }
       if (command.action === 'rpc-status') {
-        if (statusBusy || helper || homebrewAttempted || dumpBusy  || savekitBusy || toolBusy) {
+        if (statusBusy || helper || homebrewAttempted || dumpBusy  || toolBusy) {
           safeEmit('action-rejected', {message: 'Wait for the current operation to finish.'}); return;
         }
         statusBusy = true; safeEmit('rpc-status-started', {message: 'Checking the held RPC connection.'});
@@ -965,11 +781,6 @@ async function main({root, address, emit, lines, verifiedResult, input = process
       signalGroup(modloaderChild, 'SIGTERM');
       await modloaderTask;
     }
-    if (savekitChild) {
-      fail('The original RPC session ended during the save operation. Keep the backup and restart the console.');
-      signalGroup(savekitChild, 'SIGTERM');
-      await savekitTask;
-    }
     if (toolChild) {
       fail('The original RPC session ended during the save data operation. Keep any backup and restart the console.');
       signalGroup(toolChild, 'SIGTERM');
@@ -996,14 +807,7 @@ async function main({root, address, emit, lines, verifiedResult, input = process
         typeof result.completed === 'string' && !result.error &&
         (!result.cleanupErrors || result.cleanupErrors.length === 0)) {
       safeEmit('verified', {message: modloaderReady ?
-        'Modloader installed and host cleanup verified. Close SmileBASIC without restarting the Switch, then launch the game.' : savekitCompleted ?
-        savekitSkipped ? 'Existing save preserved, backup verified, and RPC cleanup confirmed.' :
-          savekitGame === 'balatro' ? 'Balatro save installed and verified. Close SmileBASIC, then open Balatro.' :
-          savekitGame === 'gravcirc' ? 'Gravity Circuit save installed and verified. Close SmileBASIC, then open Gravity Circuit.' :
-          savekitGame ? `${artemisGameNames[savekitGame] || 'Artemis'} launcher installed and verified. Close SmileBASIC, then open ${savekitGame === 'seedsow' && savekitVariant === 'full' ? 'the full game' : 'the demo'}.` :
-          savekitCustom ? 'Selected Seedsow editor save installed and verified. Close SmileBASIC, then open the demo.' :
-          savekitVariant === 'pro' ? 'Seedsow Lua Editor Pro v0.4.0 installed and verified. Close SmileBASIC, then open the demo.' :
-            'Seedsow Lua Editor v0.1.3 and cpypwn showcase installed and verified. Close SmileBASIC, open the demo, then load editor slot 1. The showcase is in slot 6.' : homebrewAttempted ?
+        'Modloader installed and host cleanup verified. Close SmileBASIC without restarting the Switch, then launch the game.' : homebrewAttempted ?
         'FS execution and fork cleanup verified; Homebrew workers stopped. Restart the console to release retained graphics allocations.' :
         'FS execution verified; held RPC closed and all resources cleaned up.'});
       return 0;
@@ -1026,7 +830,6 @@ async function main({root, address, emit, lines, verifiedResult, input = process
     if (helper?.pid) signalGroup(helper, 'SIGKILL');
     if (homebrewChild?.pid) signalGroup(homebrewChild, 'SIGKILL');
     if (modloaderChild?.pid) signalGroup(modloaderChild, 'SIGKILL');
-    if (savekitChild?.pid) signalGroup(savekitChild, 'SIGKILL');
     if (toolChild?.pid) signalGroup(toolChild, 'SIGKILL');
     fs.rmSync(controls, {recursive: true, force: true});
   }

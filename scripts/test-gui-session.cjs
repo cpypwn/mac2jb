@@ -46,19 +46,9 @@ function fixture(t, options = {}) {
   fs.mkdirSync(host,{recursive:true});fs.mkdirSync(path.join(root,'scripts'));
   for(const name of ['gui-host.cjs','usb-controllers.cjs','gui-session.cjs','host-profiles.cjs','homebrew-reentry.cjs'])
     fs.copyFileSync(path.join(__dirname,name),path.join(root,'scripts',name));
-  if (options.savekitPreflightFailure || options.savekitWriteFailure) {
+  if (options.savekitWriteFailure) {
     fs.writeFileSync(path.join(root,'scripts/prepare-seedsow-host.cjs'),
       "exports.prepare=root=>require('node:path').join(root,'vendor/ns2jb');");
-  }
-  if (options.savekitPreflightFailure) {
-    fs.writeFileSync(path.join(root,'scripts/gui-savekit.cjs'),[
-      "const emit=(type,fields={})=>console.log('MAC2JB_SAVEKIT '+JSON.stringify({type,game:'balatro',...fields}));",
-      "emit('progress',{stage:'checking',message:'Checking bundled Balatro save'});",
-      "emit('progress',{stage:'backup',message:'Backing up Balatro save'});",
-      "emit('failed',{reason:'save-preflight',safeToContinue:true,backupPath:'/tmp/incomplete-backup',",
-      "message:'The Balatro backup failed: path longer than 768 bytes. No save write was attempted.'});",
-      'process.exitCode=1;'
-    ].join('\n'));
   }
   if (options.savekitWriteFailure) {
     fs.writeFileSync(path.join(root,'scripts/gui-savekit-tools.cjs'),[
@@ -163,7 +153,7 @@ function fixture(t, options = {}) {
     "setInterval(()=>{},1000);"
   ].join('\n'));
   const hostArgs = [path.join(root,'scripts/gui-host.cjs'),'host','127.0.0.1','--post-run-options'];
-  if (options.savekitPreflightFailure || options.savekitWriteFailure) hostArgs.push('--savekit-tools');
+  if (options.savekitWriteFailure) hostArgs.push('--savekit-tools');
   if (options.hostStageTimeoutMinutes) hostArgs.push('--host-stage-timeout-minutes', String(options.hostStageTimeoutMinutes));
   const child=spawn(process.execPath,hostArgs,{
     detached:true,stdio:['pipe','pipe','pipe'],env:{...process.env,NS2_BASIC_ARITY:'9',NS2_RPC_MODE:'1'}
@@ -232,20 +222,6 @@ test('held RPC runner receives the selected host stage timeout', {timeout:10000}
   assert.equal(settings.timeout,'1500000');
   session.send({action:'post-run',keepRPC:true,dumpFirmware:false});
   await session.wait('rpc-held');
-  session.send({action:'finish'});
-  assert.equal((await session.done).code,0);
-});
-test('Balatro backup failure leaves held RPC and other actions available after a ready check', {timeout:10000}, async t => {
-  const session=fixture(t,{savekitPreflightFailure:true});
-  await session.wait('post-run-ready');
-  session.send({action:'post-run',keepRPC:true,dumpFirmware:false});
-  await session.wait('rpc-held');
-  session.send({action:'install-balatro-save',variant:'upstream'});
-  const result=await session.wait('savekit-recoverable');
-  assert.match(result.message,/path longer than 768 bytes/);
-  assert.equal(fs.existsSync(path.join(session.host,'runner-signals.txt')),false);
-  await ounceRun(session);
-  await session.wait('homebrew-running');
   session.send({action:'finish'});
   assert.equal((await session.done).code,0);
 });

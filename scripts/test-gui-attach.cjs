@@ -68,14 +68,6 @@ function fixture(t, options = {}) {
       });
       return child;
     }
-    if (args[0].endsWith('gui-savekit.cjs')) {
-      setImmediate(() => {
-        for (const event of options.savekitEvents || [])
-          child.stdout.write('MAC2JB_SAVEKIT ' + JSON.stringify(event) + '\n');
-        child.close(options.savekitExitCode ?? 0);
-      });
-      return child;
-    }
     setImmediate(() => {
       if (options.childStart) options.childStart(child);
       else {child.event({type: 'started'}); if (!args[0].includes('gui-ouncecake')) child.event({type: 'running'});}
@@ -238,20 +230,6 @@ test('CivSwitch FS SaveKit read failure preserves the SaveKit event type and per
   const failed = await session.wait('savekit-tool-failed');
   assert.equal(failed.action,'accounts'); assert.equal(failed.safeToContinue,true);
   assert.equal(session.events.some(event => event.type === 'failed'),false);
-  session.send({action:'finish-savekit'}); await session.wait('savekit-done');
-  session.send({action:'finish'}); assert.equal(await session.done,0);
-});
-test('CivSwitch FS attachment can install a save and then use SaveKit in the same held session', async t => {
-  const session = fixture(t, {profileId:'civswitch-fs', savekitEvents:[
-    {type:'complete', game:'nora', backupPath:root+'/artemis-backups/nora-fixture', files:2,
-      message:'Nora save verified'}
-  ]});
-  await session.attach();
-  session.send({action:'install-artemis-save',game:'nora'});
-  assert.equal((await session.wait('savekit-complete')).game,'nora');
-  await session.wait('savekit-ready');
-  assert.equal(session.calls.filter(row => row[0] === 'release').length,1);
-  session.send({action:'start-savekit'}); await session.wait('savekit-selected');
   session.send({action:'finish-savekit'}); await session.wait('savekit-done');
   session.send({action:'finish'}); assert.equal(await session.done,0);
 });

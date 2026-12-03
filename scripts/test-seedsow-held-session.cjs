@@ -16,16 +16,10 @@ function fixture(t, mode = '--seedsow-save', options = {}) {
   const scripts = path.join(root, 'scripts');
   const host = path.join(root, 'vendor/ns2-savekit-host-fixture');
   const run = path.join(host, 'runs/switch2-test');
-  const backup = path.join(root, 'seedsow-backups/demo-fixture');
   const exportPath = path.join(root, 'savekit-exports/nora-fixture');
   fs.mkdirSync(scripts, {recursive: true});
   fs.mkdirSync(run, {recursive: true, mode: 0o700});
-  fs.mkdirSync(backup, {recursive: true, mode: 0o700});
   fs.mkdirSync(exportPath, {recursive: true, mode: 0o700});
-  if (options.existingEditor) {
-    fs.writeFileSync(path.join(backup, 'ssedit1.lua'), 'editor');
-    fs.writeFileSync(path.join(backup, 'sed01.asb'), 'editor');
-  }
 
   for (const name of ['gui-host.cjs', 'usb-controllers.cjs', 'gui-session.cjs', 'homebrew-reentry.cjs'])
     fs.copyFileSync(path.join(__dirname, name), path.join(scripts, name));
@@ -77,96 +71,11 @@ function fixture(t, mode = '--seedsow-save', options = {}) {
     const fs = require('node:fs');
     const path = require('node:path');
     exports.request = async () => {
-      const afterSave = fs.existsSync(path.join(__dirname, '../../install-invocations'));
-      if (afterSave && ${Boolean(options.rpcStatusThrowsAfterSave)})
-        throw Error('Fixture status probe is unavailable after the save');
       if (${Boolean(options.rpcStatusThrowsAfterTool)} &&
           fs.existsSync(path.join(__dirname, '../../tool-write-completed')))
         throw Error('Fixture status probe is unavailable after the SaveKit write');
-      return {ready: ${!options.rpcUnavailableAfterSave} || !afterSave};
+      return {ready: true};
     };
-  `);
-  fs.writeFileSync(path.join(scripts, 'gui-savekit.cjs'), `
-    const fs = require('node:fs');
-    const path = require('node:path');
-    const root = path.resolve(__dirname, '..');
-    const game = process.argv[3] === '--artemis' ? process.argv[4] :
-      process.argv[3] === '--balatro' ? 'balatro' : undefined;
-    const variant = process.argv[3] === '--balatro' ? process.argv[4] : undefined;
-    const backup = game ? path.join(root,
-      game === 'balatro' ? 'balatro-backups' : 'artemis-backups', game + '-fixture') :
-      path.join(root, 'seedsow-backups/demo-fixture');
-    fs.mkdirSync(backup, {recursive: true});
-    fs.appendFileSync(path.join(root, 'install-invocations'), 'install\\n');
-    if (process.argv[3] && !game) fs.writeFileSync(path.join(root, 'custom-editor-source'), process.argv[3]);
-    if (game) fs.writeFileSync(path.join(root, 'artemis-game'), game);
-    if (game === 'seedsow' && process.argv[5])
-      fs.writeFileSync(path.join(root, 'artemis-variant'), process.argv[5]);
-    if (process.argv[3] === '--editor-pro')
-      fs.writeFileSync(path.join(root, 'editor-pro-selected'), 'yes');
-    if (variant) fs.writeFileSync(path.join(root, 'balatro-variant'), variant);
-    const installCount = fs.readFileSync(path.join(root, 'install-invocations'), 'utf8').trim().split('\\n').length;
-    const emit = (type, fields) => console.log('MAC2JB_SAVEKIT ' + JSON.stringify({type, ...fields,
-      ...(game ? {game} : {})}));
-    const install = () => {
-      emit('backup', {backupPath: backup, message: 'Original save backed up'});
-      const present = new Set(fs.readdirSync(backup));
-      if (${Boolean(options.existingEditor)}) {
-        if (!present.has('ssedit1.lua') || !present.has('sed01.asb')) process.exit(4);
-        emit('skipped', {backupPath: backup, files: 273, message: 'Seedsow editor already present; no files were changed'});
-      } else {
-        emit('progress', {stage: 'writing', message: 'Writing the fixture save'});
-        emit('complete', {backupPath: backup, files: variant ?
-          (variant === 'showcase' ? 21 : 20) : ${Number(options.writtenFiles || 273)},
-          message: 'Save installed'});
-      }
-    };
-    if (${Boolean(options.absentSave)}) {
-      emit('progress', {stage: 'backup', message: 'Backing up the selected demo save'});
-      emit('failed', {reason: 'save-absent',
-        safeToContinue: !${Boolean(options.missingCleanupProof)},
-        message: 'Demo has no save data yet. Launch it, create a save, close it fully, then retry.'});
-      process.exitCode = 1;
-    } else if ((${Boolean(options.artemisCheckFailure)} && game) ||
-        (${Boolean(options.secondArtemisFailure)} && game && installCount === 2)) {
-      emit('progress', {stage: 'checking', message: 'Checking pinned launcher download'});
-      emit('failed', {safeToContinue: true, message: 'The pinned launcher download is unavailable'});
-      process.exitCode = 1;
-    } else if (${Boolean(options.secondArtemisAfterBackupFailure)} && game && installCount === 2) {
-      emit('backup', {backupPath: backup, message: 'Original save backed up'});
-      emit('failed', {backupPath: backup, message: 'The second save writer stopped'});
-      process.exitCode = 1;
-    } else if (${Boolean(options.fullGamePreflightFailure)} && game === 'seedsow' &&
-        process.argv[5] === 'full') {
-      emit('progress', {stage: 'backup', message: 'Checking full-game save'});
-      emit('backup', {backupPath: backup, message: 'Original save backed up'});
-      emit('failed', {backupPath: backup, reason: 'save-preflight',
-        safeToContinue: true,
-        message: 'The full-game autosave is incompatible; no write started'});
-      process.exitCode = 1;
-    } else if (${Boolean(options.balatroUnchangedWriteFailure)} && game === 'balatro') {
-      emit('backup', {backupPath: backup, message: 'Original save backed up'});
-      emit('progress', {stage: 'writing', message: 'Writing Balatro save'});
-      emit('failed', {backupPath: backup, reason: 'save-unchanged',
-        message: 'Balatro save write failed; original files verified unchanged'});
-      process.exitCode = 1;
-    } else if (${Boolean(options.balatroUnverifiedWriteFailure)} && game === 'balatro') {
-      emit('backup', {backupPath: backup, message: 'Original save backed up'});
-      emit('progress', {stage: 'writing', message: 'Writing Balatro save'});
-      emit('failed', {backupPath: backup, reason: 'save-unchanged',
-        message: 'The writer claimed an unchanged save without a verified comparison'});
-      process.exitCode = 2;
-    } else if (${Boolean(options.multipleUsers)}) {
-      emit('choose-user', {users: ${JSON.stringify([account, 'b'.repeat(32)])}, message: 'Choose account'});
-      process.stdin.setEncoding('utf8');
-      process.stdin.once('data', data => {
-        const selected = JSON.parse(data.trim());
-        if (selected.action !== 'select-user' || !${JSON.stringify([account, 'b'.repeat(32)])}.includes(selected.uid)) process.exit(5);
-        fs.writeFileSync(path.join(root, 'selected-user'), selected.uid);
-        install();
-        process.stdin.destroy();
-      });
-    } else install();
   `);
   fs.writeFileSync(path.join(scripts, 'gui-savekit-tools.cjs'), `
     const fs = require('node:fs');
@@ -285,324 +194,6 @@ function fixture(t, mode = '--seedsow-save', options = {}) {
   return {root, child, done, events, wait, send, ouncecake};
 }
 
-for (const hostId of ['kurumuz']) test(
-  hostId + ' Seedsow install keeps rpc held for further verified save actions',
-  {timeout: 15000}, async t => {
-  const session = fixture(t, '--seedsow-save', {hostId});
-  await session.wait('post-run-ready');
-  session.send({action: 'post-run', keepRPC: true, dumpFirmware: false});
-  await session.wait('rpc-held');
-  session.send({action: 'install-seedsow-save'});
-  await session.wait('savekit-complete');
-  await session.wait('savekit-ready');
-  assert.equal(session.events().some(event => event.type === 'rpc-finishing'), false);
-  assert.equal(session.child.exitCode, null);
-
-  session.send({action: 'savekit-tool', request: {action: 'titles'}});
-  const titles = await session.wait('savekit-tool-titles');
-  assert.deepEqual(titles.titles, [noraTitle, otherTitle]);
-  await session.wait('savekit-tool-complete');
-  session.send({action: 'savekit-tool', request: {action: 'accounts'}});
-  const accounts = await session.wait('savekit-tool-accounts');
-  assert.deepEqual(accounts.users, [account]);
-  await session.wait('savekit-tool-complete', 2);
-
-  const request = {action: 'backup', titleId: otherTitle, uid: account, all: true};
-  session.send({action: 'savekit-tool', request});
-  await session.wait('savekit-tool-complete', 3);
-  assert.equal(session.events().some(event => event.type === 'rpc-finishing'), false);
-
-  session.send({action: 'savekit-tool', request});
-  await session.wait('savekit-tool-complete', 4);
-  session.send({action: 'savekit-tool', request: {
-    action: 'write', titleId: noraTitle, uid: account, sourceFolder: '/tmp/fixture'
-  }});
-  await session.wait('savekit-tool-complete', 5);
-  session.send({action: 'launch-ouncecake', consoleAddress: '192.0.2.9'});
-  await session.wait('action-rejected');
-  assert.equal(fs.existsSync(path.join(session.root, 'ouncecake-launched')), false);
-  const invocations = fs.readFileSync(path.join(session.root, 'tool-invocations'), 'utf8').trim().split('\n').map(JSON.parse);
-  assert.deepEqual(invocations.map(item => item.action), ['titles', 'accounts', 'backup', 'backup', 'write']);
-  assert.deepEqual(invocations[2], request);
-
-  session.send({action: 'finish-savekit'});
-  await session.wait('savekit-done');
-  await session.ouncecake();
-  assert.equal(fs.existsSync(path.join(session.root, 'ouncecake-launched')), true);
-
-  session.send({action: 'finish'});
-  const result = await session.done;
-  assert.equal(result.code, 0, result.output + result.error);
-  assert.equal(session.events().some(event => event.type === 'verified'), true);
-  const report = JSON.parse(fs.readFileSync(path.join(session.root,
-    'vendor/ns2-savekit-host-fixture/runs/switch2-test/result.json'), 'utf8'));
-  assert.equal(report.rpc.state, 'closed');
-  assert.equal(report.fs.cleanup.cleanedUp, true);
-  assert.equal(fs.readFileSync(path.join(session.root, 'install-invocations'), 'utf8'), 'install\n');
-});
-
-for (const mode of ['--seedsow-save', '--savekit-tools']) for (const game of ['seedsow', 'nora']) test(
-  mode + ' ' + game + ' Artemis launcher install keeps its title-specific backup and permits homebrew',
-  {timeout: 15000}, async t => {
-  const session = fixture(t, mode);
-  await session.wait('post-run-ready');
-  session.send({action: 'post-run', keepRPC: true, dumpFirmware: false});
-  await session.wait('rpc-held');
-  session.send({action: 'install-artemis-save', game: 'wrong'});
-  await session.wait('action-rejected');
-  assert.equal(fs.existsSync(path.join(session.root, 'install-invocations')), false);
-  session.send({action: 'install-artemis-save', game});
-  const backup = await session.wait('savekit-backup');
-  assert.equal(backup.game, game);
-  assert.match(backup.backupPath, new RegExp('/artemis-backups/' + game + '-'));
-  const complete = await session.wait('savekit-complete');
-  assert.equal(complete.game, game);
-  assert.equal((await session.wait('savekit-ready')).game, game);
-  assert.equal(fs.readFileSync(path.join(session.root, 'artemis-game'), 'utf8'), game);
-  await session.ouncecake();
-  assert.equal(fs.existsSync(path.join(session.root, 'ouncecake-launched')), true);
-  session.send({action: 'finish'});
-  const result = await session.done;
-  assert.equal(result.code, 0, result.output + result.error);
-  assert.match(session.events().find(event => event.type === 'verified').message,
-    new RegExp((game === 'seedsow' ? 'Seedsow Lullaby' : 'Nora Princess 2') +
-      ' launcher installed and verified'));
-});
-
-test('held RPC routes Seedsow full-game install to the full-game worker',
-  {timeout: 15000}, async t => {
-  const session = fixture(t, '--savekit-tools');
-  await session.wait('post-run-ready');
-  session.send({action: 'post-run', keepRPC: true, dumpFirmware: false});
-  await session.wait('rpc-held');
-  session.send({action: 'install-artemis-save', game: 'nora', variant: 'full'});
-  await session.wait('action-rejected');
-  session.send({action: 'install-artemis-save', game: 'seedsow', variant: 'full'});
-  await session.wait('savekit-ready');
-  assert.equal(fs.readFileSync(path.join(session.root, 'artemis-variant'), 'utf8'), 'full');
-  session.send({action: 'finish'});
-  const result = await session.done;
-  assert.equal(result.code, 0, result.output + result.error);
-  assert.match(session.events().find(event => event.type === 'verified').message, /full game/);
-});
-
-test('a full-game save mismatch after backup keeps verified held RPC available',
-  {timeout: 15000}, async t => {
-  const session = fixture(t, '--savekit-tools', {fullGamePreflightFailure: true});
-  await session.wait('post-run-ready');
-  session.send({action: 'post-run', keepRPC: true, dumpFirmware: false});
-  await session.wait('rpc-held');
-  session.send({action: 'install-artemis-save', game: 'seedsow', variant: 'full'});
-  await session.wait('savekit-recoverable');
-  await session.ouncecake();
-  session.send({action: 'finish'});
-  const result = await session.done;
-  assert.equal(result.code, 0, result.output + result.error);
-});
-
-test('held RPC routes the bundled Pro editor without a local source',
-  {timeout: 15000}, async t => {
-  const session = fixture(t, '--savekit-tools');
-  await session.wait('post-run-ready');
-  session.send({action: 'post-run', keepRPC: true, dumpFirmware: false});
-  await session.wait('rpc-held');
-  session.send({action: 'install-seedsow-save', variant: 'pro', sourcePath: '/tmp/other.zip'});
-  await session.wait('action-rejected');
-  session.send({action: 'install-seedsow-save', variant: 'pro'});
-  await session.wait('savekit-ready');
-  assert.equal(fs.readFileSync(path.join(session.root, 'editor-pro-selected'), 'utf8'), 'yes');
-  session.send({action: 'finish'});
-  const result = await session.done;
-  assert.equal(result.code, 0, result.output + result.error);
-  assert.match(session.events().find(event => event.type === 'verified').message, /Editor Pro/);
-});
-
-for (const variant of ['upstream', 'showcase']) test(
-  `Balatro ${variant} save keeps its verified backup and held RPC available`,
-  {timeout: 15000}, async t => {
-    const session = fixture(t, '--seedsow-save');
-    await session.wait('post-run-ready');
-    session.send({action: 'post-run', keepRPC: true, dumpFirmware: false});
-    await session.wait('rpc-held');
-    session.send({action: 'install-balatro-save', variant: 'wrong'});
-    await session.wait('action-rejected');
-    assert.equal(fs.existsSync(path.join(session.root, 'install-invocations')), false);
-    session.send({action: 'install-balatro-save', variant});
-    const backup = await session.wait('savekit-backup');
-    assert.equal(backup.game, 'balatro');
-    assert.match(backup.backupPath, /\/balatro-backups\/balatro-/);
-    const complete = await session.wait('savekit-complete');
-    assert.equal(complete.game, 'balatro');
-    assert.equal(complete.files, variant === 'showcase' ? 21 : 20);
-    assert.equal((await session.wait('savekit-ready')).game, 'balatro');
-    assert.equal(fs.readFileSync(path.join(session.root, 'balatro-variant'), 'utf8'), variant);
-    await session.ouncecake();
-    assert.equal(session.events().some(event => event.type === 'rpc-finishing'), false);
-    session.send({action: 'finish'});
-    const result = await session.done;
-    assert.equal(result.code, 0, result.output + result.error);
-  });
-
-test('Balatro without an existing save remains a recoverable held RPC action',
-  {timeout: 15000}, async t => {
-    const session = fixture(t, '--seedsow-save', {absentSave: true});
-    await session.wait('post-run-ready');
-    session.send({action: 'post-run', keepRPC: true, dumpFirmware: false});
-    await session.wait('rpc-held');
-    session.send({action: 'install-balatro-save', variant: 'showcase'});
-    const recoverable = await session.wait('savekit-recoverable');
-    assert.equal(recoverable.game, 'balatro');
-    assert.match(recoverable.message, /create a save/);
-    assert.equal(session.events().some(event => event.type === 'rpc-finishing'), false);
-    await session.ouncecake();
-    session.send({action: 'finish'});
-    const result = await session.done;
-    assert.equal(result.code, 0, result.output + result.error);
-  });
-
-test('Balatro post-write failure retains RPC but blocks another save action',
-  {timeout: 15000}, async t => {
-    const session = fixture(t, '--seedsow-save', {balatroUnchangedWriteFailure: true});
-    await session.wait('post-run-ready');
-    session.send({action: 'post-run', keepRPC: true, dumpFirmware: false});
-    await session.wait('rpc-held');
-    session.send({action: 'install-balatro-save', variant: 'showcase'});
-    await session.wait('savekit-backup');
-    const failed = await session.wait('savekit-failed');
-    assert.equal(failed.game, 'balatro');
-    assert.match(failed.message, /finish this session/i);
-    assert.equal(session.events().some(event => event.type === 'rpc-finishing'), false);
-    session.send({action: 'install-balatro-save', variant: 'upstream'});
-    await session.wait('action-rejected');
-    assert.equal(session.events().some(event => event.type === 'rpc-finishing'), false);
-    session.send({action: 'finish'});
-    const result = await session.done;
-    assert.notEqual(result.code, 0);
-  });
-
-test('Balatro write failure without unchanged-save proof requires explicit Finish',
-  {timeout: 15000}, async t => {
-    const session = fixture(t, '--seedsow-save', {balatroUnverifiedWriteFailure: true});
-    await session.wait('post-run-ready');
-    session.send({action: 'post-run', keepRPC: true, dumpFirmware: false});
-    await session.wait('rpc-held');
-    session.send({action: 'install-balatro-save', variant: 'showcase'});
-    await session.wait('savekit-failed');
-    assert.equal(session.events().some(event => event.type === 'rpc-finishing'), false);
-    session.send({action: 'finish'});
-    await session.wait('rpc-finishing');
-    const result = await session.done;
-    assert.notEqual(result.code, 0);
-  });
-
-test('Artemis download failure before save access keeps verified RPC available',
-  {timeout: 15000}, async t => {
-  const session = fixture(t, '--seedsow-save', {artemisCheckFailure: true});
-  await session.wait('post-run-ready');
-  session.send({action: 'post-run', keepRPC: true, dumpFirmware: false});
-  await session.wait('rpc-held');
-  session.send({action: 'install-artemis-save', game: 'nora'});
-  const recoverable = await session.wait('savekit-recoverable');
-  assert.equal(recoverable.game, 'nora');
-  assert.equal(session.events().some(event => event.type === 'rpc-finishing'), false);
-  assert.equal(session.events().some(event => event.type === 'savekit-backup'), false);
-  await session.ouncecake();
-  session.send({action: 'finish'});
-  const result = await session.done;
-  assert.equal(result.code, 0, result.output + result.error);
-});
-
-for (const game of [undefined, 'seedsow', 'nora']) test(
-  `${game || 'editor'} missing demo save leaves held RPC available for another choice`,
-  {timeout: 15000}, async t => {
-    const session = fixture(t, '--seedsow-save', {absentSave: true});
-    await session.wait('post-run-ready');
-    session.send({action: 'post-run', keepRPC: true, dumpFirmware: false});
-    await session.wait('rpc-held');
-    session.send(game ? {action: 'install-artemis-save', game} : {action: 'install-seedsow-save'});
-    const recoverable = await session.wait('savekit-recoverable');
-    assert.equal(recoverable.game, game);
-    assert.match(recoverable.message, /create a save/);
-    assert.equal(session.events().some(event =>
-      ['savekit-complete', 'savekit-failed', 'rpc-finishing'].includes(event.type)), false);
-    await session.ouncecake();
-    session.send({action: 'finish'});
-    const result = await session.done;
-    assert.equal(result.code, 0, result.output + result.error);
-  });
-
-test('missing native cleanup proof keeps RPC but blocks another save install',
-  {timeout: 15000}, async t => {
-    const session = fixture(t, '--seedsow-save',
-      {absentSave: true, missingCleanupProof: true});
-    await session.wait('post-run-ready');
-    session.send({action: 'post-run', keepRPC: true, dumpFirmware: false});
-    await session.wait('rpc-held');
-    session.send({action: 'install-balatro-save', variant: 'upstream'});
-    const failed = await session.wait('savekit-failed');
-    assert.match(failed.message, /finish this session/i);
-    assert.equal(session.events().some(event => event.type === 'rpc-finishing'), false);
-    session.send({action: 'install-balatro-save', variant: 'showcase'});
-    await session.wait('action-rejected');
-    session.send({action: 'finish'});
-    await session.wait('rpc-finishing');
-    const result = await session.done;
-    assert.notEqual(result.code, 0);
-  });
-
-test('failed fresh RPC status keeps RPC but blocks another save install',
-  {timeout: 15000}, async t => {
-    const session = fixture(t, '--seedsow-save',
-      {absentSave: true, rpcStatusThrowsAfterSave: true});
-    await session.wait('post-run-ready');
-    session.send({action: 'post-run', keepRPC: true, dumpFirmware: false});
-    await session.wait('rpc-held');
-    session.send({action: 'install-balatro-save', variant: 'upstream'});
-    await session.wait('savekit-failed');
-    assert.equal(session.events().some(event => event.type === 'rpc-finishing'), false);
-    session.send({action: 'install-balatro-save', variant: 'showcase'});
-    await session.wait('action-rejected');
-    session.send({action: 'finish'});
-    await session.wait('rpc-finishing');
-    const result = await session.done;
-    assert.notEqual(result.code, 0);
-  });
-
-test('two Artemis saves use separate workers and keep held RPC available', {timeout: 15000}, async t => {
-  const session = fixture(t, '--seedsow-save');
-  await session.wait('post-run-ready');
-  session.send({action: 'post-run', keepRPC: true, dumpFirmware: false});
-  await session.wait('rpc-held');
-  session.send({action: 'install-artemis-save', game: 'seedsow'});
-  await session.wait('savekit-ready');
-  session.send({action: 'install-artemis-save', game: 'nora'});
-  await session.wait('savekit-ready', 2);
-  assert.equal(session.events().some(event => event.type === 'rpc-finishing'), false);
-  assert.equal(fs.readFileSync(path.join(session.root, 'install-invocations'), 'utf8'), 'install\ninstall\n');
-  await session.ouncecake();
-  session.send({action: 'finish'});
-  const result = await session.done;
-  assert.equal(result.code, 0, result.output + result.error);
-});
-
-test('a failed second Artemis writer cannot inherit the first install success',
-  {timeout: 15000}, async t => {
-  const session = fixture(t, '--seedsow-save', {secondArtemisAfterBackupFailure: true});
-  await session.wait('post-run-ready');
-  session.send({action: 'post-run', keepRPC: true, dumpFirmware: false});
-  await session.wait('rpc-held');
-  session.send({action: 'install-artemis-save', game: 'seedsow'});
-  await session.wait('savekit-ready');
-  session.send({action: 'install-artemis-save', game: 'nora'});
-  await session.wait('savekit-failed');
-  assert.equal(session.events().some(event => event.type === 'rpc-finishing'), false);
-  session.send({action: 'finish'});
-  await session.wait('rpc-finishing');
-  const result = await session.done;
-  assert.notEqual(result.code, 0);
-  assert.equal(session.events().filter(event => event.type === 'savekit-ready').length, 1);
-});
-
 test('SaveKit writes use fresh backups and can resume after Done in one held session',
   {timeout: 15000}, async t => {
   const session = fixture(t, '--savekit-tools');
@@ -708,8 +299,8 @@ test('unconfirmed title-name cleanup blocks another save action until explicit F
   await session.wait('post-run-ready');
   session.send({action: 'post-run', keepRPC: true, dumpFirmware: false});
   await session.wait('rpc-held');
-  session.send({action: 'install-seedsow-save'});
-  await session.wait('savekit-ready');
+  session.send({action: 'start-savekit'});
+  await session.wait('savekit-selected');
   session.send({action: 'savekit-tool', request: {action: 'titles'}});
   const failed = await session.wait('savekit-tool-failed');
   assert.match(failed.message, /did not confirm cleanup/);
@@ -726,7 +317,7 @@ test('unconfirmed title-name cleanup blocks another save action until explicit F
 });
 
 for (const hostId of ['kurumuz']) test(
-  hostId + ' host-only held rpc accepts savekit without installing seedsow',
+  hostId + ' host-only held rpc accepts savekit',
   {timeout: 15000}, async t => {
   const session = fixture(t, '--savekit-tools', {hostId});
   await session.wait('post-run-ready');
@@ -735,7 +326,6 @@ for (const hostId of ['kurumuz']) test(
   const request = {action: 'backup', titleId: noraTitle, uid: account, all: true};
   session.send({action: 'savekit-tool', request});
   await session.wait('savekit-tool-complete');
-  assert.equal(fs.existsSync(path.join(session.root, 'install-invocations')), false);
   session.send({action: 'finish-savekit'});
   await session.wait('savekit-done');
   await session.ouncecake();
@@ -745,35 +335,7 @@ for (const hostId of ['kurumuz']) test(
   assert.equal(session.events().some(event => event.type === 'verified'), true);
 });
 
-for (const hostId of ['kurumuz']) test(
-  hostId + ' host-only held rpc installs Seedsow then returns to homebrew',
-  {timeout: 15000}, async t => {
-  const session = fixture(t, '--savekit-tools', {hostId});
-  await session.wait('post-run-ready');
-  session.send({action: 'post-run', keepRPC: true, dumpFirmware: false});
-  await session.wait('rpc-held');
-  session.send({action: 'install-seedsow-save'});
-  await session.wait('savekit-complete');
-  await session.wait('savekit-ready');
-  assert.equal(session.child.exitCode, null);
-  assert.equal(session.events().some(event => event.type === 'rpc-finishing'), false);
-  session.send({action: 'install-seedsow-save'});
-  await session.wait('savekit-ready', 2);
-  session.send({action: 'savekit-tool', request: {
-    action: 'backup', titleId: noraTitle, uid: account, all: true
-  }});
-  await session.wait('savekit-tool-complete');
-  session.send({action: 'finish-savekit'});
-  await session.wait('savekit-done');
-  await session.ouncecake();
-  assert.equal(fs.readFileSync(path.join(session.root, 'ouncecake-launched'), 'utf8'), 'yes');
-  session.send({action: 'finish'});
-  const result = await session.done;
-  assert.equal(result.code, 0, result.output + result.error);
-  assert.equal(fs.readFileSync(path.join(session.root, 'install-invocations'), 'utf8'), 'install\ninstall\n');
-});
-
-test('host-only held rpc can select SaveKit instead of installing Seedsow',
+test('host-only held rpc can select SaveKit',
   {timeout: 15000}, async t => {
   const session = fixture(t, '--savekit-tools');
   await session.wait('post-run-ready');
@@ -781,9 +343,6 @@ test('host-only held rpc can select SaveKit instead of installing Seedsow',
   await session.wait('rpc-held');
   session.send({action: 'start-savekit'});
   await session.wait('savekit-selected');
-  session.send({action: 'install-seedsow-save'});
-  await session.wait('action-rejected');
-  assert.equal(fs.existsSync(path.join(session.root, 'install-invocations')), false);
   session.send({action: 'savekit-tool', request: {action: 'titles'}});
   await session.wait('savekit-tool-complete');
   session.send({action: 'finish-savekit'});
@@ -794,135 +353,18 @@ test('host-only held rpc can select SaveKit instead of installing Seedsow',
   assert.equal(result.code, 0, result.output + result.error);
 });
 
-test('host-only held rpc passes a custom Seedsow save to the worker',
-  {timeout: 15000}, async t => {
-  const session = fixture(t, '--savekit-tools', {hostId: 'kurumuz'});
-  await session.wait('post-run-ready');
-  session.send({action: 'post-run', keepRPC: true, dumpFirmware: false});
-  await session.wait('rpc-held');
-  session.send({action: 'install-seedsow-save', sourcePath: 'relative.zip'});
-  await session.wait('action-rejected');
-  const source = '/Users/test/Custom Seedsow Editor.zip';
-  session.send({action: 'install-seedsow-save', sourcePath: source});
-  await session.wait('savekit-ready');
-  assert.equal(fs.readFileSync(path.join(session.root, 'custom-editor-source'), 'utf8'), source);
-  session.send({action: 'finish'});
-  const result = await session.done;
-  assert.equal(result.code, 0, result.output + result.error);
-});
-
-test('host-only Seedsow install selects the requested account before writing',
-  {timeout: 15000}, async t => {
-  const session = fixture(t, '--savekit-tools', {multipleUsers: true});
-  await session.wait('post-run-ready');
-  session.send({action: 'post-run', keepRPC: true, dumpFirmware: false});
-  await session.wait('rpc-held');
-  session.send({action: 'install-seedsow-save'});
-  const prompt = await session.wait('savekit-choose-user');
-  assert.deepEqual(prompt.users, [account, 'b'.repeat(32)]);
-  session.send({action: 'select-seedsow-user', uid: 'c'.repeat(32)});
-  await session.wait('action-rejected');
-  assert.equal(fs.existsSync(path.join(session.root, 'selected-user')), false);
-  const selected = 'b'.repeat(32);
-  session.send({action: 'select-seedsow-user', uid: selected});
-  await session.wait('savekit-ready');
-  assert.equal(fs.readFileSync(path.join(session.root, 'selected-user'), 'utf8'), selected);
-  session.send({action: 'finish'});
-  const result = await session.done;
-  assert.equal(result.code, 0, result.output + result.error);
-});
-
-test('upstream Seedsow editor write keeps rpc held for Nora export', {timeout: 15000}, async t => {
-  const session = fixture(t, '--seedsow-save');
-  await session.wait('post-run-ready');
-  session.send({action: 'post-run', keepRPC: true, dumpFirmware: false});
-  await session.wait('rpc-held');
-  session.send({action: 'install-seedsow-save'});
-  const update = await session.wait('savekit-complete');
-  assert.equal(update.files, 273);
-  await session.wait('savekit-ready');
-  assert.equal(session.events().some(event => event.type === 'rpc-finishing'), false);
-  session.send({action: 'savekit-tool', request: {
-    action: 'backup', titleId: noraTitle, uid: account, all: true
-  }});
-  await session.wait('savekit-tool-complete');
-  session.send({action: 'finish'});
-  const result = await session.done;
-  assert.equal(result.code, 0, result.output + result.error);
-});
-
-for (const existingEditor of [false, true]) test(
-  (existingEditor ? 'skipped' : 'written') + ' Seedsow save allows OunceCake in the same held session',
-  {timeout: 15000}, async t => {
-    const session = fixture(t, '--seedsow-save', {existingEditor});
-    await session.wait('post-run-ready');
-    session.send({action: 'post-run', keepRPC: true, dumpFirmware: false});
-    await session.wait('rpc-held');
-    session.send({action: 'install-seedsow-save'});
-    await session.wait(existingEditor ? 'savekit-skipped' : 'savekit-complete');
-    await session.wait('savekit-ready');
-    await session.ouncecake();
-    assert.equal(fs.readFileSync(path.join(session.root, 'ouncecake-launched'), 'utf8'), 'yes');
-    assert.equal(session.events().some(event => event.type === 'rpc-finishing'), false);
-    session.send({action: 'launch-ouncecake', consoleAddress: '192.0.2.9'});
-    await session.wait('action-rejected');
-    session.send({action: 'finish'});
-    const result = await session.done;
-    assert.equal(result.code, 0, result.output + result.error);
-    assert.equal(session.events().some(event => event.type === 'verified'), true);
-  });
-
-test('verified Seedsow write returns to homebrew without a post-write status probe',
-  {timeout: 15000}, async t => {
-    const session = fixture(t, '--seedsow-save', {rpcStatusThrowsAfterSave: true});
-    await session.wait('post-run-ready');
-    session.send({action: 'post-run', keepRPC: true, dumpFirmware: false});
-    await session.wait('rpc-held');
-    session.send({action: 'install-seedsow-save'});
-    await session.wait('savekit-complete');
-    await session.wait('savekit-ready');
-    assert.equal(session.events().some(event => event.type === 'savekit-failed'), false);
-    await session.ouncecake();
-    session.send({action: 'finish'});
-    const result = await session.done;
-    assert.equal(result.code, 0, result.output + result.error);
-    assert.equal(fs.existsSync(path.join(session.root, 'ouncecake-launched')), true);
-  });
-
 test('held jailbreak offers OunceCake before any Seedsow save operation', {timeout: 15000}, async t => {
   const session = fixture(t);
   await session.wait('post-run-ready');
   session.send({action: 'post-run', keepRPC: true, dumpFirmware: false});
   await session.wait('rpc-held');
-  assert.equal(fs.existsSync(path.join(session.root, 'install-invocations')), false);
   await session.ouncecake();
   assert.equal(fs.readFileSync(path.join(session.root, 'ouncecake-launched'), 'utf8'), 'yes');
-  session.send({action: 'install-seedsow-save'});
-  await session.wait('action-rejected');
-  assert.equal(fs.existsSync(path.join(session.root, 'install-invocations')), false);
   session.send({action: 'finish'});
   assert.equal((await session.done).code, 0);
 });
 
-test('selected Seedsow editor source reaches the save worker after held RPC', {timeout: 15000}, async t => {
-  const session = fixture(t, '--seedsow-save', {writtenFiles: 3});
-  await session.wait('post-run-ready');
-  session.send({action: 'post-run', keepRPC: true, dumpFirmware: false});
-  await session.wait('rpc-held');
-  session.send({action: 'install-seedsow-save', sourcePath: 'relative.zip'});
-  await session.wait('action-rejected');
-  assert.equal(fs.existsSync(path.join(session.root, 'install-invocations')), false);
-  const source = '/Users/test/Custom Seedsow Editor.zip';
-  session.send({action: 'install-seedsow-save', sourcePath: source});
-  const complete = await session.wait('savekit-complete');
-  assert.equal(complete.files, 3);
-  await session.wait('savekit-ready');
-  assert.equal(fs.readFileSync(path.join(session.root, 'custom-editor-source'), 'utf8'), source);
-  session.send({action: 'finish'});
-  assert.equal((await session.done).code, 0);
-});
-
-test('held jailbreak can choose SaveKit instead of installing a Seedsow save',
+test('held jailbreak can choose SaveKit',
   {timeout: 15000}, async t => {
     const session = fixture(t);
     await session.wait('post-run-ready');
@@ -930,12 +372,9 @@ test('held jailbreak can choose SaveKit instead of installing a Seedsow save',
     await session.wait('rpc-held');
     session.send({action: 'start-savekit'});
     await session.wait('savekit-selected');
-    session.send({action: 'install-seedsow-save'});
-    await session.wait('action-rejected');
     const request = {action: 'backup', titleId: noraTitle, uid: account, all: false};
     session.send({action: 'savekit-tool', request});
     await session.wait('savekit-tool-complete');
-    assert.equal(fs.existsSync(path.join(session.root, 'install-invocations')), false);
     session.send({action: 'finish-savekit'});
     await session.wait('savekit-done');
     assert.equal(session.events().some(event => event.type === 'rpc-finishing'), false);
@@ -945,29 +384,3 @@ test('held jailbreak can choose SaveKit instead of installing a Seedsow save',
     const result = await session.done;
     assert.equal(result.code, 0, result.output + result.error);
   });
-
-test('existing Seedsow editor skips the write and keeps rpc held for Nora export', {timeout: 15000}, async t => {
-  const session = fixture(t, '--seedsow-save', {existingEditor: true});
-  await session.wait('post-run-ready');
-  session.send({action: 'post-run', keepRPC: true, dumpFirmware: false});
-  await session.wait('rpc-held');
-  session.send({action: 'install-seedsow-save'});
-  const skipped = await session.wait('savekit-skipped');
-  assert.match(skipped.backupPath, /seedsow-backups\/demo-fixture$/);
-  assert.equal(skipped.files, 273);
-  await session.wait('savekit-ready');
-  assert.equal(session.events().some(event => ['savekit-complete', 'savekit-failed', 'rpc-finishing'].includes(event.type)), false);
-  assert.equal(session.child.exitCode, null);
-
-  const request = {action: 'backup', titleId: noraTitle, uid: account, all: true};
-  session.send({action: 'savekit-tool', request});
-  await session.wait('savekit-tool-complete');
-  session.send({action: 'finish'});
-  const result = await session.done;
-  assert.equal(result.code, 0, result.output + result.error);
-  assert.equal(session.events().some(event => event.type === 'verified'), true);
-  const report = JSON.parse(fs.readFileSync(path.join(session.root,
-    'vendor/ns2-savekit-host-fixture/runs/switch2-test/result.json'), 'utf8'));
-  assert.equal(report.rpc.state, 'closed');
-  assert.equal(report.fs.cleanup.cleanedUp, true);
-});

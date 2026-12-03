@@ -69,8 +69,7 @@ struct ContentView: View {
     @State private var showBundledUpdates = false
 
     private var canConfigure: Bool {
-        [.ready, .failed, .cancelled].contains(model.phase) &&
-        !(model.phase == .failed && model.seedsowInstallStarted)
+        [.ready, .failed, .cancelled].contains(model.phase)
     }
     private var civFirstTimeTransferActive: Bool {
         showCivSwitchFirstTime && !showCivSwitchSetup &&
@@ -132,7 +131,6 @@ struct ContentView: View {
         case .rpcHeld: return model.savekitSessionBlocked || model.savekitReturnBlocked
             ? "Save action needs attention" : "You’re ready to go"
         case .dumpingFirmware: return "Saving system code"
-        case .installingSave: return "You’re ready to go"
         case .rpcFinishing: return "Finishing up safely"
         case .launchingHomebrew: return model.postRun.homebrewStage == .selecting ? "Choose a game" : "Opening \(model.homebrewTitle)"
         case .homebrewRunning: return model.modloaderInstallReady ? "Modloader ready" : "\(model.homebrewTitle) is running"
@@ -425,9 +423,6 @@ struct ContentView: View {
                     Text("Waiting for the previous session to close before starting again.").font(.system(size: 12)).foregroundStyle(Mac2jbTheme.muted)
                 }
                 if model.dumpFolder != nil { Button("Open dump folder") { model.revealDumpFolder() } }
-                if model.seedsowBackupFolder != nil {
-                    Button("Open original save backup") { model.revealSeedsowBackup() }
-                }
             }
             connectionStatusRow
             kaiHENInstallerCard
@@ -1901,7 +1896,7 @@ struct ContentView: View {
                         Text(headerDetail).font(.system(size: 13)).foregroundStyle(Mac2jbTheme.muted).fixedSize(horizontal: false, vertical: true)
                     }
                 }
-                if model.isBusy && model.phase != .installingSave {
+                if model.isBusy {
                     if let progress = model.progress { ProgressView(value: progress).tint(teal) }
                     else { ProgressView().progressViewStyle(.linear).tint(teal) }
                     if !model.progressLabel.isEmpty {
@@ -1939,21 +1934,12 @@ struct ContentView: View {
                 if model.phase == .awaitingSave { saveSetupControls }
                 if model.phase == .verified || model.phase == .commandsSent || model.phase == .rpcDetached {
                     if model.phase == .verified {
-                        Text(model.activeRunMode == .seedsowSave && model.seedsowInstallCompleted
-                             ? model.seedsowInstallSkipped
-                               ? "The existing save was preserved and RPC cleanup was verified."
-                               : "Save installation and RPC cleanup were verified. Close SmileBASIC, then open the selected demo."
-                             : "The session finished and cleanup was confirmed. Restart the Switch before starting again.")
+                        Text("The session finished and cleanup was confirmed. Restart the Switch before starting again.")
                             .font(.system(size: 12)).foregroundStyle(Mac2jbTheme.muted)
                     }
                     Button("Back to start") { model.returnToStart() }.buttonStyle(PrimaryActionStyle()).disabled(!model.canReturnToStart)
                 }
-                if model.phase == .failed && model.seedsowInstallStarted {
-                    Button("Back to start") { model.returnToStart() }
-                        .buttonStyle(PrimaryActionStyle())
-                        .disabled(!model.canReturnToStart)
-                }
-                if model.postRun.isActive && model.phase != .installingSave { postRunControls }
+                if model.postRun.isActive { postRunControls }
                 if model.postRun.heldConfirmed && model.phase == .rpcHeld {
                     sdCardFilesSection
                 }
@@ -1965,8 +1951,7 @@ struct ContentView: View {
                              : "Keep SmileBASIC open until the session finishes.")
                             .font(.system(size: 11)).foregroundStyle(Mac2jbTheme.muted)
                         Spacer()
-                        if (!model.isInitialPreparation || model.phase != .preparing) &&
-                            (model.activeRunMode != .seedsowSave || !model.seedsowInstallStarted) {
+                        if !model.isInitialPreparation || model.phase != .preparing {
                             Button("Stop session", role: .destructive) { model.cancel() }
                                 .disabled(model.savekitBusy)
                         }

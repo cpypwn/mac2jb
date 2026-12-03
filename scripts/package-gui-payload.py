@@ -45,21 +45,6 @@ OMITTED_RUNTIME_FOLDERS = (
     'integrations/nup-support', 'integrations/browser-probes',
     'vendor/switch2-captive-portal-research',
 )
-PERSONAL_SHOWCASE_PATHS = (
-    'scripts/build-seedsow-full-showcase.cjs',
-    'integrations/balatro-rce/showcase.lua',
-    'integrations/balatro-rce/build-showcase.py',
-    'integrations/seedsow-lua',
-    'integrations/artemis/cpypwn-showcase.lua',
-    'integrations/artemis/cpypwn-kaleidoscope.lua',
-    'integrations/artemis/cpypwn-full-showcase.lua',
-    'integrations/artemis/README-seedsow-full-showcase.txt',
-    'integrations/artemis/seedsowhax-v1-mac2jb.zip',
-    'integrations/artemis/norahax-v1-mac2jb.zip',
-    'integrations/gravcirc-rce/cpypwn-circuit-showcase.lua',
-    'integrations/gravcirc-rce/build-cpypwn-save.py',
-    'integrations/gravcirc-rce/send-showcase.py',
-)
 BLOCKED_PARTS = {
     '.git', '.build', 'runs', 'dumps', '__pycache__', 'xcuserdata',
     'project.xcworkspace', 'usb_device', '.DS_Store',
@@ -111,6 +96,18 @@ REMOVED_COMPONENTS = (
     'packaging/IZMYSH-legacy-provenance.json',
     'packaging/IZMYSH-legacy-SHA256SUMS',
     'packaging/IZCIVSwitch-izlauncher-save.json',
+    'scripts/gui-savekit.cjs', 'scripts/test-gui-savekit.cjs',
+    'scripts/build-artemis-bundles.cjs', 'scripts/build-seedsow-full-showcase.cjs',
+    'scripts/seedsow-full-save.cjs',
+    'integrations/artemis', 'integrations/balatro-rce', 'integrations/gravcirc-rce',
+    'integrations/seedsow-editor-pro', 'integrations/seedsow-lua',
+    'packaging/ArtemisLauncher-v1.json', 'packaging/ArtemisLauncher-v2.json',
+    'packaging/ArtemisLauncher-nora1.json', 'packaging/ArtemisLauncher-bundles.json',
+    'packaging/ArtemisLauncher-upstream-saves.json', 'packaging/ArtemisLauncher-seedsow-full.json',
+    'packaging/SeedsowEditorPro-v0.4.0.json',
+    'packaging/GravCirc-v1.1.json', 'packaging/GravCirc-v1.1-SHA256SUMS',
+    'vendor/ns2-savekit/Seedsow-Lua-Editor-Save.zip', 'vendor/ns2-savekit/EDITOR-LICENSE',
+    'vendor/ns2-savekit/EDITOR-THIRD-PARTY-NOTICES.md',
 )
 
 def sha256_file(path):
@@ -252,14 +249,6 @@ def stage(root, payload, node):
     for name in manifest['copyFiles']:
         if not copy_file(root, root / name, payload / name):
             raise SystemExit('Missing GUI build input: ' + name)
-    if not test_build:
-        for name in PERSONAL_SHOWCASE_PATHS:
-            for base in (payload, source):
-                target = base / name
-                if target.is_dir():
-                    shutil.rmtree(target)
-                elif target.exists():
-                    target.unlink()
     required = manifest['requiredPaths'] + (manifest['testRequiredPaths'] if test_build else [])
     for name in required:
         if not (payload / name).is_file():
