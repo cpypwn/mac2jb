@@ -188,13 +188,23 @@ async function applyFork(stagedRoot, forkArchive,
 async function withFork(stagedRoot, cacheRoot, options,
   {pinnedArchive, extract, requireRegular, emit = () => {}, base, henSha256, io}) {
   if (henSourceFrom(options.henSource) !== 'nx2flow') return null;
+  let applying = false;
   try {
     const archive = await pinnedArchive(cacheRoot, forkSpec(), options);
     if (options.abortSignal?.aborted) return null;
+    applying = true;
     return await applyFork(stagedRoot, archive, {extract, requireRegular, emit, base, henSha256, io});
   } catch (error) {
     if (error.stagedStateUnknown) throw error;
-    if (options.abortSignal?.aborted) return null;
+    // (a stop while the fork was being fetched says nothing: nothing was done. A stop
+    //  while it was being put in place, which then failed, leaves the official HEN, and
+    //  that is said, so that the log never describes a tree it does not hold.)
+    if (options.abortSignal?.aborted && !applying) return null;
+    if (options.abortSignal?.aborted) {
+      emit({type: 'log', message:
+        `Stopped while putting the nx2-flow HEN in place (${error.message}). The official kaiHEN HEN is staged`});
+      return null;
+    }
     emit({type: 'log', message:
       `Could not use the nx2-flow HEN: ${error.message}. Using the official kaiHEN HEN instead`});
     return null;

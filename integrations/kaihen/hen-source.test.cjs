@@ -403,3 +403,24 @@ test('a stage left unknown is never handed on: each launcher removes its run fol
     assert.deepEqual(await fs.readdir(path.join(support, runs)), [], `${name} left its run folder`);
   }
 });
+
+test('a stop while the fork is being put in place, which then fails, says the official HEN is staged', async t => {
+  const root = await staged(await temporary(t));
+  const before = await snapshot(root);
+  const controller = new AbortController();
+  const {emit, lines} = collect();
+  // (the stop comes while the second layout is being replaced, and that replacement fails)
+  let renames = 0;
+  const io = {...henSource.FILE_IO, rename: async (...args) => {
+    if (++renames === 2) { controller.abort(); throw Object.assign(Error('rename failed on cue'), {code: 'EIO'}); }
+    return henSource.FILE_IO.rename(...args);
+  }};
+  const done = await henSource.withFork(root, 'cache', {henSource: 'nx2flow', abortSignal: controller.signal}, {
+    pinnedArchive: async () => 'fork.zip', extract: forkExtract(), requireRegular: regularFile,
+    emit, ...harness, io,
+  });
+  assert.equal(done, null);
+  assert.ok(lines.some(line => /^Stopped while putting the nx2-flow HEN in place/.test(line) &&
+    /official kaiHEN HEN is staged/.test(line)), JSON.stringify(lines));
+  assert.deepEqual(await snapshot(root), before);
+});
