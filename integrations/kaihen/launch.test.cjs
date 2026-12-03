@@ -28,6 +28,21 @@ async function temporary(t) {
   return root;
 }
 
+const SOURCE_FILES = {
+  'engine/hen.cjs': launcher.CIV7_PROGRAMS,
+  'engine/run.cjs': 'engine/run.cjs',
+  'engine/switch2/ro/start-hen.cjs': launcher.CIV7_STAGE_GAME,
+  'bridge/civ_bridge.js': 'bridge/civ_bridge.js',
+};
+
+async function writeSource(base) {
+  for (const [name, text] of Object.entries(SOURCE_FILES)) {
+    const file = path.join(base, name);
+    await fs.mkdir(path.dirname(file), {recursive: true});
+    await fs.writeFile(file, text);
+  }
+}
+
 function digest(bytes) {
   return crypto.createHash('sha256').update(bytes).digest('hex');
 }
@@ -54,11 +69,10 @@ async function fixture(t) {
     await fs.copyFile(originals[url.slice('fixture:'.length)], destination);
   };
   const extract = async (_archive, destination, archiveRoot) => {
-    const base = archiveRoot ? path.join(destination, archiveRoot) : destination;
-    for (const name of archiveRoot ? ['engine/hen.cjs', 'engine/run.cjs', 'bridge/civ_bridge.js'] :
-      ['ro/main', 'hen/main', 'game/main', 'bootstrap.bin', 'hbmenu.nro',
-        'programs/ounceshell.nro', 'licenses/kaiHEN-GPL-2.0.txt']) {
-      const file = path.join(base, name);
+    if (archiveRoot) return writeSource(path.join(destination, archiveRoot));
+    for (const name of ['ro/main', 'hen/main', 'game/main', 'bootstrap.bin', 'hbmenu.nro',
+      'programs/ounceshell.nro', 'licenses/kaiHEN-GPL-2.0.txt']) {
+      const file = path.join(destination, name);
       await fs.mkdir(path.dirname(file), {recursive: true});
       await fs.writeFile(file, name);
     }
@@ -88,6 +102,54 @@ test('archive paths stay within their expected root', () => {
   assert.throws(() => launcher.validateEntries(['other-root/run.cjs'], 'source-root'), /unsafe/);
 });
 
+test('archives holding a symbolic link are rejected before extraction', async t => {
+  const root = await temporary(t);
+  const content = path.join(root, 'content');
+  await fs.mkdir(content);
+  await fs.symlink(os.homedir(), path.join(content, 'home'));
+  const archive = path.join(root, 'linked.zip');
+  require('node:child_process').execFileSync('/usr/bin/zip', ['-qry', archive, '.'], {cwd: content});
+  const destination = path.join(root, 'out');
+  await assert.rejects(launcher.extractArchive(archive, destination, null), /link or special file/);
+  await assert.rejects(fs.lstat(destination), {code: 'ENOENT'});
+});
+
+test('the Civ7 host stages every sdcard file and removes the replaced OunceShell', async t => {
+  const f = await fixture(t);
+  const sdcardFiles = [
+    'sdcard/kaihen/bin/ro/main', 'sdcard/kaihen/bin/hen/main', 'sdcard/kaihen/bin/game/main',
+    'sdcard/kaihen/bin/attach/subsdk', 'sdcard/kaihen/system.json', 'sdcard/kaihen/lib/libounce.so.1',
+    'sdcard/hbmenu.nro', 'sdcard/switch/ounceshell/ounceshell.nro',
+  ];
+  const extract = async (_archive, destination, archiveRoot) => {
+    if (archiveRoot) return writeSource(path.join(destination, archiveRoot));
+    for (const name of ['bootstrap.bin', 'licenses/kaiHEN-GPL-2.0.txt', ...sdcardFiles]) {
+      const file = path.join(destination, name);
+      await fs.mkdir(path.dirname(file), {recursive: true});
+      await fs.writeFile(file, name);
+    }
+  };
+  const staged = await launcher.stageArchives(path.join(f.root, 'support'),
+    {source: path.join(f.root, 'source.zip'), kaihen: path.join(f.root, 'kaihen.zip')}, {extract});
+  const hen = await fs.readFile(path.join(staged.source, 'engine/hen.cjs'), 'utf8');
+  const programs = new Function('fs', 'path', 'ship', 'options', 'programDirectory',
+    hen + 'return programs;')(require('node:fs'), path, staged.testship, {programs: true},
+    path.join(staged.testship, 'programs'));
+  assert.deepEqual(programs.map(file => file.target).sort(), [
+    '/kaihen/bin/attach/subsdk', '/kaihen/bin/ro/main', '/kaihen/lib/libounce.so.1',
+    '/kaihen/system.json', '/switch/ounceshell/ounceshell.nro',
+  ]);
+  const start = await fs.readFile(path.join(staged.source, 'engine/switch2/ro/start-hen.cjs'), 'utf8');
+  assert.match(start, /root-native-file-delete', root: fsRoot, target: '\/switch\/ounceshell\.nro'/);
+});
+
+test('a changed Civ7 host is not run with partial SD staging', async t => {
+  const root = await temporary(t);
+  await writeSource(root);
+  await fs.writeFile(path.join(root, 'engine/hen.cjs'), 'changed');
+  await assert.rejects(launcher.routeSdcardFiles(root), /Civ7 kaiHEN host changed/);
+});
+
 test('a release with an sdcard tree is presented in the flat layout the hosts read', async t => {
   const root = await temporary(t);
   const files = [
@@ -106,25 +168,20 @@ test('a release with an sdcard tree is presented in the flat layout the hosts re
   assert.ok(result.created.includes('ro/main'));
   for (const name of layout.requiredFiles())
     assert.ok(layout.isFile(path.join(root, name)), `missing ${name}`);
-  // The sdcard/ tree stays available: the release keeps its own copy.
   assert.ok(layout.isFile(path.join(root, 'sdcard/kaihen/bin/ro/main')));
 });
 
 test('the staged package of an sdcard release holds every file the hosts read', async t => {
   const f = await fixture(t);
-  // The release ships the sdcard/ tree; the staged package must still hold
-  // the flat paths the Civ7, ns2jb and Seedsow hosts read.
   const sdcardFiles = [
     'sdcard/kaihen/bin/ro/main', 'sdcard/kaihen/bin/hen/main',
     'sdcard/kaihen/bin/game/main', 'sdcard/hbmenu.nro',
     'sdcard/switch/ounceshell/ounceshell.nro',
   ];
   const extract = async (_archive, destination, archiveRoot) => {
-    const base = archiveRoot ? path.join(destination, archiveRoot) : destination;
-    const names = archiveRoot ? ['engine/hen.cjs', 'engine/run.cjs', 'bridge/civ_bridge.js'] : [
-      'bootstrap.bin', 'licenses/kaiHEN-GPL-2.0.txt', ...sdcardFiles];
-    for (const name of names) {
-      const file = path.join(base, name);
+    if (archiveRoot) return writeSource(path.join(destination, archiveRoot));
+    for (const name of ['bootstrap.bin', 'licenses/kaiHEN-GPL-2.0.txt', ...sdcardFiles]) {
+      const file = path.join(destination, name);
       await fs.mkdir(path.dirname(file), {recursive: true});
       await fs.writeFile(file, name);
     }
@@ -134,7 +191,6 @@ test('the staged package of an sdcard release holds every file the hosts read', 
     {extract});
   for (const name of layout.requiredFiles())
     assert.ok(layout.isFile(path.join(staged.testship, name)), `missing ${name}`);
-  // The release keeps its own sdcard/ tree next to the flat copies.
   assert.ok(layout.isFile(path.join(staged.testship, 'sdcard/kaihen/bin/hen/main')));
 });
 

@@ -137,17 +137,62 @@ function validateEntries(names, archiveRoot) {
   }
 }
 
+async function rejectLinks(directory) {
+  for (const entry of await fs.readdir(directory, {withFileTypes: true})) {
+    if (entry.isDirectory()) await rejectLinks(path.join(directory, entry.name));
+    else if (!entry.isFile()) throw Error('Archive contains a link or special file');
+  }
+}
+
 async function extractArchive(archive, destination, archiveRoot) {
   const listing = await command('/usr/bin/unzip', ['-Z', '-1', archive]);
   validateEntries(listing.trimEnd().split('\n'), archiveRoot);
+  const details = await command('/usr/bin/unzip', ['-Z', archive]);
+  if (details.split('\n').some(line => /^l[-rwxsStT]{9}\s/.test(line)))
+    throw Error('Archive contains a link or special file');
   await fs.mkdir(destination, {recursive: true, mode: 0o700});
   await command('/usr/bin/unzip', ['-q', archive, '-d', destination]);
+  await rejectLinks(destination);
 }
 
 async function requireRegular(file, label) {
   const info = await fs.lstat(file);
   if (!info.isFile() || info.isSymbolicLink()) throw Error(`Missing ${label}`);
   return file;
+}
+
+const CIV7_PROGRAMS = `  const programs = options.programs && fs.existsSync(programDirectory) ?
+    fs.readdirSync(programDirectory, {withFileTypes: true})
+      .filter(entry => entry.isFile() && !entry.name.startsWith('.'))
+      .map(entry => ({source: path.join(programDirectory, entry.name), target: \`/switch/\${entry.name}\`})) : [];
+`;
+const CIV7_SDCARD_PROGRAMS = `  const stagedByHost = new Set(['/hbmenu.nro', '/kaihen/bin/game/main', '/kaihen/bin/hen/main']);
+  const sdcardFiles = (folder, prefix) => fs.readdirSync(folder, {withFileTypes: true})
+    .filter(entry => !entry.name.startsWith('.'))
+    .flatMap(entry => entry.isDirectory() ? sdcardFiles(path.join(folder, entry.name), \`\${prefix}/\${entry.name}\`) :
+      entry.isFile() ? [{source: path.join(folder, entry.name), target: \`\${prefix}/\${entry.name}\`}] : []);
+  const programs = options.programs && fs.existsSync(path.join(ship, 'sdcard')) ?
+    sdcardFiles(path.join(ship, 'sdcard'), '').filter(file => !stagedByHost.has(file.target)) :
+    options.programs && fs.existsSync(programDirectory) ?
+    fs.readdirSync(programDirectory, {withFileTypes: true})
+      .filter(entry => entry.isFile() && !entry.name.startsWith('.'))
+      .map(entry => ({source: path.join(programDirectory, entry.name), target: \`/switch/\${entry.name}\`})) : [];
+`;
+const CIV7_STAGE_GAME = `    console.log('Staging game loader');
+`;
+const CIV7_REPLACED_SHELL = `    if (programs.some(program => program.target === '/switch/ounceshell/ounceshell.nro'))
+      await memory.request({command: 'root-native-file-delete', root: fsRoot, target: '/switch/ounceshell.nro'});
+`;
+
+async function routeSdcardFiles(source) {
+  const hen = path.join(source, 'engine', 'hen.cjs');
+  const startHen = path.join(source, 'engine', 'switch2', 'ro', 'start-hen.cjs');
+  const [henText, startText] = await Promise.all([fs.readFile(hen, 'utf8'), fs.readFile(startHen, 'utf8')]);
+  if (!henText.includes(CIV7_PROGRAMS) || !startText.includes(CIV7_STAGE_GAME))
+    throw Error('Civ7 kaiHEN host changed; inspect its SD card staging before running');
+  await fs.writeFile(hen, henText.replace(CIV7_PROGRAMS, CIV7_SDCARD_PROGRAMS), {mode: 0o600});
+  await fs.writeFile(startHen, startText.replace(CIV7_STAGE_GAME, CIV7_REPLACED_SHELL + CIV7_STAGE_GAME),
+    {mode: 0o600});
 }
 
 async function stageArchives(supportRoot, archives, options = {}) {
@@ -168,16 +213,16 @@ async function stageArchives(supportRoot, archives, options = {}) {
     await fs.rm(sourceUnpack, {recursive: true, force: true});
     emit(event('extracting', 'Preparing kaiHEN files'));
     await extract(archives.kaihen, testship, null);
-    // Releases from 20261127 ship an sdcard/ tree; the Civ7 host reads
-    // the flat paths, so present the release in the layout it expects.
     layout.normalizeRelease(testship);
     for (const [name, label] of [
       ['engine/hen.cjs', 'Civ7 kaiHEN entrypoint'],
       ['engine/run.cjs', 'Civ7 FS engine'],
       ['bridge/civ_bridge.js', 'CivSwitch bridge'],
+      ['engine/switch2/ro/start-hen.cjs', 'Civ7 HEN starter'],
     ]) await requireRegular(path.join(source, name), label);
     for (const name of [...layout.requiredFiles(), 'licenses/kaiHEN-GPL-2.0.txt'])
       await requireRegular(path.join(testship, name), `kaiHEN ${name}`);
+    await routeSdcardFiles(source);
     return {runRoot, source, testship};
   } catch (error) {
     await fs.rm(runRoot, {recursive: true, force: true});
@@ -382,6 +427,6 @@ if (require.main === module) main().catch(error => {
   process.exitCode = 1;
 });
 
-module.exports = {ARCHIVES, PREFIX, requireIPv4, sha256, pinnedArchive,
-  validateEntries, extractArchive, stageArchives, observe, failureReason,
+module.exports = {ARCHIVES, PREFIX, CIV7_PROGRAMS, CIV7_STAGE_GAME, requireIPv4, sha256, pinnedArchive,
+  validateEntries, extractArchive, routeSdcardFiles, stageArchives, observe, failureReason,
   preserveFailureDiagnostics, launch, main};

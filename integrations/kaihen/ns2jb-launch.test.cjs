@@ -76,7 +76,6 @@ test('validates package entries before starting a host', async t => {
 test('stages an sdcard release with the flat paths the host reads', async t => {
   const f = await fixture(t);
   const extract = async (_archive, destination) => {
-    // A release that ships the sdcard/ tree instead of the flat one.
     for (const name of ['bootstrap.bin', 'licenses/kaiHEN-GPL-2.0.txt',
       'sdcard/kaihen/bin/ro/main', 'sdcard/kaihen/bin/hen/main',
       'sdcard/kaihen/bin/game/main', 'sdcard/hbmenu.nro',

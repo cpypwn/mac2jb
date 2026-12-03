@@ -98,7 +98,6 @@ test('stage accepts an sdcard release and keeps the flat paths the host reads', 
         await files(path.join(destination, SOURCE.archiveRoot), sourceLayout());
         return;
       }
-      // A release that ships the sdcard/ tree instead of the flat one.
       const sdcard = [
         'sdcard/kaihen/bin/ro/main', 'sdcard/kaihen/bin/hen/main',
         'sdcard/kaihen/bin/game/main', 'sdcard/hbmenu.nro',
@@ -110,7 +109,6 @@ test('stage accepts an sdcard release and keeps the flat paths the host reads', 
       {extract, skipSetupGuard: true});
     for (const name of layout.requiredFiles())
       assert.ok(layout.isFile(path.join(result.kaihen, name)), `missing ${name}`);
-    // The release keeps its own sdcard/ tree next to the flat copies.
     assert.ok(layout.isFile(path.join(result.kaihen, 'sdcard/kaihen/bin/hen/main')));
     await fs.rm(result.runRoot, {recursive: true});
   });
