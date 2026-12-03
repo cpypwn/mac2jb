@@ -12,8 +12,6 @@ import Combine
     @Published private(set) var diagnosticLogURL: URL?
 
     var isRunning: Bool { process != nil }
-    var lastError: String? { errorMessage }
-    var activity: String { log }
 
     private var process: Process?
     private var attempt = UUID()

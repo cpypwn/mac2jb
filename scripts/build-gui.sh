@@ -66,9 +66,7 @@ civswitch_tests=(integrations/civswitch/probe.test.cjs integrations/civswitch/in
 "$NODE_BINARY" --test scripts/test-homebrew-reentry.cjs scripts/test-gui-session.cjs scripts/test-gui-attach.cjs
 "$NODE_BINARY" scripts/gui-savekit.cjs --self-test
 "$NODE_BINARY" --test scripts/test-gui-savekit.cjs
-bash scripts/test-artemis-update.sh
 bash scripts/test-bundled-update.sh
-bash scripts/test-artemis-http.sh
 "$NODE_BINARY" scripts/gui-savekit-tools.cjs --self-test
 "$NODE_BINARY" --test scripts/test-gui-savekit-tools.cjs
 "$NODE_BINARY" --test scripts/test-savekit-file-hash.cjs

@@ -5,10 +5,6 @@ struct OunceCakeGame: Decodable, Equatable, Identifiable {
     let name: String
     let storages: [Int]
     var id: String { titleId }
-    var storageDescription: String {
-        storages.map { [2: "Game card", 4: "Internal storage", 5: "SD card"][$0] ?? "Unknown storage" }
-            .joined(separator: ", ")
-    }
 }
 
 enum OunceCakeService {
@@ -30,10 +26,8 @@ struct OunceCakeSession: Equatable {
     private(set) var consoleAddress = ""
     private(set) var service: OunceCakeService = .webDAV
     private(set) var games: [OunceCakeGame] = []
-    private(set) var selectedTitleId: String?
     private(set) var endpoint: OunceCakeEndpoint?
     var hasStarted: Bool { stage != .idle }
-    var selectedGame: OunceCakeGame? { games.first { $0.titleId == selectedTitleId } }
 
     static func validConsoleAddress(_ text: String) -> String? {
         let address = text.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -75,7 +69,6 @@ struct OunceCakeSession: Equatable {
 
     @discardableResult mutating func select(titleId: String) -> Bool {
         guard stage == .choosing, games.contains(where: { $0.titleId == titleId }) else { return false }
-        selectedTitleId = titleId
         stage = .preparing
         return true
     }

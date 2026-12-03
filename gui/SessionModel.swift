@@ -97,7 +97,6 @@ private struct GUIEvent: Decodable {
     let line: Int?
     let label: String?
     let remainingMs: Double?
-    let durationMs: Double?
     let games: [OunceCakeGame]?
     let host: String?
     let port: Int?
@@ -121,7 +120,6 @@ private struct GUIEvent: Decodable {
     let entries: [SaveKitListedEntry]?
     let inventory: [SaveKitArchiveEntry]?
     let inventoryTotal: Int?
-    let failedSpaces: Int?
     let reportPath: String?
     let truncated: Bool?
 }
@@ -252,7 +250,6 @@ private struct GUIEvent: Decodable {
     @Published private(set) var rpcStatus = ""
     @Published private(set) var dumpFolder: URL?
     @Published private(set) var homebrewMessage = ""
-    @Published private(set) var homebrewFolder: URL?
     @Published private(set) var homebrewApp: HomebrewAppID = .ounceCake
     @Published private(set) var modloaderInstallReady = false
     @Published private(set) var homebrewStopPending = false
@@ -305,7 +302,6 @@ private struct GUIEvent: Decodable {
     private var bootstrapStartedAt: Date?
     private var bootstrapFinishAt: Date?
     private var bootstrapTimer: Timer?
-    private var hasEnumeratedSuccessfully = false
     private let addressProvider: () -> [NetworkAddress]
     private let networkDefaults: UserDefaults
     private var preferredNetworkInterface: String?
@@ -614,10 +610,6 @@ private struct GUIEvent: Decodable {
         !isBusy && phase != .awaitingSave && !driverSetupRunning && hostProcess == nil && hidProcess == nil
     }
 
-    var shouldShowFirstTimeFooter: Bool {
-        !hasEnumeratedSuccessfully && [.preparing, .ready, .failed, .cancelled].contains(phase)
-    }
-
     func prepare() {
         if networkRefreshTimer == nil {
             networkRefreshTimer = Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { [weak self] _ in
@@ -791,7 +783,7 @@ private struct GUIEvent: Decodable {
         sdConsoleAddress = ""; sdBrowserURL = nil; sdFTPURL = ""
         sdBusy = false; sdRunning = false
         sdMessage = "Hold RPC to browse the Switch SD card read-only"
-        homebrewMessage = ""; homebrewFolder = nil; homebrewApp = .ounceCake; pendingHomebrewAction = nil
+        homebrewMessage = ""; homebrewApp = .ounceCake; pendingHomebrewAction = nil
         modloaderInstallReady = false; modloaderUsedMacFolder = false
         homebrewStopPending = false
         ounceCakeSession = OunceCakeSession(); selectedOunceCakeGame = ""
@@ -801,7 +793,6 @@ private struct GUIEvent: Decodable {
         resetKeyboardTextTransfer()
         currentUSBStepHasProof = false; safeBootstrapRetryAfterUSBFailure = false
         bootstrapSaveCommandSent = false; saveTypingStarted = false; saveCommandStarted = false; saveCommandCompleted = false
-        hasEnumeratedSuccessfully = false
         resetBootstrapTiming()
         hostStageLabel = "Waiting for the Switch to connect over the local network"
         hostStageProgress = nil
@@ -1126,10 +1117,6 @@ private struct GUIEvent: Decodable {
     }
 
     func revealDumpFolder() { if let dumpFolder { NSWorkspace.shared.open(dumpFolder) } }
-
-    func revealHomebrewLogs() {
-        if let folder = homebrewFolder ?? runFolder { NSWorkspace.shared.open(folder) }
-    }
 
     func launchOunceCake(ftp: Bool) {
         guard canLaunchOunceCake, (!isAttachedCivSwitchFS || ftp),
@@ -1536,8 +1523,6 @@ private struct GUIEvent: Decodable {
         return suffix.reversed().reduce(url) { $0.appendingPathComponent($1) }
     }
 
-    func clearLog() { log = "" }
-
     func recordDiagnostic(_ message: String) { append(message) }
 
     private func startHost(root: URL) {
@@ -1685,7 +1670,6 @@ private struct GUIEvent: Decodable {
         if role == "host", event.type == "cleanup-blocked" || event.cleanupBlocked == true {
             guard postRun.receive("cleanup-blocked") else { return }
             if ounceCakeSession.hasStarted { ounceCakeSession.stop(cleanupBlocked: true) }
-            if let folder = sessionURL(event.path) { homebrewFolder = folder }
             homebrewMessage = event.message ?? "The tool could not confirm that its server stopped safely."
             append(homebrewMessage, channel: .host)
             presentPostRunState()
@@ -2006,7 +1990,6 @@ private struct GUIEvent: Decodable {
                   pendingHomebrewAction == "modloader-install",
                   postRun.launchHomebrew() else { return }
             pendingHomebrewAction = nil
-            if let folder = sessionURL(event.path) { homebrewFolder = folder }
             homebrewMessage = event.message ?? (modloaderUsedMacFolder
                 ? "Writing selected mods to the Switch SD card, then installing the modloader…"
                 : "Installing the modloader using mods on the Switch SD card…")
@@ -2019,7 +2002,6 @@ private struct GUIEvent: Decodable {
         case "modloader-ready":
             guard role == "host", homebrewApp == .modloader,
                   postRun.receive("homebrew-running") else { return }
-            if let folder = sessionURL(event.path) { homebrewFolder = folder }
             modloaderInstallReady = true
             homebrewMessage = event.message ?? "Modloader installed for this boot."
             presentPostRunState()
@@ -2040,7 +2022,6 @@ private struct GUIEvent: Decodable {
                 postRun.launchHomebrew()
             }
             guard postRun.receive("homebrew-failed") else { return }
-            if let folder = sessionURL(event.path) { homebrewFolder = folder }
             homebrewMessage = event.message ?? "The modloader install failed. Restart the Switch before another attempt."
             presentPostRunState()
         case "homebrew-stopping":
@@ -2075,7 +2056,6 @@ private struct GUIEvent: Decodable {
                 ounceCakeFTPURL = ounceCakeFTPRequested && !isAttachedCivSwitchFS ? event.ftpURL : nil
             }
             guard role == "host", postRun.receive(event.type, retrySafe: event.retrySafe == true) else { return }
-            if let folder = sessionURL(event.path) { homebrewFolder = folder }
             if event.type == "homebrew-stopped" || event.type == "homebrew-failed" {
                     }
             if event.type == "homebrew-failed" { homebrewStopPending = false }
@@ -2100,7 +2080,6 @@ private struct GUIEvent: Decodable {
             }
             guard postRun.receive(event.type) else { return }
             ounceCakeSession = session; selectedOunceCakeGame = session.games.first?.titleId ?? ""
-            if let folder = sessionURL(event.path) { homebrewFolder = folder }
             homebrewMessage = "Choose a game to make its files available over \(isAttachedCivSwitchFS ? "FTP on your Switch" : ounceCakeFTPRequested ? "FTP on this Mac" : "WebDAV")."
             presentPostRunState()
         case "homebrew-progress":
@@ -2204,7 +2183,6 @@ private struct GUIEvent: Decodable {
             rememberSuccessfulController(event.controller)
             isEnumerating = false; progress = 0
             if phase == .bootstrap {
-                hasEnumeratedSuccessfully = true
                 startBootstrapTimingIfNeeded()
             }
             if phase == .bootstrap { status = "Typing the SmileBASIC bootstrap"; progressLabel = "Typing bootstrap lines" }
