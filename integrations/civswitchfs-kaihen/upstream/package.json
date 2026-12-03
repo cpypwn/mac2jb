@@ -6,20 +6,30 @@
   "description": "CivSwitch FS privilege-escalation research payload",
   "scripts": {
     "build": "node tools/build.mjs",
+    "persist": "node tools/persist.mjs",
     "persist:build": "node tools/persist-build.mjs",
     "persist:install": "node tools/persist-install.mjs",
     "persist:chain": "node tools/persist-install.mjs --chain",
     "persist:split": "node tools/persist-install.mjs --split",
     "send": "node tools/send.mjs",
     "send:chain": "node tools/send.mjs --entry src/chain.mjs",
-    "check": "node tools/check.mjs",
-    "example:user-storage": "node tools/send.mjs --entry examples/user-storage.mjs"
+    "check": "npm run lint && npm run format:check && node tools/check.mjs",
+    "example:user-storage": "node tools/send.mjs --entry examples/user-storage.mjs",
+    "lint": "node tools/lint-globals.mjs --check && oxlint --deny-warnings && node tools/lint-predicates.mjs",
+    "lint:fix": "oxlint --fix && npm run format",
+    "lint:globals": "node tools/lint-globals.mjs",
+    "format": "eslint --fix",
+    "format:check": "eslint"
   },
   "devDependencies": {
-    "esbuild": "^0.28.2"
+    "@stylistic/eslint-plugin": "^6.0.1",
+    "acorn": "^8.19.0",
+    "esbuild": "^0.28.2",
+    "eslint": "^10.15.0",
+    "oxlint": "^1.95.0"
   },
   "engines": {
-    "node": ">=20"
+    "node": "^20.19.0 || ^22.13.0 || >=24"
   },
   "license": "MIT"
 }

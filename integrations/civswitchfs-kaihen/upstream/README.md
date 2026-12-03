@@ -3,9 +3,12 @@
 > [!IMPORTANT]
 > Thanks to [**Slapah**](https://github.com/byizmysh/IZCIVSwitch/blob/main/NOTICE.md#upstream) for the ns2jb filesystem port to CivSwitch and [**Kurumuz**](https://gitlab.com/kurumuz/ns2jb) for the improved fork of ns2jb from [**pepsipu**](https://gitlab.com/pepsipu/ns2jb), which laid the groundwork for this research. All kudos goes to them for the Civ FS port :heart: This is a fork of CivSwitchFS which is by **Nerisma**, who did the difficult work of getting FS acquisition work locally!
 
+> [!CAUTION]
+> Beware that this FS exploit is not 100% safe, it could corrupt your save, cache or worse. We had reported bricks on forks using that FS implementation as a base (BEFORE [4049cd7](https://github.com/ItsNerisma/CivSwitchFS/commit/4049cd716147bff5dd17ecb545da857f9a453a7f)). No bricks reported yet for this repo alone, but very well could be. Read [BRICK_RISKS.md](BRICK_RISKS.md) for a full explanation.
+
 CivSwitchFS provides **access to FS privileges** through an elevated fsp-srv handle. It runs inside the **CivSwitch Remote JS Loader**. The FS access can be chained into a full **kaiHEN boot** (homebrew enabler), which is what this fork provides, see [Booting kaiHEN](#usage).
 
-## A bit of a preface
+---
 
 Smol demo of CivSwitchFS: https://streamable.com/bhgobg
 
@@ -21,27 +24,33 @@ There will be updates, and you'll need to update manually.
 
 Beware that fs vuln can be risky to utilize and may corrupt things like your save file, or more. If you want minimal brick risk, then wait on. Meanwhile, see [BRICK_RISKS](./BRICK_RISKS.md).
 
-### Tested configuration
+**It's intended for devs**, as all I give is a god `fsp-srv` handle (full FS) for you to play with. The rest is for you to figure out. 
+
+---
+
+#### Tested configuration
 
 - Nintendo Switch 2, firmware **23.0.1** (only exFAT fw tested, FAT32 should work too). Do not use on lower firmware!
 - **Civilization VII 1.0.0**, physical cartridge
 - CivSwitch Remote JS Loader already running (follow [CivSwitch instructions](https://github.com/Gezine/CivSwitch))
-- kaiHEN 20261117.1 (later versions may not work)
+- kaiHEN 20261201 (later versions may not work)
 
-### Requirements
+#### Requirements
 
 - Node.js **20 or later** and npm
 - A Switch 2 with the CivSwitch Remote JS Loader already running and reachable on the local network when installing persistence or sending a payload
 - A microSD card, formatted fat32 or exfat (can be non-express, press home on micronag)
-- A Switch 2 game, physical or digital, can be a demo. If you're not sure: The bottom right animation on startup should be a switch 2 one.
+- A Switch 1 or 2 game, physical or digital, can be a demo.
 
-## Usage
+---
+
+### Usage
 
 Install dependencies once from this repository:
 
-~~~sh
+```bash
 npm install
-~~~
+```
 
 ### Persist the whole kaiHEN chain (recommended)
 
@@ -49,8 +58,13 @@ npm install
    to delete your save file and reinstall it occasionally. [This esp32 LDN
    approach](https://github.com/SeanHeuc/CivSwitch/tree/main/esp32-ldn-civ7)
    is highly recommended.
-1. Download a version of kaiHEN for SD card use (e.g. from [here](https://github.com/s8n/CivSwitchFS-kaiHEN/releases/)),
-   extract it on your SD card, and then insert your microSD card **before** you start.
+1. Download our kaiHEN 20261201 release for SD card use
+   (`kaiHEN-20261201-civswitchfs.zip`, e.g. from
+   [here](https://github.com/s8n/CivSwitchFS-kaiHEN/releases/)), copy the
+   contents of its `sdcard/` folder to the root of your microSD card, also
+   copy `bootstrap.bin` to `/kaihen/bin/bootstrap.bin` (our chain reads it
+   from the card, unlike upstream's own acquisition tool), and then insert
+   the card **before** you start.
 2. Set up a network connection that won't get you Nintendo server access.
    Be very careful with this. If you don't know how to do this right,
    DO NOT USE THIS YET. It's not worth the risk of getting the blacklist
@@ -75,34 +89,18 @@ npm install
 
 **Tip:** You can go to Civ 7 settings -> Console to disable opening movies.
 
-#### For advanced users: Manually structuring SD card files
+Note: To run a different kaiHEN build than the one marked as supported by
+the version of CivSwitchFS-kaiHEN you're running, create an empty
+file `/kaihen/civswitchfs-skipcheck` on the card. You'll need to copy over the new sdcard/ folder contents over, alongside putting `bootstrap.bin` to `/kaihen/bin/bootstrap.bin`. No support will be provided for users running unsupported versions.
 
-Currently the official kaiHEN distribution has a different file layout than it expects on zip.
-
-The copy in this repo's releases is going to match the SD format, but if you want to make your own, e.g. to run a later version, structure it like so:
-
-| kaiHEN release file | SD card path |
-|---|---|
-| `bootstrap.bin` | `/kaihen/bin/bootstrap.bin` |
-| `ro/main` | `/kaihen/bin/ro/main` |
-| `hen/main` | `/kaihen/bin/hen/main` |
-| `game/main` | `/kaihen/bin/game/main` |
-| `hbmenu.nro` | `/hbmenu.nro` |
-| `programs/ounceshell.nro` | `/switch/ounceshell/ounceshell.nro` |
-
-If a file is missing, the chain refuses right after the promotion with
-`SD files missing: …` instead of wasting the boot.
-
-Extracting the official kaiHEN zip straight onto the card root may also work, there's code to catch that case.
-
-To run a different kaiHEN build than the pinned one, create an empty
-file `/kaihen/civswitchfs-skipcheck` on the card: the chain then skips
-the file-identity (size) checks and only requires the files to exist.
+Our releases are cut from the upstream build plus two additions: the
+`kaihen-civswitch.json` support descriptor (lets the payload check it is
+running against a release it knows) and `payload.js` (the kaiHEN chain,
+used by the split persistent install), with upstream's root-level
+`bootstrap.bin` also copied to `sdcard/kaihen/bin/bootstrap.bin` because
+our chain reads it from the card.
 
 ### Launch CivSwitchFS by itself (not for end users)
-
-If you are not going for persistence, just start the CivSwitch Remote JS Loader
-using your usual CivSwitch setup. Then send the payload 
 
 ~~~sh
 npm run send -- <console-ip>
@@ -111,50 +109,34 @@ npm run send -- <console-ip>
 Wait for **`You just Civ Sevened your machine, congrats`** which obviously means success :tada: !
 Then, the loader automatically shows `Awaiting payload at <ip>:9026` and you are free to send payloads.
 
-### Race timing schedule
-
-The canary campaign uses this fixed schedule, in nanoseconds:
-
-~~~js
-var roleDelays = [0, 300000, 350000, 450000, 550000, 650000, 1000000, 1200000, 1300000, 1700000];
-var guardDelays = [150000, 300000];
-~~~
-
-The payload reads these values from [`src/core/config.mjs`](src/core/config.mjs). It does not load or save timing schedules in save data; changing the schedule requires changing the code.
-
-### Controls
-
-- **B**: stops after the current wave clean up
-- **Y**: toggle between normal and verbose summaries
-
 ## Booting kaiHEN manually
 
 `tools/kaihen.mjs` chains the FS access into a full [kaiHEN](https://github.com/ouncebrew/kaihen)
 boot. Once kaiHEN runs, holding R while opening a game starts hbmenu
 instead of the game. kaiHEN normally starts from SmileBASIC (a Switch
 game with a built-in BASIC interpreter); this chain starts it from
-Civilization VII. Targets the **20261117.1** release on firmware 23.0.1;
-the previous **20261116** chain was verified both docked (Ethernet) and
-undocked (WiFi).
+Civilization VII. Targets the **20261201** release on firmware 23.0.1.
 
 On top of the usual setup you need:
 
-- the kaiHEN release unpacked on your computer
-- an SD card in the console: the first run copies hbmenu, the game loader
-  and the HEN programs to it, later runs can pass `--no-stage`
+- the kaiHEN release unpacked on your computer (the 20261201 zip as
+  extracted, `sdcard/` and `bootstrap.bin` included)
+- an SD card in the console: the first run copies hbmenu, the game loader,
+  the HEN programs and the shared libraries to it, later runs can pass
+  `--no-stage`
 
 Run the exploit first, wait for the success line, then the launcher:
 
 ```sh
 npm run send -- <console-ip>      # wait for "You just Civ Sevened"
-node tools/kaihen.mjs <console-ip> --dir /path/to/kaiHEN-20261117.1
+node tools/kaihen.mjs <console-ip> --dir /path/to/kaiHEN-20261201
 ```
 
 A successful run ends with:
 
 ```
 KH: === HEN IS RUNNING ===
--- kaiHEN is running. Close Civilization VII normally; hold R while opening a Switch 2 game twice. --
+-- kaiHEN is running. Close Civilization VII normally; hold R while opening a Switch 1 or 2 game twice. --
 ```
 
 Then close Civ 7 normally (don't power off), hold R while opening another
@@ -172,7 +154,7 @@ want to keep it.
 
 | Option | Effect |
 |---|---|
-| `--dir DIR` | kaiHEN release folder, in our SD-shaped layout (default `../kaiHEN-20261117.1` from the repo root) |
+| `--dir DIR` | kaiHEN release folder (default `../kaiHEN-20261201` from the repo root). The 20261201 layout (`sdcard/`), the older flat layout and our SD-shaped layout are auto-detected |
 | `--status-only` | report SD state and exit |
 | `--force` | restage files even when their size already matches |
 | `--no-hbmenu`, `--no-programs` | skip staging those files |
@@ -182,26 +164,15 @@ want to keep it.
 
 ### When it fails
 
-- The promotion (`npm run send`, the race that wins the elevated fs
-  session) loses about 1 attempt in 3: `Canary did not flip` means the
-  attempt didn't take. Restart the game and retry. If it loses three
-  times in a row, power-cycle the console.
-- The layout stage crashes the game without any error output about half
-  the time: the log just stops after `DL5` or `FR0` (layout-stage
-  markers). Restart the game and retry; nothing launched yet, so the
-  boot is still usable.
-- One chain launch per console boot. After a run that reached
-  `launch complete`, power-cycle before trying again; the launcher
+- If it fails or freezes, restart your console (only hard-restart by holding
+  power for 15 seconds, don't close game normally outside of a success) and retry.
+- One kaiHEN launch per console boot. After a run that reached
+  `launch complete`, you cannot update or restart kaiHEN without a restart; the launcher
   refuses a second launch on the same boot.
-- Nothing may touch the loader session copy between its creation and the
-  bootstrap's first request on it. fs closes a session when a request
-  errors before its handler, and everything sent to a closed session
-  fails with kernel `0xF601` (SessionClosed). That is the whole reason
-  the debug diagnostics are opt-in.
 
 ## Troubleshooting
 
-If you're having issues with a reduced success rate, etc, you should reset your save fully and reinstall. This is recommended to do once if you're moving to v2 or onwards (v2 was released 2026-11-18).
+If you're having issues with a reduced success rate, etc, you should reset your save fully and reinstall. This is recommended to do when you're updating, especially if you're moving to v2 or onwards (v2 was released 2026-11-18).
 
 - (make sure your kaiHEN files on SD are up to date)
 - Delete your Civ7 save in Settings -> Data Management
@@ -211,7 +182,23 @@ If you're having issues with a reduced success rate, etc, you should reset your 
 - Boot up civ7, let it boot up kaiHEN
 - Then all subsequent attempts to boot kaiHEN should, hopefully, be less painful.
 
-## Notes
+### Controls
+
+- **B** or **Cancel**: finish the current wave, clean up, then stop without starting more waves or attempts
+- **Y**: toggle between normal and verbose summaries
+
+These controls work while the exploit is running.
+
+#### Race timing schedule
+
+The first attempt uses these built-in delays, in nanoseconds:
+
+- W0-W6, in role order: `0`, `300000`, `350000`, `450000`, `550000`, `650000`, `1000000`
+- W9 release: `1700000`
+- W10-W11 guards, after release: `150000`, `300000`
+- W7 and W8 filler workers are disabled. W12 is gate-driven and does not use this delay list.
+
+The built-in delays are in [`src/core/config.mjs`](src/core/config.mjs). After the controls pass, a safe failed campaign may adjust one delay for the next attempt when positive waves repeatedly fail the same timing gate. The adjustment stays in memory and is not saved in the game save. Change the source values to retune the baseline.
 
 - You can learn about how the exploit works [there](https://github.com/ItsNerisma/CivSwitchFS/blob/main/HOW_IT_WORKS.md)
 

@@ -1,10 +1,14 @@
 {
   "source": "https://github.com/s8n/CivSwitchFS-kaiHEN",
-  "commit": "76bc1e1dc2049874eccee1c77cebd2ad36ed0baa",
-  "testedConfiguration": "Upstream: Civ VII 1.0.0, Switch 2 firmware 23.0.1, kaiHEN 20261117.1",
-  "kaihenRelease": "https://github.com/s8n/CivSwitchFS-kaiHEN/releases/tag/20261117.1",
-  "kaihenUpstreamRelease": "https://github.com/ouncebrew/kaihen/releases/tag/20261117.1",
-  "chainSha256": "05920ce5842013b58c81627f6f1349569ffa4491864019f18a089235c4d8128e",
-  "persistBootstrapSha256": "1622dd53d511433218328ec47fc4e3bf03410e13bcf9e69f0be6efd531eb44f1",
+  "commit": "c493222ec9b7cb7f8b02980140ad68b52ece6ecc",
+  "merged": {
+    "source": "https://github.com/ItsNerisma/CivSwitchFS",
+    "commit": "3d4824376dbb5dabc8f8e9e328f34690634d6a41"
+  },
+  "testedConfiguration": "Upstream: Civ VII 1.0.0, Switch 2 firmware 23.0.1, kaiHEN 20261201",
+  "kaihenRelease": "https://github.com/s8n/CivSwitchFS-kaiHEN/releases/tag/20261201",
+  "kaihenUpstreamRelease": "https://github.com/ouncebrew/kaihen/releases/tag/20261201",
+  "chainSha256": "05119e70c89c67b51b5ae575a3f6dadab0abde2329707f97d0e086a39cee41d6",
+  "persistBootstrapSha256": "b26891521f8631d3595164cc6805ec9105d285c636bdf88ad837f95898fb2dae",
   "saveTemplateSha256": "32fa8a0d6dd0a480d8e541e63ea44c4619bc6f7be4282cfc3cb6a4f6d305dfae"
 }

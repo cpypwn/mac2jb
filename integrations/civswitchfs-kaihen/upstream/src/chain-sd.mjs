@@ -35,12 +35,13 @@ export async function run() {
     await runPromotion();
 
     // Gate on the retained-boot snapshot the chain re-derives from. A
-    // promotion lottery loss ends here, cleanly: restart the game and the
-    // whole sequence runs again.
+    // promotion lottery loss ends here without a launch, but the verdict
+    // line above still governs the next attempt: hard power-off first.
     const state = globalThis.fsKaihen;
     if (!state || !state.domainSession) {
         await log("CHAIN: promotion did not retain a session — " +
-            "kaiHEN not started; restart the game to retry");
+            "kaiHEN not started; hard power-off (hold Power for " +
+            "15 seconds), then boot again to retry");
         return;
     }
 

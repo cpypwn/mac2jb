@@ -18,6 +18,8 @@ export async function confirmBrickRisk(assumedYes, toolLabel) {
     console.log("further improvements are made, you should hold off if " +
         "you don't want");
     console.log("this risk.");
+    console.log("The risk exists for all, but appears to be more prevalent among the");
+    console.log("regular microSD (non-microSD express) users.");
 
     if (!stdin.isTTY) {
         console.log();

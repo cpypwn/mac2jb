@@ -4,13 +4,16 @@
 //
 // Usage:
 //   node tools/kaihen.mjs CONSOLE-IP [--dir DIR] [--status-only]
-//                         [--force] [--no-hbmenu] [--no-programs]
+//                         [--force] [--no-libs] [--no-system]
+//                         [--no-hbmenu] [--no-programs]
 //
-// DIR is the unpacked kaiHEN release, in our SD-shaped layout (default:
-// kaiHEN-20261117.1 next to this
-// repository). The main CivSwitchFS payload must have succeeded on this boot.
+// DIR is the unpacked kaiHEN release (default: kaiHEN-20261201 next to
+// this repository). Both release shapes are auto-detected: the 20261201
+// zip (bootstrap.bin at the root, the SD tree under sdcard/) and the older
+// flat shape (ro/, hen/, game/, programs/ at the root). Our SD-shaped
+// layout (kaihen/bin/...) also works. The main CivSwitchFS payload must
+// have succeeded on this boot.
 
-import fs from "node:fs";
 import fsp from "node:fs/promises";
 import net from "node:net";
 import path from "node:path";
@@ -21,8 +24,8 @@ import {buildPayload, ROOT} from "./bundle.mjs";
 
 const ROOT_DIR = path.dirname(fileURLToPath(import.meta.url));
 // ROOT is the repo root; the default ship sits NEXT TO the repo
-// (../kaiHEN-20261117.1), per the README.
-const DEFAULT_SHIP = path.join(ROOT, "..", "kaiHEN-20261117.1");
+// (../kaiHEN-20261201), per the README.
+const DEFAULT_SHIP = path.join(ROOT, "..", "kaiHEN-20261201");
 const TIMEOUT_MS = 900_000;
 
 const sdPath = {
@@ -30,6 +33,16 @@ const sdPath = {
     "ro": "/kaihen/bin/ro/main",
     "hen": "/kaihen/bin/hen/main",
     "game": "/kaihen/bin/game/main",
+    "attach": "/kaihen/bin/attach/subsdk",
+    "system": "/kaihen/system.json",
+    "lib-ounce": "/kaihen/lib/libounce.so.1",
+    "lib-stdcpp": "/kaihen/lib/libstdc++.so.6",
+    "lib-ouncevk": "/kaihen/lib/libouncevk.so.1",
+    "lib-ouncevk-gl": "/kaihen/lib/libouncevk-gl.so.1",
+    "lib-vulkan": "/kaihen/lib/libvulkan.so.1",
+    "lib-egl": "/kaihen/lib/libEGL.so.1",
+    "lib-glesv2": "/kaihen/lib/libGLESv2.so.2",
+    "lib-gl": "/kaihen/lib/libGL.so.1",
     "hbmenu": "/hbmenu.nro",
     "programs": "/switch/ounceshell/ounceshell.nro"
 };
@@ -42,6 +55,10 @@ function usage(code) {
   --dir DIR        kaiHEN release folder (default: ${path.relative(process.cwd(), DEFAULT_SHIP)})
   --status-only    report SD state and exit without staging or starting
   --force          restage files even when their size already matches
+  --no-libs        skip kaihen/lib (needed by hbmenu and OunceShell, not
+                   by the HEN itself; copy sdcard/ from the release zip if
+                   the sink cannot hold them all)
+  --no-system      skip kaihen/system.json (the library list and hashes)
   --no-hbmenu      skip hbmenu.nro
   --no-programs    skip programs/
   --no-stage       skip the SD status probe and staging entirely (files
@@ -62,7 +79,7 @@ Requires the CivSwitch Remote JS Loader with a successful CivSwitchFS run.`);
 
 function parse(args) {
     const options = {ship: DEFAULT_SHIP, force: false, statusOnly: false,
-        hbmenu: true, programs: true};
+        libs: true, system: true, hbmenu: true, programs: true};
     for (let i = 0; i < args.length; i++) {
         const arg = args[i];
         const value = () => {
@@ -81,6 +98,8 @@ function parse(args) {
         }
         else if (arg === "--probes") options.runProbes = true;
         else if (arg === "--dx") options.runDx = true;
+        else if (arg === "--no-libs") options.libs = false;
+        else if (arg === "--no-system") options.system = false;
         else if (arg === "--no-hbmenu") options.hbmenu = false;
         else if (arg === "--no-programs") options.programs = false;
         else if (arg === "--no-stage") options.noStage = true;
@@ -132,45 +151,91 @@ function send(host, port, code, label) {
     });
 }
 
-// Two ship layouts are supported, auto-detected per run:
-// - official: the upstream kaiHEN release zip as extracted (bootstrap.bin
-//   at the root, ro/main, hen/main, game/main, programs/ounceshell.nro)
-// - shaped: our release format, already in the SD layout
-const officialFiles = {
-    "bootstrap": "bootstrap.bin",
-    "ro": "ro/main",
-    "hen": "hen/main",
-    "game": "game/main",
-    "hbmenu": "hbmenu.nro",
-    "programs": "programs/ounceshell.nro"
+// Ship layouts, newest first. Every name lists the places it can sit
+// inside an extracted release; the first one that exists wins.
+// - 20261201 and 20261128.1: bootstrap.bin at the root, the SD tree under
+//   sdcard/ (20261201 adds sdcard/kaihen/bin/attach/subsdk)
+// - 20261117.1 and older: everything flat at the root
+// - our old SD-shaped releases: already in the target layout
+const LIBRARY_NAMES = {
+    "lib-ounce": "libounce.so.1",
+    "lib-stdcpp": "libstdc++.so.6",
+    "lib-ouncevk": "libouncevk.so.1",
+    "lib-ouncevk-gl": "libouncevk-gl.so.1",
+    "lib-vulkan": "libvulkan.so.1",
+    "lib-egl": "libEGL.so.1",
+    "lib-glesv2": "libGLESv2.so.2",
+    "lib-gl": "libGL.so.1"
 };
 
-const shapedFiles = {
-    "bootstrap": "kaihen/bin/bootstrap.bin",
-    "ro": "kaihen/bin/ro/main",
-    "hen": "kaihen/bin/hen/main",
-    "game": "kaihen/bin/game/main",
-    "hbmenu": "hbmenu.nro",
-    "programs": "switch/ounceshell/ounceshell.nro"
+const LIBRARY_FILES = Object.keys(LIBRARY_NAMES);
+
+const shipFiles = {
+    "bootstrap": ["bootstrap.bin", "kaihen/bin/bootstrap.bin"],
+    "ro": ["sdcard/kaihen/bin/ro/main", "kaihen/bin/ro/main", "ro/main"],
+    "hen": ["sdcard/kaihen/bin/hen/main", "kaihen/bin/hen/main", "hen/main"],
+    "game": ["sdcard/kaihen/bin/game/main", "kaihen/bin/game/main",
+        "game/main"],
+    "attach": ["sdcard/kaihen/bin/attach/subsdk",
+        "kaihen/bin/attach/subsdk", "attach/subsdk"],
+    "system": ["sdcard/kaihen/system.json", "kaihen/system.json"],
+    "hbmenu": ["sdcard/hbmenu.nro", "hbmenu.nro"],
+    "programs": ["sdcard/switch/ounceshell/ounceshell.nro",
+        "switch/ounceshell/ounceshell.nro", "programs/ounceshell.nro"],
+    ...Object.fromEntries(Object.entries(LIBRARY_NAMES).map(([name, file]) =>
+        [name, ["sdcard/kaihen/lib/" + file, "kaihen/lib/" + file]]))
 };
+
+const REQUIRED_FILES = ["bootstrap", "ro", "hen", "game", "attach"];
+
+async function resolveShipFile(ship, name) {
+    for (const relative of shipFiles[name]) {
+        const source = path.join(ship, relative);
+        const present = await fsp.access(source).then(() => true, () => false);
+        if (present) return source;
+    }
+    return null;
+}
 
 async function manifestFor(options) {
     const names = ["bootstrap", "ro", "hen", "game",
+        ...(options.system ? ["system"] : []),
+        ...(options.libs ? LIBRARY_FILES : []),
         ...(options.hbmenu ? ["hbmenu"] : []),
         ...(options.programs ? ["programs"] : [])];
-    const shaped = await fsp.access(path.join(options.ship,
-        "kaihen/bin/bootstrap.bin")).then(() => true, () => false);
-    const localFiles = shaped ? shapedFiles : officialFiles;
     const files = [];
+    const skipped = [];
     for (const name of names) {
-        const source = path.join(options.ship, localFiles[name]);
+        const source = await resolveShipFile(options.ship, name);
+        if (!source) {
+            if (REQUIRED_FILES.includes(name))
+                throw Error(`Missing ${name} (tried ${shipFiles[name]
+                    .join(", ")} under ${options.ship})`);
+            skipped.push(name);
+            continue;
+        }
         const bytes = await fsp.readFile(source);
         files.push({name, path: sdPath[name],
             source, size: bytes.length,
             sha256: crypto.createHash("sha256").update(bytes).digest("hex")});
     }
+    if (skipped.length)
+        console.error(`-- warning: not in this ship folder, skipping: ` +
+            `${skipped.join(", ")} --`);
     return files;
 }
+
+function escapeRegExp(text) {
+    return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function sdStatusLine(name) {
+    return new RegExp(`KH: SD file ${escapeRegExp(name)} ok`);
+}
+
+const SINK_RELEASE = `if (globalThis.__KH_SINK && globalThis.__KH_SINK.base && ` +
+    `typeof free === "function") free(globalThis.__KH_SINK.base); ` +
+    `globalThis.__KH_SINK = null;`;
 
 function sinkPayload(files, total) {
     const manifest = {files: files.map((file, index) => ({
@@ -226,22 +291,49 @@ function chunkPayload(base64) {
 })()`;
 }
 
+async function beginSink(host, port, files) {
+    const total = files.reduce((sum, file) => sum + file.size, 0);
+    await send(host, port, SINK_RELEASE, "sink-reset");
+    const manifestFiles = files.map((file, index) => ({
+        name: file.name, path: file.path, size: file.size,
+        sha256: file.sha256,
+        offset: files.slice(0, index)
+            .reduce((sum, item) => sum + item.size, 0)
+    }));
+    const reply = await send(host, port, sinkPayload(manifestFiles, total),
+        "sink-manifest");
+    if (/KH-SINK malloc failed/.test(reply)) return false;
+    if (!/KH-SINK (ready|exists)/.test(reply))
+        throw Error("Sink did not initialize; see log above");
+    return true;
+}
+
+async function sendChunks(host, port, file) {
+    const CHUNK = 240 * 1024; // base64 inflates 4/3; stay under 500 KiB
+    const bytes = await fsp.readFile(file.source);
+    for (let at = 0; at < bytes.length; at += CHUNK) {
+        const part = bytes.subarray(at, at + CHUNK);
+        const reply = await send(host, port, chunkPayload(base64Encode(part)),
+            `chunk ${file.name}`);
+        if (/Error in payload|TypeError/.test(reply))
+            throw Error(`chunk (${file.name} @${at}) failed on console: ` +
+                `${reply.match(/Error in payload.*/)?.[0] ?? reply.slice(-200)}`);
+        const wrote = Number(reply.match(/KH-SINK (\d+)/)?.[1] ?? -1);
+        if (wrote < 0)
+            throw Error(`chunk (${file.name} @${at}): ` +
+                `no KH-SINK progress in reply`);
+    }
+}
+
 async function main() {
     const options = parse(process.argv.slice(2));
     if (!(await confirmBrickRisk(options.assumedYes, "kaiHEN tool"))) {
         process.exitCode = 1;
         return;
     }
-    // Same layout probe as manifestFor: shaped ships keep the chain files
-    // under kaihen/bin/, official zips at the root.
-    const shaped = await fsp.access(path.join(options.ship,
-        "kaihen/bin/bootstrap.bin")).then(() => true, () => false);
-    const prefix = shaped ? "kaihen/bin/" : "";
-    for (const file of ["bootstrap.bin", "ro/main", "hen/main", "game/main"]) {
-        const present = fs.statSync(path.join(options.ship, prefix + file),
-            {throwIfNoEntry: false})?.isFile();
-        if (!present) throw Error(`Missing ${path.join(options.ship, prefix + file)}`);
-    }
+    // manifestFor resolves the release shape (20261201 sdcard/, the older
+    // flat one, or our SD-shaped layout) and throws if a chain-critical file
+    // is missing.
     const files = await manifestFor(options);
     // Part 2 of the split persistent chain: the kaiHEN bundle itself,
     // staged like a ship file at /kaihen/payload.js. src/chain-sd.mjs
@@ -282,7 +374,7 @@ async function main() {
         throw Error("No promoted CivSwitchFS session; run the main payload first.");
 
     const okCount = files.filter(file =>
-        new RegExp(`KH: SD file ${file.name} ok`).test(status)).length;
+        sdStatusLine(file.name).test(status)).length;
     if (okCount === files.length && !options.force) {
         console.log("-- SD card already has every file; skipping staging --");
     } else if (options.statusOnly) {
@@ -290,48 +382,45 @@ async function main() {
         return;
     } else {
         const missing = files.filter(file => options.force ||
-            !new RegExp(`KH: SD file ${file.name} ok`).test(status));
+            !sdStatusLine(file.name).test(status));
         if (!missing.length) {
             console.log("-- staging already complete --");
         } else {
             const stagingTotal = missing.reduce((sum, f) => sum + f.size, 0);
             console.log(`-- staging ${missing.map(f => f.name).join(", ")} ` +
                 `(${(stagingTotal / 1048576).toFixed(1)} MiB) --`);
-            // Reset any earlier sink, then send the manifest payload.
-            await send(options.console, port,
-                `globalThis.__KH_SINK = null;`, "sink-reset");
-            const manifestFiles = missing.map((file, index) => ({
-                name: file.name, path: file.path, size: file.size,
-                sha256: file.sha256,
-                offset: missing.slice(0, index)
-                    .reduce((sum, item) => sum + item.size, 0)
-            }));
-            const sinkReply = await send(options.console, port,
-                sinkPayload(manifestFiles, stagingTotal), "sink-manifest");
-            if (/KH-SINK malloc failed/.test(sinkReply))
-                throw Error(`Game heap rejected the ${stagingTotal}-byte sink; ` +
-                    `stage files individually (drop --no-* flags)`);
-            if (!/KH-SINK (ready|exists)/.test(sinkReply))
-                throw Error("Sink did not initialize; see log above");
-            const CHUNK = 240 * 1024; // base64 inflates 4/3; stay under 500 KiB
-            let chunkIndex = 0;
-            for (const file of missing) {
-                const bytes = await fsp.readFile(file.source);
-                for (let at = 0; at < bytes.length; at += CHUNK) {
-                    const part = bytes.subarray(at, at + CHUNK);
-                    const reply = await send(options.console, port,
-                        chunkPayload(base64Encode(part)),
-                        `chunk ${file.name}`);
-                    chunkIndex++;
-                    if (/Error in payload|TypeError/.test(reply))
-                        throw Error(`chunk ${chunkIndex} (${file.name} @${at}) ` +
-                            `failed on console: ${reply.match(/Error in payload.*/)?.[0] ?? reply.slice(-200)}`);
-                    const wrote = Number(reply.match(/KH-SINK (\d+)/)?.[1] ?? -1);
-                    if (wrote < 0)
-                        throw Error(`chunk ${chunkIndex} (${file.name} @${at}): ` +
-                            `no KH-SINK progress in reply`);
+            // kaiHEN 20261201 ships 62 MiB (the shared libraries are most
+            // of it). Try one sink for the lot; if the game heap rejects it,
+            // stage and materialize one file at a time so the peak
+            // allocation stays at the largest single file.
+            if (await beginSink(options.console, port, missing)) {
+                for (const file of missing) {
+                    await sendChunks(options.console, port, file);
+                    console.log(`-- staged ${file.name} --`);
                 }
-                console.log(`-- staged ${file.name} --`);
+            } else {
+                console.log("-- combined sink rejected by the game heap; " +
+                    "staging one file at a time --");
+                for (const file of missing) {
+                    if (!await beginSink(options.console, port, [file]))
+                        throw Error(`Game heap rejected ${file.size} bytes for ` +
+                            `${file.name}; copy sdcard/ from the kaiHEN release ` +
+                            `zip to the SD card instead`);
+                    await sendChunks(options.console, port, file);
+                    // Status mode materializes the sink onto the SD card
+                    // (and is harmless to repeat on the same boot).
+                    await send(options.console, port,
+                        `(globalThis.__KH_MODE='status');${manifestSource}`,
+                        `materialize ${file.name}`);
+                    const reply = await send(options.console, port,
+                        built.payload, `materialize ${file.name}`);
+                    if (/FAILED|PAYLOAD ERROR/.test(reply))
+                        throw Error(`materializing ${file.name} failed; ` +
+                            `see the log above`);
+                    console.log(`-- staged ${file.name} --`);
+                }
+                await send(options.console, port, SINK_RELEASE,
+                    "sink-reset");
             }
         }
     }

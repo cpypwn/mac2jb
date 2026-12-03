@@ -66,7 +66,7 @@ export async function deriveLayout(context) {
         readU64LE(ring, 0) >= 2n ** 32n && readU64LE(ring, 0) < 2n ** 39n &&
         readU32LE(ring, 0x18) > 0 && readU32LE(ring, 0x18) <= 128,
         "FS SDK page does not contain the expected thread-ring header");
-    await khLog("DL5 layout verified (next step might take a bit to show)");
+    await khLog("DL5 layout verified");
 
     context.layout = layout;
     await khLog("layout sdk=" + hex(layout.sdk) + " table=" + hex(layout.table) +
@@ -76,54 +76,46 @@ export async function deriveLayout(context) {
 
 // Locate the Loader's fsp-srv root entry: the unique table entry whose
 // metadata matches the filesystem-root vtable family and whose owning domain
-// is a domain-session object on the verified manager.
+// is a live domain-session object on the verified manager.
+//
+// CivSwitchFS already verified and kept the domain manager/table, so the
+// Loader entry can be read straight out of the table. The old version first
+// scanned the whole 0x4D8000 capture window to build a set of live domain
+// objects; that scan is gone. The live-owner check reads the candidate owner
+// where it actually lives instead, and only when the owner pointer is inside
+// that verified window — an out-of-window pointer can be a stale freed entry
+// into unmapped memory, and such a wild read faults the FS server (boots
+// 15/17 crashed there). Every read this way is mapped by construction, and
+// the window scan's two sets are exactly the identities we check here.
 export async function findLoaderRoot(context) {
     const layout = context.layout;
-    // Pass 1 — scan the verified capture window for LIVE domain-session
-    // objects (vtable pair, manager at +0x18) and root-family objects. Every
-    // read stays inside the window, mapped by construction, so a stale table
-    // entry can never lure us into an unmapped dereference (boots 15/17
-    // crashed exactly there: first-page metadata matches with dangling
-    // pointers faulted the FS server and killed the game).
-    const domainObjects = new Set();
-    const rootObjects = new Set();
     const domainVptr1 = BigInt(layout.rootVptr + 0x28e0);
     const domainVptr2 = BigInt(layout.rootVptr + 0x2938);
     const rootVptrWanted = BigInt(layout.rootVptr + 0x1ea0);
     const managerWanted = BigInt(layout.manager);
-    for (let at = layout.captureStart; at < layout.captureEnd; at += 0x4000) {
-        const length = Math.min(0x4000, layout.captureEnd - at);
-        const bytes = await readFs(context, at, length);
-        for (let i = 0; i + 0x20 <= length; i += 8) {
-            const first = readU64LE(bytes, i);
-            if (first === domainVptr1 &&
-                    readU64LE(bytes, i + 8) === domainVptr2 &&
-                    readU64LE(bytes, i + 0x18) === managerWanted)
-                domainObjects.add(at + i);
-            else if (first === rootVptrWanted)
-                rootObjects.add(at + i);
-        }
-    }
-    await khLog("FR0 window scan: " + domainObjects.size +
-        " domain objects, " + rootObjects.size + " root-family objects");
-    // Pass 2 — scan the table's first page for metadata matches (reference
-    // parity: captured(table, 0x4000); reading further faulted the FS server
-    // on boot 4 run 34 — the capacity 0x4000 counts entries but the live
-    // allocation is not that large). Stale entries are filtered by the
-    // live-owner check below instead of by scanning further.
+    // 8-byte alignment matches the retired window scan's stepping, so the
+    // accepted set stays exactly the same as when the window was scanned.
+    const inCapture = (address, length) =>
+        address >= layout.captureStart &&
+        address + length <= layout.captureEnd &&
+        (address - layout.captureStart) % 8 === 0;
+
+    // The table's first page is all that is safe to read (reference parity:
+    // captured(table, 0x4000); reading further faulted the FS server on boot
+    // 4 run 34 — the capacity 0x4000 counts entries but the live allocation
+    // is not that large).
+    await khLog("FR0 table page read");
+    const tableBytes = await readFs(context, layout.table, 0x4000);
     const metadataMatches = [];
-    {
-        const tableBytes = await readFs(context, layout.table, 0x4000);
-        for (let i = 0; i + 0x30 <= 0x4000; i += 0x30) {
-            const owner = readU64LE(tableBytes, i + 0x18);
-            const object = readU64LE(tableBytes, i + 0x20);
-            const metadata = readU64LE(tableBytes, i + 0x28);
-            if (owner === 0n || object === 0n) continue;
-            if (metadata === BigInt(layout.rootVptr + 0x5880))
-                metadataMatches.push({index: i / 0x30 + 1,
-                    entry: layout.table + i,
-                    owner: Number(owner), object: Number(object)});
-        }
+    for (let i = 0; i + 0x30 <= 0x4000; i += 0x30) {
+        const owner = readU64LE(tableBytes, i + 0x18);
+        const object = readU64LE(tableBytes, i + 0x20);
+        const metadata = readU64LE(tableBytes, i + 0x28);
+        if (owner === 0n || object === 0n) continue;
+        if (metadata === BigInt(layout.rootVptr + 0x5880))
+            metadataMatches.push({index: i / 0x30 + 1,
+                entry: layout.table + i,
+                owner: Number(owner), object: Number(object)});
     }
     await khLog("FR1 table scan, " + metadataMatches.length + " pre-candidates");
     for (const candidate of metadataMatches)
@@ -133,18 +125,29 @@ export async function findLoaderRoot(context) {
     check(metadataMatches.length >= 1, "no filesystem-root entries in the table");
     const accepted = [];
     for (const candidate of metadataMatches) {
-        // Trust a candidate only when its owner is one of the live window
-        // domain objects — no wild dereferences of table-derived pointers.
-        if (!domainObjects.has(candidate.owner)) continue;
-        // Object identity without dereferencing: inside the window the scan
-        // already established it; outside, the live domain owner vouches for
-        // the entry and copyLoaderRoot's before-reads validate the object.
+        // Only dereference owners that the capture window maps. A stale
+        // entry's owner lives outside it; a live domain object never does.
+        if (!inCapture(candidate.owner, 0x20)) continue;
+        const owner = await readFs(context, candidate.owner, 0x20);
+        if (readU64LE(owner, 0) !== domainVptr1 ||
+            readU64LE(owner, 8) !== domainVptr2 ||
+            readU64LE(owner, 0x18) !== managerWanted) continue;
+        // Object identity without dereferencing outside the window: inside,
+        // check the root-family vptr; outside, the live domain owner vouches
+        // and copyLoaderRoot's before-reads validate the object. This matches
+        // the retired scan's assert: an in-window object that is not a
+        // root-family object aborts the stage.
         if (candidate.object >= layout.captureStart &&
-                candidate.object < layout.captureEnd)
-            check(rootObjects.has(candidate.object),
+            candidate.object < layout.captureEnd) {
+            check(inCapture(candidate.object, 0x20),
                 "in-window candidate object lacks the root-family vptr");
+            const object = await readFs(context, candidate.object, 0x20);
+            check(readU64LE(object, 0) === rootVptrWanted,
+                "in-window candidate object lacks the root-family vptr");
+        }
         accepted.push(candidate);
     }
+    await khLog("FR1 live-owner checks, " + accepted.length + " accepted");
     check(accepted.length === 1,
         "Loader root is not unique: " + accepted.length + " accepted of " +
         metadataMatches.length + " candidates");

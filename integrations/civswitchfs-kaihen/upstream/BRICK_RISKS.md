@@ -36,7 +36,7 @@ The copy waves install an alias prefix into a content-storage cache entry. Its o
 
 In practice the entry stays clean from `fsp-srv`'s point of view. The race placed those bytes through the path normalizer, not through `IStorage::Write`, so the internal dirty flag was never set. **A clean entry is never flushed.** Evicted, yes. Written to storage, no. The risk here is low as long as the entry stays clean.
 
-Cleanup starts with `IStorage::OperateRange` (operation 2, invalidate), which drops the clean entry without touching NAND. Even if cache invalidation is not confirmed, since no `IStorage::Write` went through this entry, it remains clean. When workers are stopped and no retained endpoint is active, the payload reports `STATE IS SAFE TO RESTART`. This means normal shutdown should not flush the entry. It does not verify that `fsp-srv` evicted it from memory.
+Cleanup starts with `IStorage::OperateRange` (operation 2, invalidate), which drops the clean entry without touching NAND. Even if cache invalidation is not confirmed, since no `IStorage::Write` went through this entry, it remains clean. When workers are stopped and no retained endpoint is active, the payload reports `STATE IS SAFE TO POWER OFF`. This means normal shutdown should not flush the entry. It does not verify that `fsp-srv` evicted it from memory, and that memory outlives the game, so the next run starts from a power-off rather than a relaunch.
 
 ---
 
@@ -46,6 +46,8 @@ After discovery, the exploit installs a retained endpoint: cache descriptors tha
 
 Those writes go through the normal write path, so the cache manager marks the entry dirty. **From here on, invalidation is off-limits.** It could trigger a flush of corrupted data to NAND.
 
+Recovery is retirement waves: they overwrite the entry header with `0x42` bytes, so `fsp-srv` treats it as invalid and skips it on flush. If retirement fails, the payload logs a warning and stops. The dirty entry then sits in RAM until a normal shutdown flushes it. A hard reboot (hold power 15 seconds) cuts power before that happens. The entry dies in RAM and never reaches NAND.
+
 ---
 
 ### What to do
@@ -53,7 +55,7 @@ Those writes go through the normal write path, so the cache manager marks the en
 - Let the run finish. A failed attempt is not dangerous by itself. The last log line tells you where you stand.
 - Never reboot or close the game while the exploit is running.
 - Any log line starting with **`STATE IS UNSAFE`** means: do not close the game or reboot normally. Hard reboot now, hold the power button for 15 seconds.
-- **`STATE IS SAFE TO RESTART`** means no dirty retained cache endpoint remains. Relaunch the game normally.
+- **`STATE IS SAFE TO POWER OFF`** means no dirty retained cache endpoint remains. Hard power-off (hold Power for 15 seconds) before the next run.
 - `You just Civ Sevened your machine, congrats` means it worked. The write endpoint stays active on purpose, for follow-up payloads. `/hole` is gone and the temporary handles are closed.
 - `STATE IS UNKNOWN`, a crash, or anything else: assume the worst and hard reboot.
 

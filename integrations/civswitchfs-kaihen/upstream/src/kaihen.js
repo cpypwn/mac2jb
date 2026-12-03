@@ -37,7 +37,7 @@ import {connectRoFrontend} from "./kaihen/ro.mjs";
 import {runBootstrap} from "./kaihen/bootstrap.mjs";
 import {openSdCard, sdGetEntryType, sdReadFile, sdWriteFile, sdOpenFile,
     sdFileSize, ensureSdDirectories, removeSdFile, createSdFile,
-    sdWriteFileChunk, sdCommit, relocateSdRelease, sdSkipCheckPresent}
+    sdWriteFileChunk, sdCommit, sdSkipCheckPresent}
     from "./kaihen/sdcard.mjs";
 import {RO_TITLE, readU64LE, arenaAlloc, track, u64Bytes, bytesToHex}
     from "./kaihen/state.mjs";
@@ -131,9 +131,16 @@ async function sdFileStatus(context) {
 // /kaihen/kaihen-civswitch.json, shipped BY the kaiHEN release, declares
 // which CivSwitchFS-kaihen payload versions it supports:
 //
-//   {"latest_version": "v3",
-//    "support": {"v3": {"/kaihen/bin/hen/main": 78765, ...}},
+//   {"latest_version": "v6",
+//    "support": {"v6": {"/kaihen/bin/hen/main": 224304, ...},
+//                "v5": { ... }},
 //    "skip_version_check": false}
+//
+// A release may list more than one version: 20261201 keeps a "v5" entry
+// so an older payload.js still boots it (the binaries are compatible; the
+// HEN's own attach file is simply ignored by v5 code, and the entry leaves
+// it out because v5 cannot stage or verify a path it does not know).
+// latest_version stays the newest entry.
 //
 // The per-version object is the SD file list for that payload: filename
 // (full SD path) to exact size. When our version has an entry, that list
@@ -354,13 +361,7 @@ export async function run() {
         if (context.sdSkipCheck)
             await khLog("SD: /kaihen/civswitchfs-skipcheck present — " +
                 "file identity checks skipped (presence only)");
-        let missing = await verifySdFiles(context);
-        if (missing.length) {
-            // Self-heal: if the kaiHEN release was extracted straight onto
-            // the card, move the files into place before failing.
-            const moved = await relocateSdRelease(context, missing);
-            if (moved.length) missing = await verifySdFiles(context);
-        }
+        const missing = await verifySdFiles(context);
         const requiredMissing = missing.filter(name => !optional(name));
         if (requiredMissing.length) {
             await khLog("required SD files missing: " +
@@ -373,7 +374,8 @@ export async function run() {
         const optionalMissing = missing.filter(optional);
         if (optionalMissing.length)
             await khLog("WARNING: optional SD files missing (the HEN" +
-                " runs without them; holding R needs hbmenu): " +
+                " runs without them; holding R needs hbmenu, and hbmenu" +
+                " needs the kaihen/lib libraries): " +
                 optionalMissing.join(", "));
         await khLog("SD manifest present: " +
             Object.keys(globalThis.__KH_MANIFEST).join(", "));
@@ -696,7 +698,7 @@ export async function run() {
 
         await khLog("=== HEN IS RUNNING ===");
         await khLog("Close Civilization VII normally; hold R while opening " +
-            "a Switch 2 game twice.");
+            "a Switch 1 or Switch 2 game twice.");
         stageDone("complete", {ok: true});
 
         // Update notice (from the release descriptor's "latest_version"):
