@@ -156,6 +156,16 @@ verify_saved_adapter() {
     err 'The recorded adapter does not match; reconnect the original adapter'
 }
 
+interface_with_mac() {
+  local candidate
+  for candidate in $(/sbin/ifconfig -l | /usr/bin/tr ' ' '\n' | /usr/bin/grep -E '^en[0-9]+$' || true); do
+    if [[ "$(/sbin/ifconfig "$candidate" 2>/dev/null | /usr/bin/awk '/^[[:space:]]*ether / {print $2; exit}' || true)" == "$1" ]]; then
+      printf '%s\n' "$candidate"
+      return 0
+    fi
+  done
+}
+
 wait_for_link() {
   local i
   for ((i=0; i<20; i++)); do
@@ -231,9 +241,16 @@ stop() {
 restore() {
   stop "${1:-}" "${2:-}"
   [[ -f "$STATE" ]] || { write_status restored 'No temporary Mac address was recorded'; return 0; }
-  IFACE="$(/usr/bin/head -n 1 "$STATE")"
+  local saved_mac
+  saved_mac="$(/usr/bin/sed -n '2s/^MAC=//p' "$STATE")"
+  [[ -n "$saved_mac" ]] || err 'The recorded adapter has no MAC address'
+  IFACE="$(interface_with_mac "$saved_mac")"
+  if [[ -z "$IFACE" ]]; then
+    /bin/mv "$STATE" "$STATE_DIR/network-disconnected-$(/bin/date '+%Y%m%d-%H%M%S').txt"
+    write_status restored 'The recorded adapter is disconnected; its temporary address left with it'
+    return 0
+  fi
   validate_interface
-  verify_saved_adapter
   if has_alias; then
     /sbin/ifconfig "$IFACE" inet "$PC_IP" -alias || err 'Could not remove the temporary Mac address'
   fi
