@@ -103,9 +103,10 @@ struct ContentView: View {
         [model.effectiveLoadConfirmWaitMs, model.loadWaitMs, model.runWaitMs, model.removeWaitMs]
             .allSatisfy { (0...120000).contains($0) }
     }
-    private var startBlocked: Bool {
-        model.runtime == nil || !model.driverLoaded || !timingSettingsValid || configurationLocked || updater.blocksNewSession
+    private var launchBlocked: Bool {
+        model.runtime == nil || !timingSettingsValid || configurationLocked || updater.blocksNewSession
     }
+    private var startBlocked: Bool { launchBlocked || !model.driverLoaded }
     private var quietUpdateCheck: Bool {
         updater.state == .checking && updater.isBackgroundCheck && !updater.requiredUpdate
     }
@@ -897,7 +898,7 @@ struct ContentView: View {
                             if kaiHEN.phase != .idle { showNS2JBSetup = false }
                         }
                         .buttonStyle(PrimaryActionStyle())
-                        .disabled(startBlocked || !smilePowerConfirmed || !smileDirectModeConfirmed ||
+                        .disabled(launchBlocked || !smilePowerConfirmed || !smileDirectModeConfirmed ||
                                   !CivSwitchFSModel.validIPv4(model.selectedAddress))
                     }
                 }
