@@ -41,7 +41,6 @@ required = {
     'mac2jb/integrations/ns2jb-modloader/native/prebuilt/manifest.json',
     'mac2jb/integrations/ns2jb-modloader/LICENSE',
     'mac2jb/integrations/ns2jb-modloader/provenance.json',
-    'mac2jb/scripts/gui-ouncecake-civ7.cjs',
     'mac2jb/keyboard.c',
     'mac2jb/civswitch-hid.c',
     'mac2jb/gui/CivSwitchModel.swift',
@@ -66,12 +65,6 @@ required = {
     'mac2jb/packaging/OunceCake-provenance.json',
     'mac2jb/packaging/OunceCake-SHA256SUMS',
     'mac2jb/packaging/OunceCake-upstream-SHA256SUMS',
-    'mac2jb/vendor/OunceCake-Civ7/LICENSE',
-    'mac2jb/vendor/OunceCake-Civ7/README.md',
-    'mac2jb/vendor/OunceCake-Civ7/engine/civ7-ftp.cjs',
-    'mac2jb/vendor/OunceCake-Civ7/engine/oz-code/native-civ7.bin',
-    'mac2jb/packaging/OunceCake-Civ7-provenance.json',
-    'mac2jb/packaging/OunceCake-Civ7-SHA256SUMS',
     'mac2jb/drivers/LICENSE',
     'mac2jb/drivers/LICENSE-APSL-2.0.txt',
     'mac2jb/drivers/SHA256SUMS',
@@ -121,6 +114,15 @@ with zipfile.ZipFile(archive) as z:
         'gui/ArtemisHTTPView.swift', 'gui/ArtemisUpdateChecker.swift',
         'scripts/test-artemis-http.sh', 'scripts/test-artemis-http.swift',
         'scripts/test-artemis-update.sh', 'scripts/test-artemis-update.swift',
+        'gui/ArtemisFSModel.swift', 'gui/CivSwitchFSModel.swift',
+        'integrations/artemis-fs', 'scripts/prepare-artemis-fs.cjs',
+        'integrations/civswitch/fs-host.cjs', 'integrations/civswitch/fs-host.test.cjs',
+        'integrations/civswitch/fs-preflight.js', 'scripts/prepare-civswitch-savekit.cjs',
+        'scripts/gui-ouncecake-civ7.cjs', 'scripts/test-gui-ouncecake-civ7.cjs',
+        'vendor/OunceCake-Civ7', 'packaging/OunceCake-Civ7-provenance.json',
+        'packaging/OunceCake-Civ7-SHA256SUMS',
+        'vendor/ns2-savekit/tools/artemis-http.cjs', 'vendor/ns2-savekit/tools/transports',
+        'vendor/ns2-savekit/tests/test_artemis_http.cjs',
         'scripts/test-webkit-staging.sh', 'scripts/test-webkit-staging.swift',
         'integrations/mintbrew-file-explorer', 'integrations/mintnes',
         'scripts/gui-mintbrew.cjs', 'scripts/prepare-mintbrew.cjs',
@@ -307,37 +309,6 @@ with zipfile.ZipFile(archive) as z:
                 violations.append('missing OunceCake GPL license text')
         except (KeyError, ValueError, UnicodeError):
             violations.append('missing or malformed OunceCake source/provenance')
-    civ7_manifest = 'mac2jb/packaging/OunceCake-Civ7-SHA256SUMS'
-    civ7_prefix = 'mac2jb/vendor/OunceCake-Civ7/'
-    if civ7_manifest in names:
-        try:
-            expected = {}
-            for line in z.read(civ7_manifest).decode().splitlines():
-                digest, relative = line.split('  ', 1)
-                if (len(digest) != 64 or any(c not in '0123456789abcdef' for c in digest)
-                        or relative.startswith('/') or '..' in PurePosixPath(relative).parts
-                        or '\\' in relative or civ7_prefix + relative in expected):
-                    raise ValueError('invalid OunceCake Civ7 manifest')
-                expected[civ7_prefix + relative] = digest
-            actual = {name for name in names if name.startswith(civ7_prefix) and not name.endswith('/')}
-            if len(expected) != 24 or actual != set(expected):
-                violations.append('incomplete or unexpected OunceCake Civ7 source distribution')
-            for name, digest in expected.items():
-                if name not in names or hashlib.sha256(z.read(name)).hexdigest() != digest:
-                    violations.append('missing or changed OunceCake Civ7 source: ' + name)
-            native = civ7_prefix + 'engine/oz-code/native-civ7.bin'
-            native_hash = 'e5f07bb69d0672ab1f195b8c6387ea4aa728c3b7bbbc7f80568ec1eb7288212a'
-            if hashlib.sha256(z.read(native)).hexdigest() != native_hash:
-                violations.append('changed pinned OunceCake Civ7 native image')
-            provenance = json.loads(z.read('mac2jb/packaging/OunceCake-Civ7-provenance.json'))
-            if (provenance.get('commit') != 'a645d48802146c2d0da23da19efadb74b66c117f'
-                    or provenance.get('license') != 'GPLv2'
-                    or provenance.get('nativeImage', {}).get('sha256') != native_hash):
-                violations.append('changed OunceCake Civ7 upstream provenance')
-            if b'GNU GENERAL PUBLIC LICENSE' not in z.read(civ7_prefix + 'LICENSE'):
-                violations.append('missing OunceCake Civ7 GPL license text')
-        except (KeyError, ValueError, UnicodeError):
-            violations.append('missing or malformed OunceCake Civ7 source/provenance')
     try:
         civ = json.loads(z.read('mac2jb/integrations/civswitch/provenance.json'))
         payload = z.read('mac2jb/integrations/civswitch/payload.txt')

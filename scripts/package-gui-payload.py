@@ -34,7 +34,7 @@ SOURCE_FOLDERS = (
 RUNTIME_FOLDERS = (
     'vendor/ns2jb', 'vendor/ns2jb-hosts', 'vendor/ns2-savekit',
     'vendor/CivSwitch/installer-creator/node_modules',
-    'vendor/OunceCake', 'vendor/OunceCake-Civ7', 'assets', 'drivers',
+    'vendor/OunceCake', 'assets', 'drivers',
     'integrations',
 )
 OMITTED_RUNTIME_FOLDERS = (
@@ -85,6 +85,15 @@ REMOVED_COMPONENTS = (
     'gui/ArtemisHTTPView.swift', 'gui/ArtemisUpdateChecker.swift',
     'scripts/test-artemis-http.sh', 'scripts/test-artemis-http.swift',
     'scripts/test-artemis-update.sh', 'scripts/test-artemis-update.swift',
+    'gui/ArtemisFSModel.swift', 'gui/CivSwitchFSModel.swift',
+    'integrations/artemis-fs', 'scripts/prepare-artemis-fs.cjs',
+    'integrations/civswitch/fs-host.cjs', 'integrations/civswitch/fs-host.test.cjs',
+    'integrations/civswitch/fs-preflight.js', 'scripts/prepare-civswitch-savekit.cjs',
+    'scripts/gui-ouncecake-civ7.cjs', 'scripts/test-gui-ouncecake-civ7.cjs',
+    'vendor/OunceCake-Civ7', 'packaging/OunceCake-Civ7-provenance.json',
+    'packaging/OunceCake-Civ7-SHA256SUMS',
+    'vendor/ns2-savekit/tools/artemis-http.cjs', 'vendor/ns2-savekit/tools/transports',
+    'vendor/ns2-savekit/tests/test_artemis_http.cjs',
     'scripts/test-webkit-staging.sh', 'scripts/test-webkit-staging.swift',
     'integrations/mintbrew-file-explorer', 'integrations/mintnes',
     'scripts/gui-mintbrew.cjs', 'scripts/prepare-mintbrew.cjs',
@@ -186,9 +195,7 @@ def copy_tree(root, folder, destination, runtime=False, test_build=False):
         name = relative.as_posix()
         if not test_build and any(name == prefix or name.startswith(prefix + '/') for prefix in RESEARCH_ONLY_FOLDERS):
             continue
-        if runtime and not test_build and relative.parts[:1] == ('integrations',) and not name.startswith(
-            'integrations/civswitch/fs-kit/port/'
-        ) and (
+        if runtime and not test_build and relative.parts[:1] == ('integrations',) and (
             name.endswith(('.test.cjs', '.test.lua', '.test.py')) or relative.name == 'test.cjs'
         ):
             continue

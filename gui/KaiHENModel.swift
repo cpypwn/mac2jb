@@ -80,14 +80,14 @@ import Combine
     private var installed = false
 
     func start(consoleAddress: String, runtimeRoot: URL?) {
-        guard CivSwitchFSModel.validIPv4(consoleAddress) else { return }
+        guard CivSwitchModel.validIPv4(consoleAddress) else { return }
         launch(path: .civSwitch, address: consoleAddress, runtimeRoot: runtimeRoot,
                stageTimeoutMinutes: nil, typing: nil)
     }
 
     func startNs2jb(macAddress: String, runtimeRoot: URL?, stageTimeoutMinutes: Int,
                     typing: TypingSettings) {
-        guard CivSwitchFSModel.validIPv4(macAddress), (1...60).contains(stageTimeoutMinutes) else { return }
+        guard CivSwitchModel.validIPv4(macAddress), (1...60).contains(stageTimeoutMinutes) else { return }
         launch(path: .ns2jb, address: macAddress, runtimeRoot: runtimeRoot,
                stageTimeoutMinutes: stageTimeoutMinutes, typing: typing)
     }

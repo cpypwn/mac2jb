@@ -12,7 +12,7 @@ import SwiftUI
 
     func start(address: String, runtimeRoot: URL?) {
         guard !isRunning else { return }
-        guard CivSwitchFSModel.validIPv4(address) else {
+        guard CivSwitchModel.validIPv4(address) else {
             status = "Enter a valid Switch IPv4 address"
             return
         }
@@ -95,7 +95,7 @@ struct SeedsowSemiUntetheredView: View {
                 Button("Semi-untethered · experimental") { confirmUpload = true }
                     .buttonStyle(.bordered)
                     .disabled(!canStart || model.isRunning ||
-                              !CivSwitchFSModel.validIPv4(address) || runtimeRoot == nil)
+                              !CivSwitchModel.validIPv4(address) || runtimeRoot == nil)
                 if model.isRunning {
                     Button("Stop upload", role: .destructive) { model.stop() }
                 }

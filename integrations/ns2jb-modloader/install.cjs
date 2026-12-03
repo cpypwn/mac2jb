@@ -29,7 +29,7 @@ function verifiedRun(run){
  const connection=read(path.join(run,'connection.json')),target=connection.addresses?.target;
  check(result.verified&&result.rpc?.state==='listening'&&!result.completed,'Selected run is not a verified listening RPC session');
  check(connection.addresses?.session===path.basename(run)&&
-  (target==='switch2'&&(!result.target||result.target==='switch2')||target==='civ7'&&result.target==='civ7'),
+  target==='switch2'&&(!result.target||result.target==='switch2'),
   'Selected run has an unsupported or mismatched FS host target');
  const current=read(path.join(run,'switch2/fs-execution-current.json')),proof=read(path.isAbsolute(current.file)?current.file:path.resolve(run,current.file));
  check(current.verified&&proof.verified&&proof.session===path.basename(run),'Selected run has no matching verified FS 4/4 proof');return run;
@@ -51,10 +51,9 @@ async function main(argv=process.argv.slice(2)){
  }
  if(o.check){describe(collectMods(root));console.log('Mod layout checked. No console connection was opened.');return;}
  require('./lib/native/artifacts.cjs').artifacts();
- const run=verifiedRun(o.run||await require('./lib/find-session.cjs').findSession(verifiedRun)),session=path.basename(run),directory=path.join(root,'state',session),target=JSON.parse(fs.readFileSync(path.join(run,'connection.json'))).addresses.target;
+ const run=verifiedRun(o.run||await require('./lib/find-session.cjs').findSession(verifiedRun)),session=path.basename(run),directory=path.join(root,'state',session);
  if(o.modSource!=='/ns2jb-modloader')check(o.modSource.split('/')[2]===session,'Mod source belongs to another session');
  fs.mkdirSync(directory,{recursive:true,mode:0o700});
- if(target==='civ7'){process.env.NS2_TARGET='civ7';process.env.NS2_TARGET_ROOT=run;}
  // The shared run lock also prevents installation from a second checkout.
  const lock=path.join(run,'ns2jb-modloader-install.json');fs.writeFileSync(lock,JSON.stringify({session,directory,started:new Date().toISOString(),status:'preparing'})+'\n',{flag:'wx',mode:0o600});
  const update=value=>writeJson(lock,{session,directory,...value});
@@ -69,7 +68,7 @@ async function main(argv=process.argv.slice(2)){
   catch(error){if(isUncertain(error)){if(captureSession)captureSession.client.pending=true;throw error;}console.warn('WARNING: Could not save the SD report: '+error.message);return null;}
  }
  try{
-  console.log('Using '+(target==='civ7'?'CivSwitch FS':'ns2jb')+' session '+session);
+  console.log('Using ns2jb session '+session);
   stage('qualifying FS runtime');
   const {captureNative}=require('./lib/native-capture.cjs');captureSession=await captureNative(run,directory,{retainClient:true});const capture=captureSession.file;
   stage('scanning SD mod metadata');
@@ -100,7 +99,7 @@ async function main(argv=process.argv.slice(2)){
   const result=await require('./lib/native/handoff.cjs').apply(run,{residentDirectory:directory,contextMagic:'NS2LFS02'});check(result.stockRoProtocolVerified,'Stock RO verification failed');
   resident.stockRoRestored=true;resident.readyForGameHandoff=true;resident.handoff=result;writeJson(path.join(directory,'resident-install.json'),resident);
   setup.finish(null,{ready:true});
-  update({status:'ready',titleIds:prepared.plan.titleIds,nativeOnMount:true});console.log('READY — Stop the FS host and wait for cleanup. Close '+(target==='civ7'?'Civilization VII':'SmileBASIC')+' without rebooting, then open your game.');
+  update({status:'ready',titleIds:prepared.plan.titleIds,nativeOnMount:true});console.log('READY — Stop the FS host and wait for cleanup. Close SmileBASIC without rebooting, then open your game.');
  }catch(error){
   if(isUncertain(error)&&captureSession)captureSession.client.pending=true;
   let resident;try{resident=JSON.parse(fs.readFileSync(path.join(directory,'resident-install.json'),'utf8'));}catch{}

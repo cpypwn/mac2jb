@@ -329,7 +329,7 @@ import Combine
         return (0...15).contains(number) && value == "usb-drd\(number)"
     }
 
-    private static func validIPv4(_ value: String) -> Bool {
+    static func validIPv4(_ value: String) -> Bool {
         let parts = value.split(separator: ".", omittingEmptySubsequences: false)
         return parts.count == 4 && parts.allSatisfy { part in
             guard !part.isEmpty, part.count <= 3, part.allSatisfy({ $0.isASCII && $0.isNumber }),

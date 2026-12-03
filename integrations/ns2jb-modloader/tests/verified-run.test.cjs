@@ -11,31 +11,29 @@ function fixture(t,target){
  const run=path.join(root,'switch2-test'),proof=path.join(root,'proof.json');
  fs.mkdirSync(path.join(run,'switch2'),{recursive:true});
  const write=(file,value)=>fs.writeFileSync(file,JSON.stringify(value));
- write(path.join(run,'result.json'),{verified:true,rpc:{state:'listening'},
-  ...(target==='civ7'?{target:'civ7'}:{})});
+ write(path.join(run,'result.json'),{verified:true,rpc:{state:'listening'}});
  write(path.join(run,'connection.json'),{addresses:{session:'switch2-test',target}});
  write(proof,{verified:true,session:'switch2-test'});
  write(path.join(run,'switch2/fs-execution-current.json'),{verified:true,file:proof});
  return {run,write,proof};
 }
 
-test('accepts verified ns2jb and CivSwitch FS runs',t=>{
- const ns2jb=fixture(t,'switch2'),civ=fixture(t,'civ7');
+test('accepts verified ns2jb runs',t=>{
+ const ns2jb=fixture(t,'switch2');
  assert.equal(verifiedRun(ns2jb.run),ns2jb.run);
- assert.equal(verifiedRun(civ.run),civ.run);
 });
 
-test('rejects a CivSwitch run whose result and connection targets disagree',t=>{
- const {run,write}=fixture(t,'civ7');
- write(path.join(run,'result.json'),{verified:true,rpc:{state:'listening'},target:'switch2'});
+test('rejects a run whose result and connection targets disagree',t=>{
+ const {run,write}=fixture(t,'switch2');
+ write(path.join(run,'result.json'),{verified:true,rpc:{state:'listening'},target:'other'});
  assert.throws(()=>verifiedRun(run),/mismatched FS host target/);
 });
 
 test('rejects an ended run or a proof from another session',t=>{
- const {run,write,proof}=fixture(t,'civ7');
- write(path.join(run,'result.json'),{verified:true,rpc:{state:'closed'},target:'civ7'});
+ const {run,write,proof}=fixture(t,'switch2');
+ write(path.join(run,'result.json'),{verified:true,rpc:{state:'closed'}});
  assert.throws(()=>verifiedRun(run),/listening RPC session/);
- write(path.join(run,'result.json'),{verified:true,rpc:{state:'listening'},target:'civ7'});
+ write(path.join(run,'result.json'),{verified:true,rpc:{state:'listening'}});
  write(proof,{verified:true,session:'another-session'});
  assert.throws(()=>verifiedRun(run),/matching verified FS 4\/4 proof/);
 });

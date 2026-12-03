@@ -25,7 +25,7 @@ import Combine
     private func launch(consoleAddress: String?, runtimeRoot: URL?) {
         guard !isRunning else { return }
         diagnosticLogURL = nil
-        guard consoleAddress.map(CivSwitchFSModel.validIPv4) == true else {
+        guard consoleAddress.map(CivSwitchModel.validIPv4) == true else {
             fail("Enter a valid Switch IPv4 address")
             return
         }

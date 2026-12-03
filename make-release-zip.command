@@ -106,6 +106,15 @@ for removed in \
     gui/ArtemisHTTPView.swift gui/ArtemisUpdateChecker.swift \
     scripts/test-artemis-http.sh scripts/test-artemis-http.swift \
     scripts/test-artemis-update.sh scripts/test-artemis-update.swift \
+    gui/ArtemisFSModel.swift gui/CivSwitchFSModel.swift \
+    integrations/artemis-fs scripts/prepare-artemis-fs.cjs \
+    integrations/civswitch/fs-host.cjs integrations/civswitch/fs-host.test.cjs \
+    integrations/civswitch/fs-preflight.js scripts/prepare-civswitch-savekit.cjs \
+    scripts/gui-ouncecake-civ7.cjs scripts/test-gui-ouncecake-civ7.cjs \
+    vendor/OunceCake-Civ7 packaging/OunceCake-Civ7-provenance.json \
+    packaging/OunceCake-Civ7-SHA256SUMS \
+    vendor/ns2-savekit/tools/artemis-http.cjs vendor/ns2-savekit/tools/transports \
+    vendor/ns2-savekit/tests/test_artemis_http.cjs \
     scripts/test-webkit-staging.sh scripts/test-webkit-staging.swift \
     integrations/mintbrew-file-explorer integrations/mintnes \
     scripts/gui-mintbrew.cjs scripts/prepare-mintbrew.cjs \

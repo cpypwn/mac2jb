@@ -19,7 +19,7 @@ import Combine
 
     func start(consoleAddress: String, runtimeRoot: URL?) {
         guard !isRunning else { return }
-        guard CivSwitchFSModel.validIPv4(consoleAddress) else {
+        guard CivSwitchModel.validIPv4(consoleAddress) else {
             status = "Enter a valid Switch IPv4 address"
             phase = .failed
             return

@@ -146,7 +146,6 @@ private struct GUIEvent: Decodable {
     @Published private(set) var sdMessage = "Hold RPC to browse the Switch SD card read-only"
     @Published private(set) var selectedHost: HostProfile = .defaultHost
     @Published private(set) var activeHost: HostProfile = .defaultHost
-    @Published private(set) var attachedRPCProfileId: String?
     @Published var existingRPCRunPath = ""
     @Published private(set) var rpcDiscoveryRunning = false
     @Published private(set) var rpcDiscoveredSessions: [RPCDiscoveryCandidate] = []
@@ -375,12 +374,6 @@ private struct GUIEvent: Decodable {
         runtime != nil && driverLoaded && typingSettingsValid && !hasLiveWorkers && !driverSetupRunning
     }
     var isAttachedRPCSession: Bool { activeRunMode == .existingRPC }
-    var isAttachedCivSwitchFS: Bool { isAttachedRPCSession && attachedRPCProfileId == "civswitch-fs" }
-    var isAttachedArtemisFS: Bool { isAttachedRPCSession && attachedRPCProfileId == "artemis-seedsow" }
-    var isAttachedFilesystemFS: Bool { isAttachedCivSwitchFS || isAttachedArtemisFS }
-    var attachedFilesystemGameName: String {
-        isAttachedArtemisFS ? "Seedsow Lullaby" : isAttachedCivSwitchFS ? "Civilization VII" : "SmileBASIC"
-    }
     var canChangeHost: Bool {
         [.ready, .failed, .cancelled].contains(phase) && !preparing && !hasLiveWorkers && !driverSetupRunning &&
         !rpcDiscoveryRunning && !sessionCleanupRunning
@@ -433,8 +426,7 @@ private struct GUIEvent: Decodable {
         hostProcess?.isRunning == true && hostInput != nil
     }
     var canLaunchModloader: Bool {
-        canLaunchHomebrew && !isAttachedArtemisFS &&
-        (isAttachedCivSwitchFS || !isAttachedRPCSession && activeHost.supportsModloader)
+        canLaunchHomebrew && !isAttachedRPCSession && activeHost.supportsModloader
     }
     var canDumpSystemCode: Bool {
         !savekitSessionBlocked && !savekitReturnBlocked && activeRunMode != .seedsowSave &&
@@ -446,8 +438,7 @@ private struct GUIEvent: Decodable {
     var saveKitToolsAvailableInRun: Bool {
         activeRunMode == .savekitTools ||
         activeRunMode == .hostOnlyHeld && activeHost.supportsSaveKit ||
-        activeRunMode == .seedsowSave && savekitChoiceStarted ||
-        isAttachedFilesystemFS
+        activeRunMode == .seedsowSave && savekitChoiceStarted
     }
     var canUseSaveKitTools: Bool {
         !savekitSessionBlocked && !savekitReturnBlocked && saveKitToolsAvailableInRun && !savekitChoiceFinished && phase == .rpcHeld && postRun.stage == .held &&
@@ -462,8 +453,7 @@ private struct GUIEvent: Decodable {
     var canOpenAnotherSave: Bool { canUseSaveKitTools && !savekitReturnBlocked }
     var canStartSaveKit: Bool {
         !savekitSessionBlocked && !savekitReturnBlocked &&
-        (activeRunMode == .seedsowSave || activeRunMode == .hostOnlyHeld && activeHost.supportsSaveKit ||
-         isAttachedFilesystemFS) &&
+        (activeRunMode == .seedsowSave || activeRunMode == .hostOnlyHeld && activeHost.supportsSaveKit) &&
         phase == .rpcHeld && postRun.heldConfirmed &&
         !savekitChoicePending && (!savekitChoiceStarted || savekitChoiceFinished) &&
         !postRun.homebrewAttempted && pendingHomebrewAction == nil &&
@@ -663,7 +653,6 @@ private struct GUIEvent: Decodable {
         activeRunMode = runMode
         activeHost = selectedHost
         attachedRunDirectory = nil
-        attachedRPCProfileId = nil
         activeCommandSelection = activeRunMode == .commandsOnly ? (commandSelection ?? .standard) : nil
         activeEdition = selectedEdition
         activeAddress = activeRunMode.requiresNetworkAddress ? selectedAddress : ""
@@ -738,24 +727,6 @@ private struct GUIEvent: Decodable {
         launch(arguments: ["attach"], role: "host", root: runtime.root)
         guard hostProcess != nil, phase == .rpcAttaching else { return }
         _ = sendHostControl(["action": "attach", "connection": ["kind": "local", "runDirectory": directory.path]])
-    }
-
-    func attachCivSwitchFSRun(_ path: String) {
-        guard canChangeHost, path.hasPrefix("/") else { return }
-        existingRPCRunPath = path
-        attachExistingRPC()
-        if phase == .rpcAttaching {
-            detail = "Keep Civilization VII and the CivSwitch filesystem host open while connecting."
-        }
-    }
-
-    func attachArtemisFSRun(_ path: String) {
-        guard canChangeHost, path.hasPrefix("/") else { return }
-        existingRPCRunPath = path
-        attachExistingRPC()
-        if phase == .rpcAttaching {
-            detail = "Keep Seedsow Lullaby and the Artemis filesystem host open while connecting."
-        }
     }
 
     func findOpenRPC() {
@@ -1029,11 +1000,10 @@ private struct GUIEvent: Decodable {
     func revealDumpFolder() { if let dumpFolder { NSWorkspace.shared.open(dumpFolder) } }
 
     func launchOunceCake(ftp: Bool) {
-        guard canLaunchOunceCake, (!isAttachedCivSwitchFS || ftp),
+        guard canLaunchOunceCake,
               let address = OunceCakeSession.validConsoleAddress(ounceCakeConsoleAddress) else { return }
         var session = OunceCakeSession()
-        guard session.begin(consoleAddress: address,
-                            service: isAttachedCivSwitchFS ? .civFTP : .webDAV) else { return }
+        guard session.begin(consoleAddress: address) else { return }
         var command: [String: Any] = ["action": "launch-ouncecake", "consoleAddress": address]
         if ftp { command["mode"] = "ftp" }
         guard sendHostControl(command), postRun.launchHomebrew() else { return }
@@ -1135,7 +1105,7 @@ private struct GUIEvent: Decodable {
         guard canDumpSystemCode, sendHostControl(["action": "dump-system-code"]),
               postRun.requestDump() else { return }
         status = postRun.homebrewStage == .running ? "Stopping \(homebrewTitle) for the system-code dump" : "Preparing system-code dump"
-        detail = "Keep \(attachedFilesystemGameName) and the held RPC session open. The dump will start after the current app stops safely."
+        detail = "Keep SmileBASIC and the held RPC session open. The dump will start after the current app stops safely."
         progress = nil; progressLabel = "Preparing the system-code dump"
     }
 
@@ -1210,9 +1180,7 @@ private struct GUIEvent: Decodable {
 
     private func presentPostRunState() {
         isEnumerating = false
-        let sessionReminder = isAttachedFilesystemFS
-            ? "Keep \(attachedFilesystemGameName) and mac2jb open, with both devices on the same network."
-            : "Keep SmileBASIC and mac2jb open, with both devices on the same network and the Switch on Ethernet."
+        let sessionReminder = "Keep SmileBASIC and mac2jb open, with both devices on the same network and the Switch on Ethernet."
         switch postRun.stage {
         case .held:
             switch postRun.homebrewStage {
@@ -1228,19 +1196,17 @@ private struct GUIEvent: Decodable {
             case .launching:
                 phase = .launchingHomebrew; status = "Starting \(homebrewTitle)"
                 detail = homebrewApp == .modloader
-                    ? "\(modloaderUsedMacFolder ? "Writing selected mods to the Switch SD card, then installing the modloader" : "Installing the modloader using mods on the Switch SD card"). Keep \(attachedFilesystemGameName) and mac2jb open until the loader reports ready."
+                    ? "\(modloaderUsedMacFolder ? "Writing selected mods to the Switch SD card, then installing the modloader" : "Installing the modloader using mods on the Switch SD card"). Keep SmileBASIC and mac2jb open until the loader reports ready."
                     : "\(sessionReminder) The app is starting."
                 progress = nil; progressLabel = homebrewMessage
             case .selecting:
                 phase = .launchingHomebrew; status = "Choose a game"
-                detail = "Choose a game below, then start its read-only \(isAttachedCivSwitchFS ? "FTP on your Switch" : ounceCakeFTPRequested ? "FTP" : "WebDAV") server. \(sessionReminder)"
+                detail = "Choose a game below, then start its read-only \(ounceCakeFTPRequested ? "FTP" : "WebDAV") server. \(sessionReminder)"
                 progress = nil; progressLabel = "Game list ready"
             case .running:
                 phase = .homebrewRunning; status = homebrewApp == .modloader ? "Modloader ready" : "\(homebrewTitle) is running"
                 detail = homebrewApp == .modloader
-                    ? isAttachedFilesystemFS
-                      ? "Disconnect this attachment, stop the original FS host, then close \(attachedFilesystemGameName) without restarting the Switch before launching the game."
-                      : "Finish this session, close SmileBASIC without restarting the Switch, then launch the game."
+                    ? "Finish this session, close SmileBASIC without restarting the Switch, then launch the game."
                     : isAttachedRPCSession
                     ? "\(sessionReminder) Keep the original host open. Choose Disconnect when you’re done."
                     : "\(sessionReminder) Choose Finish session when you’re done."
@@ -1258,8 +1224,7 @@ private struct GUIEvent: Decodable {
             progress = nil; progressLabel = "System-code dump in progress"
         case .finishing:
             phase = .rpcFinishing; status = isAttachedRPCSession ? "Disconnecting from RPC" : "Finishing the session"
-            detail = isAttachedFilesystemFS ? "Stopping this app’s tools. Keep \(attachedFilesystemGameName) open until the filesystem host stops."
-                : isAttachedRPCSession ? "Stopping this app’s homebrew workers. The original host keeps RPC open."
+            detail = isAttachedRPCSession ? "Stopping this app’s homebrew workers. The original host keeps RPC open."
                 : "Wait while the host releases the endpoint and verifies final cleanup. Keep SmileBASIC open."
             progress = nil; progressLabel = isAttachedRPCSession ? "Waiting for homebrew workers to stop" : "Waiting for final cleanup verification"
         case .blocked:
@@ -1485,12 +1450,10 @@ private struct GUIEvent: Decodable {
                   let directory = attachedSourceURL(event.path),
                   event.sourceSession == directory.lastPathComponent,
                   let profileId = event.profileId,
-                  let sourceHost = HostProfile(rawValue: profileId) ??
-                    (["civswitch-fs", "artemis-seedsow"].contains(profileId) ? HostProfile.kurumuz : nil),
+                  let sourceHost = HostProfile(rawValue: profileId),
                   sourceHost.supportsHeldRPC else { return }
             guard postRun.ready(), postRun.choose(keepRPC: true, dumpFirmware: false), postRun.receive("rpc-held") else { return }
             attachedRunDirectory = directory
-            attachedRPCProfileId = profileId
             activeHost = sourceHost
             runFolder = directory
             hostReadyReceived = true
@@ -1658,15 +1621,14 @@ private struct GUIEvent: Decodable {
             }
             progressLabel = savekitMessage
         case "savekit-selected":
-            guard role == "host", activeRunMode == .seedsowSave || activeRunMode == .hostOnlyHeld ||
-                  isAttachedFilesystemFS,
+            guard role == "host", activeRunMode == .seedsowSave || activeRunMode == .hostOnlyHeld,
                   savekitChoicePending,
                   phase == .rpcHeld, postRun.heldConfirmed else { return }
             savekitChoicePending = false; savekitChoiceStarted = true
             savekitChoiceFinished = false
             savekitMessage = event.message ?? "SaveKit is ready"
             status = "SaveKit tools ready"
-            detail = "Choose a save action below. Keep \(attachedFilesystemGameName) open until the session finishes."
+            detail = "Choose a save action below. Keep SmileBASIC open until the session finishes."
             progressLabel = "RPC verified · SaveKit ready"
         case "savekit-done":
             guard role == "host", saveKitToolsAvailableInRun,
@@ -1757,13 +1719,13 @@ private struct GUIEvent: Decodable {
                 guard postRun.stage == .held, postRun.homebrewStage == .launching,
                       ounceCakeSession.stage == .preparing else { return }
                 guard ounceCakeSession.receiveEndpoint(host: event.host, port: event.port,
-                                                       httpURL: event.httpURL, ftpURL: event.ftpURL) else {
+                                                       httpURL: event.httpURL) else {
                     postRun.receive("homebrew-failed"); ounceCakeSession.stop(failed: true)
                     homebrewMessage = "The game server did not confirm a valid address. Finish the session and keep the logs."
                     presentPostRunState()
                     return
                 }
-                ounceCakeFTPURL = ounceCakeFTPRequested && !isAttachedCivSwitchFS ? event.ftpURL : nil
+                ounceCakeFTPURL = ounceCakeFTPRequested ? event.ftpURL : nil
             }
             guard role == "host", postRun.receive(event.type, retrySafe: event.retrySafe == true) else { return }
             if event.type == "homebrew-stopped" || event.type == "homebrew-failed" {
@@ -1790,7 +1752,7 @@ private struct GUIEvent: Decodable {
             }
             guard postRun.receive(event.type) else { return }
             ounceCakeSession = session; selectedOunceCakeGame = session.games.first?.titleId ?? ""
-            homebrewMessage = "Choose a game to make its files available over \(isAttachedCivSwitchFS ? "FTP on your Switch" : ounceCakeFTPRequested ? "FTP on this Mac" : "WebDAV")."
+            homebrewMessage = "Choose a game to make its files available over \(ounceCakeFTPRequested ? "FTP on this Mac" : "WebDAV")."
             presentPostRunState()
         case "homebrew-progress":
             guard role == "host", phase == .launchingHomebrew || phase == .homebrewRunning else { return }

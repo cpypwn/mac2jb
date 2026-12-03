@@ -325,32 +325,14 @@ test('refuses empty folders before creating a stage', t => {
   assert.deepEqual(fs.readdirSync(run), []);
 });
 
-test('accepts a prepared CivSwitch FS run only with a matching target and source digest', async () => {
-  const result = {directory:'/staged/engine/runs/switch2-test',connection:{addresses:{target:'civ7'}}};
-  const report = {target:'civ7',sourceSha256:'pinned-source'};
-  let verified = 0;
-  const verify = async (root, run) => {
-    assert.equal(root, null);
-    assert.equal(run, result.directory);
-    verified++;
-    return {target:'civ7',sourceSha256:'pinned-source'};
-  };
-  assert.equal(await modloaderHost('/runtime', result, report, verify), 'civ7');
-  assert.equal(verified, 1);
-  await assert.rejects(modloaderHost('/runtime', result, {...report,target:'switch2'}, verify), /unexpected target/);
-  assert.equal(verified, 1);
-  await assert.rejects(modloaderHost('/runtime', result, report,
-    async () => ({target:'civ7',sourceSha256:'different-source'})), /does not match/);
-});
-
 test('preserves pinned ns2jb hosts and rejects unknown targets', async () => {
   const profile = require('./host-profiles.cjs').profiles.find(row => row.supportsModloader);
   assert.ok(profile);
   const result = {directory:'/run',connection:{addresses:{target:'switch2'}}};
   assert.equal(await modloaderHost('/runtime', result,{sourceSha256:profile.sourceSha256}), 'switch2');
-  await assert.rejects(modloaderHost('/runtime', result,{target:'civ7',sourceSha256:profile.sourceSha256}),
-    /verified ns2jb or CivSwitch FS/);
+  await assert.rejects(modloaderHost('/runtime', result,{target:'unknown',sourceSha256:profile.sourceSha256}),
+    /verified ns2jb session/);
   await assert.rejects(modloaderHost('/runtime',
     {directory:'/run',connection:{addresses:{target:'unknown'}}},{sourceSha256:profile.sourceSha256}),
-    /verified ns2jb or CivSwitch FS/);
+    /verified ns2jb session/);
 });

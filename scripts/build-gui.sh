@@ -66,13 +66,12 @@ bash scripts/test-usb-controller-ownership.sh
 bash scripts/test-workflow-progress.sh
 "$NODE_BINARY" integrations/civswitch/verify.cjs --source
 MACOSX_DEPLOYMENT_TARGET=14.0 make vendor/libusbd/libusbd.dylib
-civswitch_tests=(integrations/civswitch/probe.test.cjs integrations/civswitch/install-persistent.test.cjs integrations/civswitch/fs-host.test.cjs scripts/test-civswitch-hid.cjs)
+civswitch_tests=(integrations/civswitch/probe.test.cjs integrations/civswitch/install-persistent.test.cjs scripts/test-civswitch-hid.cjs)
 "$NODE_BINARY" --test "${civswitch_tests[@]}"
 "$NODE_BINARY" --test integrations/kaihen/launch.test.cjs integrations/kaihen/ns2jb-launch.test.cjs integrations/kaihen/channel.test.cjs
 "$NODE_BINARY" --test integrations/seedsow-kaihen/launch.test.cjs
 "$NODE_BINARY" integrations/seedsow-semi-untethered/upload.cjs --check
 "$NODE_BINARY" --test integrations/civswitchfs-kaihen/launch.test.cjs
-"$NODE_BINARY" --test integrations/artemis-fs/fs-host.test.cjs
 "$NODE_BINARY" --test scripts/test-cli-usb-fallback.cjs
 "$NODE_BINARY" --test scripts/test-gui-discover-rpc.cjs scripts/test-rpc-attachment.cjs
 "$NODE_BINARY" --test scripts/test-gui-host.cjs scripts/test-gui-dump.cjs scripts/test-start-command.cjs scripts/test-fork-integration.cjs
@@ -85,7 +84,6 @@ bash scripts/test-bundled-update.sh
 "$NODE_BINARY" --test vendor/ns2-savekit/tests/test_save_write_directories.cjs vendor/ns2-savekit/tests/test_save_write_root.cjs vendor/ns2-savekit/tests/test_save_write_stage_guards.cjs vendor/ns2-savekit/tests/test_verified_file_hash.cjs
 "$NODE_BINARY" vendor/ns2-savekit/tests/test_delete_result.cjs
 "$NODE_BINARY" --test vendor/ns2-savekit/tests/test_kit_delete.cjs
-"$NODE_BINARY" vendor/ns2-savekit/tests/test_artemis_http.cjs
 "$NODE_BINARY" --test vendor/ns2-savekit/tests/test_diagnose_ns2jb.cjs
 "$NODE_BINARY" --test scripts/test-savekit-title-names.cjs
 "$NODE_BINARY" --test scripts/test-seedsow-held-session.cjs
@@ -93,10 +91,9 @@ bash scripts/test-bundled-update.sh
 "$NODE_BINARY" scripts/check-savekit-research.cjs
 "$NODE_BINARY" --test scripts/test-kurumuz-native-ranges.cjs
 "$NODE_BINARY" scripts/gui-ouncecake.cjs --self-test
-"$NODE_BINARY" scripts/gui-ouncecake-civ7.cjs --self-test
 "$NODE_BINARY" --test \
-  scripts/test-gui-ouncecake.cjs scripts/test-gui-ouncecake-civ7.cjs scripts/test-ouncecake-server.cjs \
-  integrations/mintbrew-ouncecake/ftp-bridge.test.cjs scripts/test-ouncecake-zip.cjs vendor/OunceCake-Civ7/test/civ7-ftp.test.cjs
+  scripts/test-gui-ouncecake.cjs scripts/test-ouncecake-server.cjs \
+  integrations/mintbrew-ouncecake/ftp-bridge.test.cjs scripts/test-ouncecake-zip.cjs
 shasum -a 256 -c assets/bootstrap.bas.sha256
 bash scripts/install-driver.sh --verify
 (cd vendor/ns2jb && shasum -a 256 -c SHA256SUMS >/dev/null)

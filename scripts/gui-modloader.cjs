@@ -9,7 +9,6 @@ const {collectMods} = require('../integrations/ns2jb-modloader/lib/mods.cjs');
 const check = (value, message) => {if (!value) throw Error(message);};
 const emit = (type, fields = {}) => process.stdout.write('MAC2JB_MODLOADER ' + JSON.stringify({type, ...fields}) + '\n');
 const installMessage = 'Modloader installed. Finish this session, close SmileBASIC without restarting the Switch, then launch the game. Restart the Switch before installing a different mod.';
-const civInstallMessage = 'Modloader installed. Disconnect this attachment, stop the original FS host, then close Civilization VII without restarting the Switch before launching the game. Restart the Switch before installing a different mod.';
 const codeEntries = ['install.cjs', 'LICENSE', 'lib', 'native'];
 const modEntries = ['contents', 'exefs_patches'];
 const present = file => {try {fs.lstatSync(file); return true;} catch (error) {
@@ -128,18 +127,10 @@ function boundedLine(line) {
   return String(line).trim().replace(/[\x00-\x1f\x7f]/g, ' ').slice(0, 512);
 }
 
-async function modloaderHost(root, result, report, verifyCiv =
-  require('./prepare-civswitch-savekit.cjs').verifyPreparedRun) {
+async function modloaderHost(root, result, report) {
   const target = result.connection.addresses?.target;
-  if (target === 'civ7') {
-    check(report.target === 'civ7', 'The held CivSwitch FS run has an unexpected target.');
-    const prepared = await verifyCiv(null, result.directory);
-    check(prepared.target === 'civ7' && prepared.sourceSha256 === report.sourceSha256,
-      'The held CivSwitch FS run does not match its prepared source.');
-    return 'civ7';
-  }
   check(target === 'switch2' && (!report.target || report.target === 'switch2'),
-    'Modloader requires a verified ns2jb or CivSwitch FS session.');
+    'Modloader requires a verified ns2jb session.');
   const profiles = require('./host-profiles.cjs').profiles.filter(profile => profile.supportsModloader);
   check(profiles.some(profile => report.sourceSha256 === profile.sourceSha256 ||
     result.trustedSource?.profileId === profile.id && result.trustedSource.sourceSha256 === report.sourceSha256),
@@ -149,21 +140,13 @@ async function modloaderHost(root, result, report, verifyCiv =
 
 async function install(run, modsFolder) {
   const root = path.resolve(__dirname, '..');
-  let result, staged, target, captureStarted = false, uploadStarted = false, uploaded;
+  let result, staged, uploadStarted = false, uploaded;
   try {
     result = await require('./gui-homebrew.cjs').validateRun(root, run,
       require('./gui-dump.cjs').verifiedSession);
     const report = JSON.parse(fs.readFileSync(path.join(result.directory, 'result.json'), 'utf8'));
-    target = await modloaderHost(root, result, report);
+    await modloaderHost(root, result, report);
     staged = stage(result.directory, modsFolder);
-    if (target === 'civ7') {
-      process.env.NS2_TARGET = 'civ7';
-      process.env.NS2_TARGET_ROOT = result.directory;
-      captureStarted = true;
-      await require('../integrations/ns2jb-modloader/lib/native-capture.cjs')
-        .captureNative(result.directory, path.join(staged.staging, 'preflight'));
-      fs.rmSync(path.join(staged.staging, 'preflight'), {recursive: true, force: true});
-    }
     if (modsFolder == null) {
       emit('started', {message: 'Reading mods from the Switch SD card'});
     } else {
@@ -173,15 +156,14 @@ async function install(run, modsFolder) {
     }
   } catch (error) {
     if (staged) fs.rmSync(staged.staging, {recursive: true, force: true});
-    error.retrySafe = !captureStarted && !uploadStarted && error.retrySafe !== false;
+    error.retrySafe = !uploadStarted && error.retrySafe !== false;
     throw error;
   }
   if (uploaded) emit('progress', {message: 'Verified ' + uploaded.files + ' SD mod file(s) for ' +
     staged.games.length + ' game mod set(s) and ' + staged.patches + ' global patch(es)'});
   const child = spawn(process.execPath,
     installArguments(staged.staging, result.directory, uploaded?.source), {
-    cwd: staged.staging, stdio: ['ignore', 'pipe', 'pipe'],
-    env: {...process.env, ...(target === 'civ7' ? {NS2_TARGET: 'civ7', NS2_TARGET_ROOT: result.directory} : {})}
+    cwd: staged.staging, stdio: ['ignore', 'pipe', 'pipe']
   });
   let readyLine = false, stoppedReason = '';
   function observe(stream) {
@@ -212,11 +194,11 @@ async function install(run, modsFolder) {
   check(lock.status === 'ready' && resident.verified === true && resident.readyForGameHandoff === true &&
     resident.handoff?.stockRoProtocolVerified === true,
   'Modloader did not verify the final game handoff. Restart the Switch before trying again.');
-  emit('ready', {path: staged.staging, message: target === 'civ7' ? civInstallMessage : installMessage});
+  emit('ready', {path: staged.staging, message: installMessage});
 }
 
 module.exports = {validateModsFolder, modsFolderFromCommand, copyRegularTree, stage, install, installArguments, installMessage,
-  civInstallMessage, modloaderHost};
+  modloaderHost};
 if (require.main === module) {
   install(process.argv[2], process.argv[3]).catch(error => {
     emit('failed', {message: boundedLine(error.message), retrySafe: error.retrySafe === true});

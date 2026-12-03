@@ -5,7 +5,7 @@ const net = require('node:net');
 const fs = require('node:fs');
 const {spawn: spawnProcess} = require('node:child_process');
 const {lines} = require('./gui-host.cjs');
-const {validSavekitToolEvent, validLocalFTPURL} = require('./gui-session.cjs');
+const {validLocalFTPURL} = require('./gui-session.cjs');
 
 const applications = Object.freeze({
   'launch-ouncecake': ['ouncecake', 'scripts/gui-ouncecake.cjs']
@@ -63,23 +63,17 @@ async function main(options = {}) {
   const signals = options.signals || process;
   const emit = options.emit || ((type, fields) => output.write(JSON.stringify({type, ...fields}) + '\n'));
   const prepare = options.prepare || require('./rpc-attachment.cjs').prepare;
-  const validateModloaderFolder = options.validateModloaderFolder ||
-    require('./gui-modloader.cjs').validateModsFolder;
   const spawn = options.spawn || spawnProcess, signal = options.signal || signalOwned;
   const releaseMarkers = options.releaseMarkers || require('./homebrew-reentry.cjs').releaseMarkers;
   const makeDumpDirectory = options.createDumpDirectory || createDumpDirectory;
   const graceMs = options.graceMs ?? 300000, pollMs = options.pollMs ?? 2000;
   const preparationAbort = new AbortController();
   let context, attachmentTask, verificationTask, homebrewTask, finishTask, child, dumpTask, dumpChild;
-  let modloaderTask, modloaderChild;
   let attachmentAttempted = false, ready = false, launchAttempted = false, statusBusy = false, claiming = false;
   let finishing = false, closed = false, outputClosed = false, sourceLost = false, failure;
   let dumpBusy = false, dumpStarted = false, dumpClaimed = false, dumpStopTimer;
   let application, config, settled = false, running = false, cleanupBlocked = false, stopRequested = false;
   let awaitingGame = false, gameTitles = new Set(), monitor, stopTimer;
-  let savekitSelected = false, savekitClaimed = false, savekitBusy = false;
-  let modloaderBusy = false, modloaderStarted = false, modloaderReady = false;
-  let toolBusy = false, toolTask, toolChild;
   let resolveDone;
   const done = new Promise(resolve => {resolveDone = resolve;});
   function safeEmit(type, fields = {}) {
@@ -117,25 +111,16 @@ async function main(options = {}) {
   }
   function finish(reason = 'Detaching from the held session.') {
     if (finishing) return finishTask || done;
-    const releaseIdleSaveKit = savekitClaimed && !savekitBusy && !toolBusy &&
-      !toolChild;
     finishing = true; ready = false; clearInterval(monitor);
     preparationAbort.abort();
-    if (!child && !dumpChild && !modloaderChild && !releaseIdleSaveKit) context?.abortVerification?.();
+    if (!child && !dumpChild) context?.abortVerification?.();
     finishTask = (async () => {
       safeEmit('rpc-finishing', {message: reason + ' Stopping this app’s helpers; the original host remains open.'});
       await attachmentTask?.catch(() => {});
       stopHomebrew();
       stopDump();
-      if (toolChild) signal(toolChild, 'SIGTERM', false);
       await homebrewTask?.catch(() => {});
       await dumpTask?.catch(() => {});
-      await modloaderTask?.catch(() => {});
-      await toolTask?.catch(() => {});
-      if (releaseIdleSaveKit && !sourceLost && !cleanupBlocked && !failure) {
-        try {await releaseSaveKit();}
-        catch (error) {fail('Could not release the idle SaveKit claim: ' + error.message, true);}
-      }
       if (dumpClaimed && !dumpStarted && !sourceLost && !cleanupBlocked) {
         try {await context.releaseApplication(); dumpClaimed = false;}
         catch (error) {fail('Could not release the unused dump claim: ' + error.message, true);}
@@ -172,14 +157,12 @@ async function main(options = {}) {
   function lost(error) {
     if (sourceLost || closed || finishing) return;
     sourceLost = true;
-    fail('The original RPC session was lost: ' + error.message, Boolean(child || modloaderStarted));
+    fail('The original RPC session was lost: ' + error.message, Boolean(child));
     stopHomebrew(true);
-    if (modloaderChild) signal(modloaderChild, 'SIGTERM', true);
     void finish('The source connection ended.');
   }
   function monitorSource() {
-    if (finishing || closed || !ready || verificationTask || claiming || dumpBusy ||
-        savekitBusy || toolBusy || savekitClaimed || modloaderBusy || modloaderReady) return;
+    if (finishing || closed || !ready || verificationTask || claiming || dumpBusy) return;
     void verify().catch(lost);
   }
   function protocolFailure(message) {
@@ -189,7 +172,6 @@ async function main(options = {}) {
   async function homebrew(selection) {
     ({application, config} = selection);
     const ouncecakeMode = application === 'ouncecake';
-    const civ7OunceCake = application === 'ouncecake' && context.profileId === 'civswitch-fs';
     let retrySafeFailure, cleanStopProof;
     claiming = true;
     try {
@@ -232,10 +214,8 @@ async function main(options = {}) {
       if (settled) {protocolFailure('The selected app sent activity after shutdown.'); return;}
       if (ouncecakeMode && event.type === 'running' &&
           (awaitingGame || gameTitles.size === 0 || event.host !== config.consoleAddress || event.port !== 2121 ||
-           (civ7OunceCake ?
-             event.mode !== 'civ7-ftp' || event.ftpURL !== `ftp://${config.consoleAddress}:2121/` || event.httpURL !== undefined :
-             event.httpURL !== `http://${config.consoleAddress}:2121/` ||
-             config.mode === 'ftp' && !validLocalFTPURL(event.ftpURL)))) {
+           event.httpURL !== `http://${config.consoleAddress}:2121/` ||
+           config.mode === 'ftp' && !validLocalFTPURL(event.ftpURL))) {
         protocolFailure('OunceCake did not confirm the selected file-service endpoint.'); return;
       }
       if (event.cleanupBlocked === true) fail('The selected app could not confirm native shutdown.', true);
@@ -253,8 +233,7 @@ async function main(options = {}) {
       if (retrySafeFailure) return;
       safeEmit('homebrew-' + event.type, {path: context.directory, message: event.message,
         ...(ouncecakeMode ? {host: event.host, port: event.port,
-          ...(civ7OunceCake ? {ftpURL:event.ftpURL,mode:'civ7-ftp'} :
-            {httpURL:event.httpURL,...(event.ftpURL && validLocalFTPURL(event.ftpURL) ? {ftpURL:event.ftpURL} : {})}),
+          httpURL:event.httpURL,...(event.ftpURL && validLocalFTPURL(event.ftpURL) ? {ftpURL:event.ftpURL} : {}),
           cleanupBlocked} : {})});
     };
     lines(owned.stdout, observe, 1024 * 1024); lines(owned.stderr, observe);
@@ -303,77 +282,6 @@ async function main(options = {}) {
       fail('The selected app failed or did not confirm shutdown. This launch was not retried.', !settled || Boolean(outcome.signal));
       safeEmit('homebrew-failed', {path: context.directory, cleanupBlocked, message: failure});
     }
-  }
-  async function installModloader(modsFolder) {
-    let started = false, readyEvent, failedEvent;
-    claiming = true;
-    try {
-      await verify();
-      if (finishing) return;
-      await context.claimApplication('modloader');
-    } finally {claiming = false;}
-    if (finishing) {
-      try {await context.releaseApplication();}
-      catch (error) {fail('Could not release the unused modloader claim: ' + error.message, true);}
-      return;
-    }
-    modloaderChild = spawn(process.execPath,
-      [path.join(root, 'scripts/gui-modloader.cjs'), context.directory,
-        ...(modsFolder ? [modsFolder] : [])], {
-        cwd: root, detached: true, stdio: ['ignore', 'pipe', 'pipe'],
-        env: {...process.env, MAC2JB_ATTACHED_RUN_MANIFEST: context.manifestPath}
-      });
-    const owned = modloaderChild;
-    const outcomeTask = new Promise(resolve => {
-      owned.once('error', error => resolve({error}));
-      owned.once('close', (code, exitSignal) => resolve({code, signal: exitSignal}));
-    });
-    const observe = line => {
-      if (!line.startsWith('MAC2JB_MODLOADER ')) {safeEmit('log', {message:line}); return;}
-      let event;
-      try {event = JSON.parse(line.slice('MAC2JB_MODLOADER '.length));}
-      catch {fail('Modloader returned an invalid event.', true); return;}
-      if (!event || typeof event.message !== 'string' || Buffer.byteLength(event.message) > 512 ||
-          /[\x00-\x1f\x7f]/.test(event.message)) {
-        fail('Modloader returned an invalid event.', true); return;
-      }
-      if (event.type === 'started' && !started) {
-        started = true; modloaderStarted = true; launchAttempted = true;
-        safeEmit('modloader-started', {path:context.directory, message:event.message});
-      } else if (event.type === 'progress' && started && !readyEvent) {
-        safeEmit('modloader-progress', {path:context.directory, message:event.message});
-      } else if (event.type === 'ready' && started && !readyEvent &&
-                 typeof event.path === 'string' && path.dirname(event.path) === context.directory) {
-        readyEvent = event;
-      } else if (event.type === 'failed' && !failedEvent) {
-        failedEvent = event;
-      }
-    };
-    lines(owned.stdout, observe); lines(owned.stderr, observe);
-    const outcome = await outcomeTask;
-    modloaderChild = undefined;
-    if (sourceLost || finishing || closed) return;
-    if (failedEvent?.retrySafe === true && !started && !failure &&
-        !outcome.error && outcome.code === 1 && !outcome.signal) {
-      claiming = true;
-      try {
-        await context.releaseApplication();
-        safeEmit('modloader-failed', {path:context.directory, retrySafe:true,
-          message:failedEvent.message});
-        return;
-      } catch (error) {
-        fail('Could not release the modloader claim after preflight failed: ' + error.message, true);
-      } finally {claiming = false;}
-    }
-    if (readyEvent && !failure && !outcome.error && outcome.code === 0 && !outcome.signal) {
-      modloaderReady = true;
-      safeEmit('modloader-ready', {path:context.directory, message:readyEvent.message});
-      return;
-    }
-    fail(failedEvent?.message || 'Modloader ended without confirming the game handoff. Restart the Switch before trying again.',
-      started || Boolean(outcome.signal) || Boolean(outcome.error));
-    safeEmit('modloader-failed', {path:context.directory, retrySafe:false,
-      cleanupBlocked, message:failure});
   }
   async function dumpSystemCode() {
     if (child) {
@@ -425,89 +333,12 @@ async function main(options = {}) {
     if (dumpClaimed) {await context.releaseApplication(); dumpClaimed = false;}
     safeEmit('dump-complete', {path:destination, message:'Firmware dump completed and its inventory verified.'});
   }
-  async function claimSaveKit() {
-    if (savekitClaimed) return;
-    claiming = true;
-    try {
-      await context.claimApplication('savekit');
-      savekitClaimed = true;
-    } finally {claiming = false;}
-  }
-  async function releaseSaveKit() {
-    if (!savekitClaimed) return;
-    claiming = true;
-    try {
-      await context.releaseApplication();
-      savekitClaimed = false;
-    } finally {claiming = false;}
-  }
-  async function runSaveKitTool(value, rawRequest) {
-    toolBusy = true;
-    let completed, failureEvent, invalid = false;
-    try {
-      toolChild = spawn(process.execPath,
-        [path.join(root, 'scripts/gui-savekit-tools.cjs'), context.directory],
-        {cwd:root, detached:true, stdio:['pipe','pipe','pipe'],
-          env:{...process.env, MAC2JB_ATTACHED_RUN_MANIFEST:context.manifestPath}});
-      const helper = toolChild;
-      const outcomeTask = new Promise(resolve => {
-        helper.once('error', error => resolve({error}));
-        helper.once('close', (code, signal) => resolve({code, signal}));
-      });
-      helper.stdin.on('error', error => {if (error.code !== 'EPIPE') invalid = true;});
-      helper.stdin.end(JSON.stringify(rawRequest)+'\n');
-      const observe = line => {
-        if (!line.startsWith('MAC2JB_SAVEKIT ')) {safeEmit('log', {message:line}); return;}
-        let event;
-        try {event = JSON.parse(line.slice('MAC2JB_SAVEKIT '.length));} catch {}
-        if (!validSavekitToolEvent(event, value.action, root)) {
-          invalid = true; signal(helper, 'SIGTERM', false); return;
-        }
-        if (event.type === 'complete') {completed = event; return;}
-        if (event.type === 'failed') {failureEvent = event; return;}
-        const {type, ...fields} = event;
-        safeEmit('savekit-tool-'+type, fields);
-      };
-      lines(helper.stdout, observe, 1024*1024);
-      lines(helper.stderr, line => safeEmit('log', {message:line}), 1024*1024);
-      const outcome = await outcomeTask;
-      toolChild = undefined;
-      if (finishing || closed) return;
-      if (!outcome.error && outcome.code === 0 && !outcome.signal && completed && !invalid) {
-        const {type, ...fields} = completed;
-        safeEmit('savekit-tool-complete', fields);
-        return;
-      }
-      let safeToContinue = !invalid && !outcome.error && !outcome.signal && outcome.code === 1 &&
-        failureEvent?.safeToContinue === true;
-      if (safeToContinue) {
-        try {safeToContinue = (await verify())?.ready === true;} catch {safeToContinue = false;}
-      }
-      const message = invalid ? 'The save data worker returned invalid progress.' :
-        failureEvent?.message || 'The save data operation did not finish. Keep any backup.';
-      const {type:discardedType, ...failureFields} = failureEvent || {};
-      safeEmit('savekit-tool-failed', {action:value.action, ...failureFields,
-        safeToContinue, message});
-      if (!safeToContinue && (['write','restore','delete','titles'].includes(value.action) || failureEvent?.unsafe))
-        fail(message+' Restart the console before another save operation.', true);
-    } catch (error) {
-      fail('The save data operation failed: '+error.message, Boolean(toolChild));
-      safeEmit('savekit-tool-failed', {action:value.action, message:failure});
-    } finally {toolBusy = false; toolChild = undefined;}
-  }
   async function control(line) {
     let command;
     try {command = JSON.parse(line);} catch {safeEmit('action-rejected', {message: 'Invalid attachment action.'}); return;}
     if (!command || typeof command !== 'object' || Array.isArray(command)) {safeEmit('action-rejected', {message: 'Invalid attachment action.'}); return;}
     if (closed || finishing) {safeEmit('action-rejected', {message: 'The attachment is closing.'}); return;}
-    if (command.action === 'finish') {
-      if (modloaderBusy) {
-        safeEmit('action-rejected', {action:command.action,
-          message:'Wait for the modloader installation to finish before disconnecting.'});
-        return;
-      }
-      void finish(); return;
-    }
+    if (command.action === 'finish') {void finish(); return;}
     if (command.action === 'attach') {
       if (attachmentAttempted) {safeEmit('action-rejected', {message: 'Attach only once in this session.'}); return;}
       if (!command.connection || command.connection.kind !== 'local') {
@@ -528,55 +359,6 @@ async function main(options = {}) {
       return;
     }
     if (!ready) {safeEmit('action-rejected', {message: 'Attach to a verified open RPC session first.'}); return;}
-    if (modloaderBusy || modloaderStarted || modloaderReady) {
-      safeEmit('action-rejected', {action:command.action,
-        message:'Modloader is the final action for this boot. Finish this session before launching the game.'});
-      return;
-    }
-    if (command.action === 'start-savekit') {
-      if (!['civswitch-fs','artemis-seedsow'].includes(context.profileId) || savekitSelected || savekitBusy || toolBusy ||
-          launchAttempted || child || dumpBusy || dumpTask || claiming || cleanupBlocked || failure) {
-        safeEmit('action-rejected', {action:command.action,
-          message:'SaveKit needs a free, verified filesystem session.'}); return;
-      }
-      savekitBusy = true;
-      try {
-        await claimSaveKit();
-        savekitSelected = true;
-        safeEmit('savekit-selected', {message:'SaveKit is ready in this held RPC session'});
-      } catch (error) {
-        safeEmit('action-rejected', {action:command.action, message:'Could not start SaveKit: '+error.message});
-      } finally {savekitBusy = false;}
-      return;
-    }
-    if (command.action === 'finish-savekit') {
-      if (!savekitSelected || savekitBusy || toolBusy || toolChild || cleanupBlocked || failure) {
-        safeEmit('action-rejected', {action:command.action,
-          message:'Wait for SaveKit to finish before returning to homebrew.'}); return;
-      }
-      savekitBusy = true;
-      try {
-        await releaseSaveKit();
-        savekitSelected = false;
-        safeEmit('savekit-done', {message:'SaveKit finished. Choose another option in this held session.'});
-      } catch (error) {
-        fail('Could not leave SaveKit safely: '+error.message, true);
-        safeEmit('savekit-tool-failed', {message:failure});
-      } finally {savekitBusy = false;}
-      return;
-    }
-    if (command.action === 'savekit-tool') {
-      if (!savekitSelected || !savekitClaimed || savekitBusy || toolBusy ||
-          launchAttempted || child || dumpBusy || cleanupBlocked || failure) {
-        safeEmit('action-rejected', {action:command.action,
-          message:'Save data tools need the current verified SaveKit session.'}); return;
-      }
-      let value;
-      try {value = require('./gui-savekit-tools.cjs').request(command.request);}
-      catch (error) {safeEmit('action-rejected', {action:command.action, message:error.message}); return;}
-      toolTask = runSaveKitTool(value, command.request);
-      return;
-    }
     if (command.action === 'stop-homebrew') {
       if (!child || settled || stopRequested || cleanupBlocked || sourceLost || failure) {
         safeEmit('action-rejected', {action:command.action,
@@ -586,35 +368,8 @@ async function main(options = {}) {
       stopHomebrew();
       return;
     }
-    if (command.action === 'modloader-install') {
-      if (context.profileId !== 'civswitch-fs' || launchAttempted || child || statusBusy ||
-          dumpBusy || savekitSelected || savekitBusy || toolBusy || claiming ||
-          cleanupBlocked || failure) {
-        safeEmit('action-rejected', {action:command.action,
-          message:'Modloader needs a free, verified CivSwitch filesystem session.'});
-        return;
-      }
-      let modsFolder;
-      try {
-        modsFolder = require('./gui-modloader.cjs').modsFolderFromCommand(command);
-        if (modsFolder) validateModloaderFolder(modsFolder);
-      }
-      catch (error) {
-        safeEmit('action-rejected', {action:command.action, message:error.message});
-        return;
-      }
-      modloaderBusy = true;
-      modloaderTask = installModloader(modsFolder).catch(error => {
-        if (finishing || closed) return;
-        fail('Modloader stopped: ' + error.message, Boolean(modloaderStarted || modloaderChild));
-        safeEmit('modloader-failed', {path:context.directory, cleanupBlocked,
-          retrySafe:false, message:failure});
-      }).finally(() => {modloaderBusy = false; modloaderChild = undefined;});
-      return;
-    }
     if (command.action === 'dump-system-code') {
-      if (dumpTask || dumpBusy || statusBusy || claiming || savekitSelected ||
-          savekitBusy || toolBusy || cleanupBlocked || failure ||
+      if (dumpTask || dumpBusy || statusBusy || claiming || cleanupBlocked || failure ||
           child && (!running || settled)) {
         safeEmit('action-rejected', {action:'dump-system-code',
           message:'Wait for a verified held RPC session and a safely running or stopped app before dumping system code.'});
@@ -634,19 +389,8 @@ async function main(options = {}) {
       }
       let selection;
       try {selection = launchConfiguration(command);} catch (error) {safeEmit('action-rejected', {message: error.message}); return;}
-      if (context.profileId === 'civswitch-fs' && selection.application === 'ouncecake') {
-        if (command.mode === 'webdav') {
-          safeEmit('action-rejected', {action:command.action,message:'CivSwitch OunceCake offers direct FTP only.'});
-          return;
-        }
-        selection.script = 'scripts/gui-ouncecake-civ7.cjs';
-        selection.config.mode = 'ftp';
-      }
-      if (launchAttempted || statusBusy || dumpBusy || savekitSelected ||
-          savekitBusy || toolBusy || cleanupBlocked || failure) {
-        safeEmit('action-rejected', {message:savekitSelected || savekitBusy || toolBusy ?
-          'Wait for SaveKit to finish.' :
-          'Only one homebrew launch attempt is allowed for this held session.'}); return;}
+      if (launchAttempted || statusBusy || dumpBusy || cleanupBlocked || failure) {
+        safeEmit('action-rejected', {message:'Only one homebrew launch attempt is allowed for this held session.'}); return;}
       launchAttempted = true;
       homebrewTask = homebrew(selection).catch(error => {
         if (finishing && !child) return;
@@ -666,7 +410,7 @@ async function main(options = {}) {
       child.stdin.write(JSON.stringify({action: 'select-game', titleId: command.titleId}) + '\n'); return;
     }
     if (command.action === 'rpc-status') {
-      if (statusBusy || launchAttempted || dumpBusy || savekitBusy || toolBusy) {
+      if (statusBusy || launchAttempted || dumpBusy) {
         safeEmit('action-rejected', {message: 'Wait for the current operation to finish.'}); return;}
       statusBusy = true; safeEmit('rpc-status-started', {message: 'Checking the original held RPC connection.'});
       try {

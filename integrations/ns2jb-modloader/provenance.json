@@ -4,7 +4,7 @@
   "license": "GPL-2.0",
   "localChanges": [
     "installed ELicense game-key-card content access adapted from Cellenseres/OunceCake",
-    "verified CivSwitch FS host support and retry-safe native capture handling",
+    "retry-safe native capture handling",
     "optional SD mod upload with hash-checked updates to matching files",
     "offline tests for the installed ELicense and held-session paths"
   ],

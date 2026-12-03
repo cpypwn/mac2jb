@@ -43,8 +43,7 @@ function fixture(t, options = {}) {
     child.stdout = new PassThrough(); child.stderr = new PassThrough(); child.stdin = new PassThrough();
     child.input = ''; child.signals = []; child.ended = false;
     child.stdin.on('data', bytes => {child.input += bytes;});
-    child.event = event => child.stdout.write((args[0].endsWith('gui-modloader.cjs') ?
-      'MAC2JB_MODLOADER ' : 'MAC2JB_HOMEBREW ') + JSON.stringify(event) + '\n');
+    child.event = event => child.stdout.write('MAC2JB_HOMEBREW ' + JSON.stringify(event) + '\n');
     child.close = (code = 0, signal = null) => {
       if (child.ended) return; child.ended = true;
       child.stdout.end(); child.stderr.end(); child.emit('close', code, signal);
@@ -57,14 +56,6 @@ function fixture(t, options = {}) {
         fs.writeFileSync(path.join(args[2], 'firmware-dump.json'),
           JSON.stringify({complete:true, inventory:{total:1}, entries:[{title:'fixture'}]}), {mode:0o600});
         child.close();
-      });
-      return child;
-    }
-    if (args[0].endsWith('gui-savekit-tools.cjs')) {
-      setImmediate(() => {
-        for (const event of options.savekitToolEvents || [])
-          child.stdout.write('MAC2JB_SAVEKIT ' + JSON.stringify(event) + '\n');
-        child.close(options.savekitToolExitCode ?? 0);
       });
       return child;
     }
@@ -81,7 +72,6 @@ function fixture(t, options = {}) {
       assert.equal(proof?.cleanupVerified, true);
       options.releaseMarkers?.(run, proof, ouncecakeMode);
     },
-    validateModloaderFolder: options.validateModloaderFolder || (() => true),
     prepare: async (receivedRoot, connection, preparation) => {
       calls.push(['prepare', receivedRoot, connection]);
       await options.prepare?.(preparation.signal); return context;
@@ -138,114 +128,6 @@ test('local attachment is announced only after prepare and live verification', a
   assert.equal(session.events.at(-1).type, 'rpc-detached'); assert.equal(session.events.at(-1).resourcesRetained, true);
   assert.equal(session.events.some(event => ['verified', 'host-ready', 'post-run-ready'].includes(event.type)), false);
   assert.deepEqual(session.calls.at(-1), ['close']);
-});
-test('CivSwitch FS attachment opens SaveKit, lists accounts and releases its claim for OunceCake', async t => {
-  const uid = 'a'.repeat(32);
-  const session = fixture(t, {profileId:'civswitch-fs', savekitToolEvents:[
-    {type:'accounts', users:[uid], message:'1 console account found'},
-    {type:'complete', action:'accounts', message:'Account list ready'}
-  ]});
-  await session.attach();
-  session.send({action:'start-savekit'}); await session.wait('savekit-selected');
-  assert.deepEqual(session.calls.filter(row => row[0] === 'claim'), [['claim','savekit']]);
-  session.send({action:'savekit-tool',request:{action:'accounts'}});
-  assert.deepEqual((await session.wait('savekit-tool-accounts')).users,[uid]);
-  assert.equal((await session.wait('savekit-tool-complete')).action,'accounts');
-  session.send({action:'finish-savekit'}); await session.wait('savekit-done');
-  assert.equal(session.calls.filter(row => row[0] === 'release').length,1);
-  session.send({action:'launch-ouncecake',consoleAddress:'192.0.2.9',mode:'ftp'}); await session.wait('homebrew-started');
-  const child=session.children[1];
-  assert.equal(session.calls.filter(row=>row[0]==='spawn').at(-1)[2][0],root+'/scripts/gui-ouncecake-civ7.cjs');
-  child.event({type:'catalog',games:[game]}); await session.wait('homebrew-catalog');
-  session.send({action:'select-ouncecake-game',titleId:game.titleId});
-  await until(()=>child.input.includes('select-game'));
-  child.event({type:'running',host:'192.0.2.9',port:2121,ftpURL:'ftp://192.0.2.9:2121/',mode:'civ7-ftp'});
-  assert.equal((await session.wait('homebrew-running')).ftpURL,'ftp://192.0.2.9:2121/');
-  assert.deepEqual(session.calls.filter(row => row[0] === 'claim'), [['claim','savekit'],['claim','ouncecake']]);
-  session.send({action:'finish'}); assert.equal(await session.done,0);
-});
-test('CivSwitch FS attachment installs modloader as the final action for this boot', async t => {
-  const session=fixture(t,{profileId:'civswitch-fs', childStart:child => {
-    child.event({type:'started',message:'Native FS preflight passed'});
-    child.event({type:'progress',message:'Installing modloader'});
-    child.event({type:'ready',path:path.join(directory,'.mac2jb-modloader-fixture'),message:'Game handoff verified'});
-    child.close();
-  }});
-  await session.attach();
-  session.send({action:'modloader-install',source:'sd'});
-  assert.match((await session.wait('modloader-started')).message,/preflight passed/);
-  await session.wait('modloader-progress');
-  assert.equal((await session.wait('modloader-ready')).path,directory);
-  assert.deepEqual(session.calls.filter(row=>row[0]==='claim'),[['claim','modloader']]);
-  const launch=session.calls.find(row=>row[0]==='spawn'&&row[2][0].endsWith('gui-modloader.cjs'));
-  assert.deepEqual(launch[2], [launch[2][0], directory]);
-  assert.equal(launch[3].env.MAC2JB_ATTACHED_RUN_MANIFEST,session.context.manifestPath);
-  session.send({action:'start-savekit'});
-  assert.match((await session.wait('action-rejected')).message,/final action/);
-  session.send({action:'finish'}); assert.equal(await session.done,0);
-  assert.equal(session.calls.some(row=>row[0]==='release'),false);
-});
-test('CivSwitch modloader read-only preflight failure releases its claim for SaveKit', async t => {
-  const session=fixture(t,{profileId:'civswitch-fs', childStart:child => {
-    child.event({type:'failed',retrySafe:true,message:'FS binary did not match the pinned hash'});
-    child.close(1);
-  }});
-  await session.attach();
-  session.send({action:'modloader-install',modsFolder:'/Users/test/mods'});
-  assert.equal((await session.wait('modloader-failed')).retrySafe,true);
-  assert.deepEqual(session.calls.filter(row=>row[0]==='release'),[['release']]);
-  session.send({action:'start-savekit'}); await session.wait('savekit-selected');
-  session.send({action:'finish-savekit'}); await session.wait('savekit-done');
-  session.send({action:'finish'}); assert.equal(await session.done,0);
-});
-test('CivSwitch modloader native failure keeps the session claimed and blocks a second action', async t => {
-  const session=fixture(t,{profileId:'civswitch-fs', childStart:child => {
-    child.event({type:'started',message:'Native install started'});
-    child.event({type:'failed',retrySafe:false,message:'Native handoff could not be verified'});
-    child.close(1);
-  }});
-  await session.attach();
-  session.send({action:'modloader-install',modsFolder:'/Users/test/mods'});
-  await session.wait('modloader-started');
-  assert.equal((await session.wait('modloader-failed')).retrySafe,false);
-  assert.equal((await session.wait('cleanup-blocked')).resourcesRetained,true);
-  session.send({action:'start-savekit'});
-  assert.match((await session.wait('action-rejected')).message,/final action/);
-  assert.equal(session.calls.some(row=>row[0]==='release'),false);
-  session.send({action:'finish'}); assert.equal(await session.done,1);
-});
-test('other attached RPC profiles cannot install the CivSwitch modloader', async t => {
-  const session=fixture(t,{profileId:'kurumuz'}); await session.attach();
-  session.send({action:'modloader-install',modsFolder:'/Users/test/mods'});
-  assert.match((await session.wait('action-rejected')).message,/CivSwitch filesystem session/);
-  assert.equal(session.calls.some(row=>row[0]==='claim'||row[0]==='spawn'),false);
-  session.send({action:'finish'}); assert.equal(await session.done,0);
-});
-test('CivSwitch FS SaveKit read failure preserves the SaveKit event type and permits another action', async t => {
-  const session = fixture(t, {profileId:'civswitch-fs', savekitToolExitCode:1,
-    savekitToolEvents:[{type:'failed', safeToContinue:true, message:'No save exists'}]});
-  await session.attach();
-  session.send({action:'start-savekit'}); await session.wait('savekit-selected');
-  session.send({action:'savekit-tool',request:{action:'accounts'}});
-  const failed = await session.wait('savekit-tool-failed');
-  assert.equal(failed.action,'accounts'); assert.equal(failed.safeToContinue,true);
-  assert.equal(session.events.some(event => event.type === 'failed'),false);
-  session.send({action:'finish-savekit'}); await session.wait('savekit-done');
-  session.send({action:'finish'}); assert.equal(await session.done,0);
-});
-test('detaching an idle CivSwitch FS SaveKit releases its claim before closing the attachment', async t => {
-  const session = fixture(t, {profileId:'civswitch-fs'}); await session.attach();
-  session.send({action:'start-savekit'}); await session.wait('savekit-selected');
-  session.send({action:'finish'}); assert.equal(await session.done,0);
-  assert.deepEqual(session.calls.filter(row => ['claim','release','close'].includes(row[0])).map(row => row[0]),
-    ['claim','release','close']);
-});
-test('ordinary attached ns2jb sessions cannot start SaveKit through the CivSwitch FS path', async t => {
-  const session = fixture(t); await session.attach();
-  session.send({action:'start-savekit'});
-  assert.equal((await session.wait('action-rejected')).action,'start-savekit');
-  assert.equal(session.calls.some(row => row[0] === 'claim'),false);
-  session.send({action:'finish'}); assert.equal(await session.done,0);
 });
 test('packaged attachment rejects unavailable launcher before claiming RPC', async t => {
   const runtime=fs.mkdtempSync(path.join(os.tmpdir(),'mac2jb-attached-apps-'));
@@ -528,42 +410,6 @@ test('OunceCake catalog selection and WebDAV endpoint belong to the attached ses
   assert.equal((await session.wait('homebrew-running')).httpURL, 'http://192.0.2.9:2121/');
   session.send({action: 'select-ouncecake-game', titleId: game.titleId}); await session.wait('action-rejected', 2);
   session.send({action: 'finish'}); assert.equal(await session.done, 0);
-});
-test('CivSwitch FS OunceCake uses direct Switch FTP and exposes its verified address', async t => {
-  const session = fixture(t, {profileId:'civswitch-fs', childStart:child=>child.event({type:'started'})});
-  await session.attach();
-  session.send({action:'launch-ouncecake',consoleAddress:'192.0.2.9',mode:'ftp'});
-  await session.wait('homebrew-started');
-  const child=session.children[0];
-  assert.equal(JSON.parse(child.input.split('\n')[0]).mode,'ftp');
-  child.event({type:'catalog',games:[game]}); await session.wait('homebrew-catalog');
-  session.send({action:'select-ouncecake-game',titleId:game.titleId});
-  await until(()=>child.input.includes('select-game'));
-  child.event({type:'running',host:'192.0.2.9',port:2121,ftpURL:'ftp://192.0.2.9:2121/',mode:'civ7-ftp'});
-  const running=await session.wait('homebrew-running');
-  assert.equal(running.ftpURL,'ftp://192.0.2.9:2121/');
-  assert.equal(running.httpURL,undefined);
-  session.send({action:'finish'}); assert.equal(await session.done,0);
-});
-test('CivSwitch FS OunceCake rejects a Mac-local bridge address', async t => {
-  const session=fixture(t,{profileId:'civswitch-fs',childStart:child=>child.event({type:'started'})});
-  await session.attach();
-  session.send({action:'launch-ouncecake',consoleAddress:'192.0.2.9',mode:'ftp'});
-  await session.wait('homebrew-started');
-  const child=session.children[0];child.event({type:'catalog',games:[game]});await session.wait('homebrew-catalog');
-  session.send({action:'select-ouncecake-game',titleId:game.titleId});await until(()=>child.input.includes('select-game'));
-  child.event({type:'running',host:'192.0.2.9',port:2121,ftpURL:'ftp://127.0.0.1:40212/',mode:'civ7-ftp'});
-  await session.wait('homebrew-stopped');
-  assert.equal(session.events.some(event=>event.type==='homebrew-running'),false);
-  session.send({action:'finish'}); assert.equal(await session.done,1);
-});
-test('CivSwitch FS OunceCake rejects WebDAV before claiming RPC', async t => {
-  const session=fixture(t,{profileId:'civswitch-fs'});
-  await session.attach();
-  session.send({action:'launch-ouncecake',consoleAddress:'192.0.2.9',mode:'webdav'});
-  assert.match((await session.wait('action-rejected')).message,/direct FTP only/);
-  assert.equal(session.calls.filter(row=>row[0]==='claim').length,0);
-  session.send({action:'finish'});assert.equal(await session.done,0);
 });
 test('invalid or duplicate OunceCake catalogs are rejected before selection', async t => {
   for (const games of [[], [game, game], [{...game, titleId: 'bad'}], [{...game, name: 'bad\nname'}],

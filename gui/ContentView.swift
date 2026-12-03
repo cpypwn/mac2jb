@@ -25,12 +25,10 @@ struct ContentView: View {
     @ObservedObject var updater: AppUpdater
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @StateObject private var civSwitch = CivSwitchModel()
-    @StateObject private var civFS = CivSwitchFSModel()
     @StateObject private var kaiHEN = KaiHENModel()
     @StateObject private var civKaiHEN = CivSwitchKaiHENModel()
     @StateObject private var seedsowKaiHEN = SeedsowKaiHENModel()
     @StateObject private var seedsowSemiUntethered = SeedsowSemiUntetheredModel()
-    @StateObject private var artemisFS = ArtemisFSModel()
     @StateObject private var offlineEthernet = OfflineEthernetModel()
     @StateObject private var bundledUpdates = BundledUpdateChecker()
     @AppStorage(KaiHENChannel.defaultsKey) private var kaiHENChannel: KaiHENChannel = .pinned
@@ -53,8 +51,6 @@ struct ContentView: View {
     @State private var showCivSwitchFirstTime = false
     @State private var civSwitchReady = false
     @State private var civSwitchConsoleAddress = UserDefaults.standard.string(forKey: lastCivSwitchAddressKey) ?? ""
-    @State private var civFSAttachedRunPath: String?
-    @State private var artemisFSAttachedRunPath: String?
     @State private var showDeveloperOptions = false
     @State private var toolsContentHeight: CGFloat = 0
     @State private var kaiHENContentHeight: CGFloat = 0
@@ -78,9 +74,9 @@ struct ContentView: View {
     private var configurationLocked: Bool {
         model.hasLiveWorkers || model.driverSetupRunning || model.rpcDiscoveryRunning ||
         model.sessionCleanupRunning || civSwitch.isRunning ||
-        civFS.isRunning || kaiHEN.isRunning || civKaiHEN.isRunning ||
+        kaiHEN.isRunning || civKaiHEN.isRunning ||
         seedsowKaiHEN.isRunning || seedsowSemiUntethered.isRunning ||
-        artemisFS.isRunning || !canConfigure
+        !canConfigure
     }
     private var civSwitchAddressValid: Bool {
         let parts = civSwitchConsoleAddress.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -154,7 +150,7 @@ struct ContentView: View {
                 ScrollViewReader { proxy in
                     ScrollView {
                         VStack(spacing: 10) {
-                            if showFailure && civFS.phase != .failed { sessionFailureBanner }
+                            if showFailure { sessionFailureBanner }
                             if let driverMessage { driverStatusBanner(driverMessage) }
                             if updater.state != .idle && !quietUpdateCheck { updateStatus }
                             if canConfigure && civFirstTimeTransferActive {
@@ -165,10 +161,6 @@ struct ContentView: View {
                                 civKaiHENSession
                             } else if canConfigure && seedsowKaiHEN.phase != .idle {
                                 seedsowKaiHENSession
-                            } else if canConfigure && (civFS.isRunning || civFS.phase == .failed) {
-                                civSwitchFSSession
-                            } else if canConfigure && artemisFS.isRunning {
-                                artemisFSChecking
                             } else if canConfigure {
                                 home
                             } else {
@@ -204,12 +196,10 @@ struct ContentView: View {
         .onDisappear {
             offlineEthernet.close()
             civSwitch.cancel()
-            civFS.stop()
             kaiHEN.stop()
             civKaiHEN.stop()
             seedsowKaiHEN.stop()
             seedsowSemiUntethered.stop()
-            artemisFS.stop()
         }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             model.refreshNetworkAddressesIfIdle()
@@ -223,12 +213,10 @@ struct ContentView: View {
         }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)) { _ in
             civSwitch.cancel()
-            civFS.stop()
             kaiHEN.stop()
             civKaiHEN.stop()
             seedsowKaiHEN.stop()
             seedsowSemiUntethered.stop()
-            artemisFS.stop()
         }
         .onChange(of: model.phase) { _, phase in
             setupReady = false; developerReady = false; savedConfirmed = false; saveDirectModeReady = false
@@ -244,42 +232,6 @@ struct ContentView: View {
 
     private var lifecyclePhaseContent: some View {
         lifecycleBaseContent
-        .onChange(of: civFS.phase) { _, phase in
-            if phase == .starting {
-                civFSAttachedRunPath = nil
-            } else if phase == .held, let runPath = civFS.runPath,
-                      civFSAttachedRunPath != runPath, model.canChangeHost,
-                      !updater.blocksNewSession {
-                civFSAttachedRunPath = runPath
-                model.attachCivSwitchFSRun(runPath)
-            } else if phase == .failed {
-                failureLogURL = civFS.failureLogURL ?? civFS.diagnosticLogURL
-                let location = failureLogURL.map { "Log saved at:\n" + $0.path }
-                    ?? "A diagnostic log could not be created."
-                let sessionLog = civFS.diagnosticLogURL != failureLogURL
-                    ? civFS.diagnosticLogURL.map { "\nSession log:\n" + $0.path } ?? "" : ""
-                failureText = civFS.status + "\n\n" + location + sessionLog
-                presentFailure()
-            }
-        }
-        .onChange(of: artemisFS.phase) { _, phase in
-            if phase == .checking {
-                artemisFSAttachedRunPath = nil
-            } else if phase == .held, let runPath = artemisFS.runPath,
-                      artemisFSAttachedRunPath != runPath, model.canChangeHost,
-                      !updater.blocksNewSession {
-                artemisFSAttachedRunPath = runPath
-                model.attachArtemisFSRun(runPath)
-            } else if phase == .failed {
-                failureLogURL = artemisFS.failureLogURL ?? artemisFS.diagnosticLogURL
-                let location = failureLogURL.map { "Log saved at:\n" + $0.path }
-                    ?? "A diagnostic log could not be created."
-                let sessionLog = artemisFS.diagnosticLogURL != failureLogURL
-                    ? artemisFS.diagnosticLogURL.map { "\nSession log:\n" + $0.path } ?? "" : ""
-                failureText = artemisFS.status + "\n\n" + location + sessionLog
-                presentFailure()
-            }
-        }
         .onChange(of: civSwitch.phase) { _, phase in
             if phase == .verified && showCivSwitchFirstTime && !showCivSwitchSetup {
                 showCivSwitchFirstTime = false
@@ -895,7 +847,7 @@ struct ContentView: View {
                         }
                         .buttonStyle(PrimaryActionStyle())
                         .disabled(launchBlocked || (model.driverLoaded && !smilePowerConfirmed) || !smileDirectModeConfirmed ||
-                                  !CivSwitchFSModel.validIPv4(model.selectedAddress))
+                                  !CivSwitchModel.validIPv4(model.selectedAddress))
                     }
                 }
             }
@@ -963,7 +915,7 @@ struct ContentView: View {
             if showCivSwitchFirstTime { civSwitchFirstTimeSetup }
             else { civSwitchSetup }
         }
-        .interactiveDismissDisabled(civSwitch.isRunning || civFS.isRunning || kaiHEN.isRunning || civKaiHEN.isRunning)
+        .interactiveDismissDisabled(civSwitch.isRunning || kaiHEN.isRunning || civKaiHEN.isRunning)
     }
 
     private var civSwitchAddressField: some View {
@@ -1068,139 +1020,6 @@ struct ContentView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
             .font(.system(size: 11, weight: .medium))
-        }
-    }
-
-    private var artemisFSChecking: some View {
-        panel {
-            VStack(alignment: .leading, spacing: 22) {
-                HStack(alignment: .top, spacing: 16) {
-                    Image(systemName: "network")
-                        .font(.system(size: 29)).foregroundStyle(teal)
-                        .frame(width: 52, height: 52)
-                        .background(teal.opacity(0.08), in: RoundedRectangle(cornerRadius: 16))
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text(artemisFS.phase == .held ? "Filesystem access ready" :
-                             artemisFS.phase == .stopping ? "Stopping filesystem access" : "Jailbreaking…")
-                            .font(.system(size: 28, weight: .bold, design: .rounded))
-                            .foregroundStyle(ink)
-                        Text(artemisFS.phase == .checking
-                             ? "Jailbreak has four steps. Each can take several minutes. Please be patient and keep Seedsow Lullaby and mac2jb open."
-                             : artemisFS.status)
-                            .font(.system(size: 13)).foregroundStyle(Mac2jbTheme.muted)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                }
-                ProgressView(value: Double(artemisFS.progressStep), total: 4).tint(teal)
-                if artemisFS.phase == .checking {
-                    Text(artemisFS.status)
-                        .font(.system(size: 11, design: .monospaced))
-                        .foregroundStyle(Mac2jbTheme.muted)
-                        .monospacedDigit()
-                }
-                if artemisFS.isHeld, let runPath = artemisFS.runPath {
-                    Button("Connect to held session") {
-                        artemisFSAttachedRunPath = runPath
-                        model.attachArtemisFSRun(runPath)
-                    }
-                    .disabled(!model.canChangeHost || updater.blocksNewSession)
-                }
-                DisclosureGroup("Session details") {
-                    ScrollView {
-                        Text(artemisFS.log.isEmpty ? "Activity will appear here." : artemisFS.log)
-                            .font(.system(size: 11, design: .monospaced))
-                            .foregroundStyle(Mac2jbTheme.muted).textSelection(.enabled)
-                            .frame(maxWidth: .infinity, alignment: .leading).padding(12)
-                    }
-                    .frame(height: 140)
-                    .background(.black.opacity(0.2), in: RoundedRectangle(cornerRadius: 10))
-                }
-                .font(.system(size: 11, weight: .medium))
-                HStack {
-                    Text("Keep Seedsow Lullaby and mac2jb open until the session finishes.")
-                        .font(.system(size: 11)).foregroundStyle(Mac2jbTheme.muted)
-                    Spacer()
-                    Button("Stop session", role: .destructive) { artemisFS.stop() }
-                        .disabled(artemisFS.phase == .stopping)
-                }
-            }
-        }
-    }
-
-    private var civSwitchFSSession: some View {
-        panel {
-            VStack(alignment: .leading, spacing: 22) {
-                HStack(alignment: .top, spacing: 16) {
-                    Image(systemName: "externaldrive.badge.person.crop")
-                        .font(.system(size: 29))
-                        .foregroundStyle(teal)
-                        .frame(width: 52, height: 52)
-                        .background(teal.opacity(0.08), in: RoundedRectangle(cornerRadius: 16))
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text(civFS.phase == .held ? "Filesystem access ready" :
-                             civFS.phase == .failed ? "Filesystem access needs attention" :
-                             civFS.phase == .stopping ? "Stopping filesystem access" :
-                             "Jailbreaking…")
-                            .font(.system(size: 28, weight: .bold, design: .rounded))
-                            .foregroundStyle(ink)
-                        Text(civFS.isRunning
-                             ? "Jailbreak has four steps. Each can take several minutes. Please be patient and keep Civilization VII and mac2jb open."
-                             : civFS.status)
-                            .font(.system(size: 13))
-                            .foregroundStyle(Mac2jbTheme.muted)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                }
-                if civFS.isRunning {
-                    ProgressView(value: Double(civFS.progressStep), total: 4)
-                        .tint(teal)
-                    Text(civFS.status)
-                        .font(.system(size: 11, design: .monospaced))
-                        .foregroundStyle(Mac2jbTheme.muted)
-                        .monospacedDigit()
-                }
-                if civFS.isHeld, let runPath = civFS.runPath {
-                    Button("Connect to held session") {
-                        civFSAttachedRunPath = runPath
-                        model.attachCivSwitchFSRun(runPath)
-                    }
-                        .buttonStyle(.bordered)
-                        .disabled(!model.canChangeHost || updater.blocksNewSession)
-                }
-                DisclosureGroup("Session details") {
-                    ScrollView {
-                        Text(civFS.log.isEmpty ? "Activity will appear here." : civFS.log)
-                            .font(.system(size: 11, design: .monospaced))
-                            .foregroundStyle(Mac2jbTheme.muted)
-                            .textSelection(.enabled)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(12)
-                    }
-                    .frame(height: 140)
-                    .background(.black.opacity(0.2), in: RoundedRectangle(cornerRadius: 10))
-                    if let logURL = civFS.failureLogURL ?? civFS.diagnosticLogURL {
-                        Button("Open session log") { NSWorkspace.shared.open(logURL) }
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                    }
-                }
-                .font(.system(size: 11, weight: .medium))
-                if civFS.isRunning {
-                    HStack {
-                        Text("Keep Civilization VII and mac2jb open until the session finishes.")
-                            .font(.system(size: 11)).foregroundStyle(Mac2jbTheme.muted)
-                        Spacer()
-                        Button(civFS.phase == .stopping ? "Stopping session…" : "Stop session", role: .destructive) {
-                            civFS.stop()
-                        }
-                        .disabled(civFS.phase == .stopping || model.hasLiveWorkers)
-                    }
-                } else if civFS.phase == .failed {
-                    HStack {
-                        Spacer()
-                        Button("Go back") { civFS.dismissFailure(); showFailure = false }
-                    }
-                }
-            }
         }
     }
 
@@ -2029,8 +1848,7 @@ struct ContentView: View {
         VStack(alignment: .leading, spacing: 12) {
             Divider()
             if model.postRun.heldConfirmed {
-                Label(model.isAttachedFilesystemFS ? "Switch connection verified · 4/4" :
-                      model.isAttachedRPCSession ? "Existing RPC connection verified" : "Switch connection verified · 4/4",
+                Label(model.isAttachedRPCSession ? "Existing RPC connection verified" : "Switch connection verified · 4/4",
                       systemImage: "checkmark.shield.fill")
                     .font(.system(size: 12, weight: .semibold)).foregroundStyle(teal)
             }
@@ -2040,8 +1858,7 @@ struct ContentView: View {
                  ? "Restart your Switch, then use Stop session. Cleanup could not be confirmed."
                  : model.phase == .dumpingFirmware
                     ? "Keep the active game open until the dump finishes. Stopping early may leave a partial dump."
-                    : model.isAttachedFilesystemFS ? "When you’re done, disconnect here. Keep \(model.attachedFilesystemGameName) open until the filesystem host stops."
-                      : model.isAttachedRPCSession ? "When you’re done, disconnect here. The original host keeps its RPC session open."
+                    : model.isAttachedRPCSession ? "When you’re done, disconnect here. The original host keeps its RPC session open."
                       : "When you’re done, finish the session before closing SmileBASIC.")
                 .font(.system(size: 12)).foregroundStyle(Mac2jbTheme.muted)
             HStack {
@@ -2206,8 +2023,7 @@ struct ContentView: View {
     }
 
     private var ounceCakeRow: some View {
-        let civFTP = model.isAttachedCivSwitchFS
-        return HStack(alignment: .top, spacing: 12) {
+        HStack(alignment: .top, spacing: 12) {
             Image(systemName: "externaldrive.fill")
                 .font(.system(size: 22)).foregroundStyle(teal).frame(width: 32)
             VStack(alignment: .leading, spacing: 8) {
@@ -2219,12 +2035,8 @@ struct ContentView: View {
                     .textFieldStyle(.roundedBorder).frame(maxWidth: 240)
                     .font(.system(size: 11)).disabled(!model.canLaunchHomebrew)
                 HStack(spacing: 8) {
-                    if civFTP {
-                        Button("FTP on Switch") { model.launchOunceCake(ftp: true) }
-                    } else {
-                        Button("WebDAV") { model.launchOunceCake(ftp: false) }
-                        Button("FTP on this Mac") { model.launchOunceCake(ftp: true) }
-                    }
+                    Button("WebDAV") { model.launchOunceCake(ftp: false) }
+                    Button("FTP on this Mac") { model.launchOunceCake(ftp: true) }
                 }
                 .font(.system(size: 11, weight: .medium))
                 .disabled(!model.canLaunchOunceCake)
@@ -2249,7 +2061,7 @@ struct ContentView: View {
                 if model.ounceCakeSession.stage == .serving,
                    let endpoint = model.ounceCakeSession.endpoint {
                     HStack(spacing: 8) {
-                        Text("\(endpoint.service == .civFTP ? "FTP on Switch" : "WebDAV") \(endpoint.address)")
+                        Text("WebDAV \(endpoint.address)")
                             .textSelection(.enabled)
                         Button("Copy") { model.copyOunceCakeAddress() }
                     }.font(.system(size: 11))
@@ -2289,9 +2101,6 @@ struct ContentView: View {
                         .font(.system(size: 10))
                         .foregroundStyle(model.modloaderInstallReady ? teal : Mac2jbTheme.muted)
                         .fixedSize(horizontal: false, vertical: true)
-                } else if model.isAttachedArtemisFS {
-                    Text("Modloader is not verified with the Artemis HTTP host")
-                        .font(.system(size: 10)).foregroundStyle(Mac2jbTheme.muted)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -2346,8 +2155,6 @@ struct ContentView: View {
             VStack(alignment: .leading, spacing: 18) {
                 if civFirstTimeTransferActive {
                     civSwitchTransferConsole
-                } else if canConfigure && civFS.isRunning {
-                    civSwitchFSConsole
                 } else {
                     console
                     Divider().overlay(.white.opacity(0.04))
@@ -2376,26 +2183,6 @@ struct ContentView: View {
         .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 28, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 28, style: .continuous).stroke(.white.opacity(0.10), lineWidth: 1))
         .shadow(color: .black.opacity(0.16), radius: 20, y: 8)
-    }
-
-    private var civSwitchFSConsole: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text("Console").font(.system(size: 12, weight: .semibold)).foregroundStyle(ink)
-            ScrollView {
-                Text(civFS.log.isEmpty ? "Waiting for filesystem host activity" : civFS.log)
-                    .font(.system(size: 11, design: .monospaced))
-                    .foregroundStyle(Mac2jbTheme.muted)
-                    .textSelection(.enabled)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(12)
-            }
-            .frame(height: 180)
-            .background(.black.opacity(0.2), in: RoundedRectangle(cornerRadius: 12))
-            if let logURL = civFS.diagnosticLogURL {
-                Button("Open CivSwitch log") { NSWorkspace.shared.open(logURL) }
-                    .font(.system(size: 11))
-            }
-        }
     }
 
     private var civSwitchTransferConsole: some View {
