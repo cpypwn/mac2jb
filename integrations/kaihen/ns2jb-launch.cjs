@@ -11,6 +11,7 @@ const readline = require('node:readline');
 const kaihen = require('./launch.cjs');
 const layout = require('./layout.cjs');
 const channel = require('./channel.cjs');
+const henSource = require('./hen-source.cjs');
 
 const PREFIX = 'MAC2JB_NS2JB_KAIHEN ';
 const PACKAGE_FILES = [...layout.requiredFiles(),
@@ -74,6 +75,12 @@ async function stagePackage(supportRoot, archive, options = {}) {
     // Releases from 20261127 ship an sdcard/ tree; the ns2jb host reads
     // the flat paths, so present the release in the layout it expects.
     layout.normalizeRelease(packageRoot);
+    // (which HEN the card gets: the release's own, or the nx2-flow fork's put in its
+    //  place. The package tree is checked after, so that what the host reads is
+    //  checked whatever was put there.)
+    await henSource.withFork(packageRoot, path.join(supportRoot, 'archives'), options,
+      {pinnedArchive: kaihen.pinnedArchive, extract: options.extract || kaihen.extractArchive,
+        requireRegular: regularFile, emit: options.emit});
     await checkPackageTree(packageRoot);
     return {runRoot, packageRoot};
   } catch (error) {
@@ -236,7 +243,8 @@ async function main(args = process.argv.slice(2)) {
   try {
     return await launch({macIp: args[0], runtimeRoot: args[1],
       stageTimeoutMinutes: args[2], abortSignal: controller.signal,
-      kaihenChannel: process.env[channel.CHANNEL_ENV]});
+      kaihenChannel: process.env[channel.CHANNEL_ENV],
+      henSource: process.env[henSource.HEN_SOURCE_ENV]});
   } finally {
     process.removeListener('SIGINT', stop);
     process.removeListener('SIGTERM', stop);

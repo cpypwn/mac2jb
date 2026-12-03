@@ -76,7 +76,7 @@ if [ -f integrations/civswitch/send-hello.test.cjs ] && [ -f integrations/civswi
     civswitch_tests+=(integrations/civswitch/send-hello.test.cjs)
 fi
 "$NODE_BINARY" --test "${civswitch_tests[@]}"
-"$NODE_BINARY" --test integrations/kaihen/launch.test.cjs integrations/kaihen/ns2jb-launch.test.cjs integrations/kaihen/channel.test.cjs
+"$NODE_BINARY" --test integrations/kaihen/launch.test.cjs integrations/kaihen/ns2jb-launch.test.cjs integrations/kaihen/channel.test.cjs integrations/kaihen/hen-source.test.cjs
 "$NODE_BINARY" --test integrations/seedsow-kaihen/launch.test.cjs
 "$NODE_BINARY" integrations/seedsow-semi-untethered/upload.cjs --check
 "$NODE_BINARY" --test integrations/civswitchfs-kaihen/launch.test.cjs

@@ -12,6 +12,7 @@ const {
 } = require('../kaihen/launch.cjs');
 const layout = require('../kaihen/layout.cjs');
 const channel = require('../kaihen/channel.cjs');
+const henSource = require('../kaihen/hen-source.cjs');
 
 const PREFIX = 'MAC2JB_SEEDSOW_KAIHEN ';
 const SOURCE_COMMIT = '007a4544465f5df75ee31f60b84538b3ced7c5fc';
@@ -87,6 +88,11 @@ async function stage(supportRoot, archives, options = {}) {
     // Releases from 20261127 ship an sdcard/ tree; the Seedsow host reads
     // the flat paths, so present the release in the layout it expects.
     layout.normalizeRelease(kaihen);
+    // (which HEN the card gets: the release's own, or the nx2-flow fork's put in its
+    //  place. The required files are checked after, so that what the host reads is
+    //  checked whatever was put there.)
+    await henSource.withFork(kaihen, path.join(supportRoot, 'archives'), options,
+      {pinnedArchive, extract, requireRegular, emit: options.emit});
     for (const name of ['ns2-run.cjs', 'launch/unix/setup.sh', 'tools/hen.cjs',
       'tools/seedsow-bridge.cjs', 'ns2jb-main/ns2jb-main/engine/switch2/pipeline.cjs'])
       await requireRegular(path.join(source, name), `Seedsow ${name}`);
@@ -222,7 +228,8 @@ async function main(args = process.argv.slice(2)) {
   process.on('SIGTERM', stop);
   try {
     return await launch({consoleIp: args[0], runtimeRoot: args[1], abortSignal: controller.signal,
-      kaihenChannel: process.env[channel.CHANNEL_ENV]});
+      kaihenChannel: process.env[channel.CHANNEL_ENV],
+      henSource: process.env[henSource.HEN_SOURCE_ENV]});
   }
   finally {
     process.removeListener('SIGINT', stop);

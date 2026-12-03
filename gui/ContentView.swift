@@ -34,6 +34,7 @@ struct ContentView: View {
     @StateObject private var offlineEthernet = OfflineEthernetModel()
     @StateObject private var bundledUpdates = BundledUpdateChecker()
     @AppStorage(KaiHENChannel.defaultsKey) private var kaiHENChannel: KaiHENChannel = .pinned
+    @AppStorage(KaiHENSource.defaultsKey) private var kaiHENSource: KaiHENSource = .official
     @State private var smilePowerConfirmed = false
     @State private var smileDirectModeConfirmed = false
     @State private var civLoaderConfirmed = false
@@ -464,6 +465,20 @@ struct ContentView: View {
             Text(kaiHENChannel.summary)
                 .font(.system(size: 11)).foregroundStyle(Mac2jbTheme.muted)
                 .fixedSize(horizontal: false, vertical: true)
+            HStack(spacing: 10) {
+                Text("HEN on the card").font(.system(size: 12, weight: .semibold))
+                Picker("HEN on the card", selection: $kaiHENSource) {
+                    ForEach(KaiHENSource.allCases) { Text($0.title).tag($0) }
+                }
+                .labelsHidden()
+                .pickerStyle(.segmented)
+                .fixedSize()
+                .disabled(kaiHENRunning)
+            }
+            .padding(.top, 4)
+            Text(kaiHENSource.summary)
+                .font(.system(size: 11)).foregroundStyle(Mac2jbTheme.muted)
+                .fixedSize(horizontal: false, vertical: true)
         }
         .help("Applies to the Civilization VII, Seedsow and SmileBASIC kaiHEN installers")
     }
@@ -719,6 +734,11 @@ struct ContentView: View {
                 .disabled(bundledUpdates.isCheckingKaiHEN)
                 Picker("kaiHEN version", selection: $kaiHENChannel) {
                     ForEach(KaiHENChannel.allCases) { Text($0.title).tag($0) }
+                }
+                .pickerStyle(.inline)
+                .disabled(kaiHENRunning)
+                Picker("HEN on the card", selection: $kaiHENSource) {
+                    ForEach(KaiHENSource.allCases) { Text($0.title).tag($0) }
                 }
                 .pickerStyle(.inline)
                 .disabled(kaiHENRunning)

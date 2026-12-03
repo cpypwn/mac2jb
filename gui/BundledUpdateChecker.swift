@@ -26,7 +26,35 @@ enum KaiHENChannel: String, CaseIterable, Identifiable {
     static func launchEnvironment(_ defaults: UserDefaults = .standard) -> [String: String] {
         var environment = ProcessInfo.processInfo.environment
         environment[environmentKey] = current(defaults).rawValue
+        environment[KaiHENSource.environmentKey] = KaiHENSource.current(defaults).rawValue
         return environment
+    }
+}
+
+/// Which HEN the installers put on the card: kaiHEN's own, or the one from the nx2-flow
+/// fork, which nx2-flow needs to start its games through LayeredFS. The fork is
+/// downloaded from the nx2-flow release that carries it and checked against the
+/// SHA-256 GitHub publishes for it; the official HEN is kept beside it on the card.
+enum KaiHENSource: String, CaseIterable, Identifiable {
+    case official
+    case nx2flow
+
+    static let defaultsKey = "kaiHENSource"
+    static let environmentKey = "MAC2JB_KAIHEN_HEN_SOURCE"
+
+    var id: String { rawValue }
+    var title: String { self == .official ? "Official" : "nx2-flow fork" }
+    var summary: String {
+        switch self {
+        case .official:
+            return "The HEN from the kaiHEN release above."
+        case .nx2flow:
+            return "The modified HEN from nx2-flow's kaiHEN fork, which nx2-flow needs to start its games through LayeredFS. Downloaded from the nx2-flow release and checked against its published SHA-256; the official HEN is kept beside it on the card. Falls back to the official HEN if it can’t be verified or prepared, and says so."
+        }
+    }
+
+    static func current(_ defaults: UserDefaults = .standard) -> KaiHENSource {
+        KaiHENSource(rawValue: defaults.string(forKey: defaultsKey) ?? "") ?? .official
     }
 }
 

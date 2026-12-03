@@ -13,6 +13,7 @@ const {pipeline} = require('node:stream/promises');
 const readline = require('node:readline');
 const layout = require('./layout.cjs');
 const channel = require('./channel.cjs');
+const henSource = require('./hen-source.cjs');
 
 const PREFIX = 'MAC2JB_KAIHEN ';
 const SOURCE_COMMIT = '0b6906a829286630255af2842a7b83946091f933';
@@ -171,6 +172,11 @@ async function stageArchives(supportRoot, archives, options = {}) {
     // Releases from 20261127 ship an sdcard/ tree; the Civ7 host reads
     // the flat paths, so present the release in the layout it expects.
     layout.normalizeRelease(testship);
+    // (which HEN the card gets: the release's own, or the nx2-flow fork's put in its
+    //  place. The required files are checked after, so that what the host reads is
+    //  checked whatever was put there.)
+    await henSource.withFork(testship, path.join(supportRoot, 'archives'), options,
+      {pinnedArchive, extract, requireRegular, emit});
     for (const [name, label] of [
       ['engine/hen.cjs', 'Civ7 kaiHEN entrypoint'],
       ['engine/run.cjs', 'Civ7 FS engine'],
@@ -370,7 +376,8 @@ async function main(args = process.argv.slice(2)) {
   process.on('SIGINT', stop);
   process.on('SIGTERM', stop);
   try {return await launch({consoleIp: args[0], runtimeRoot: args[1], abortSignal: controller.signal,
-    kaihenChannel: process.env[channel.CHANNEL_ENV]});}
+    kaihenChannel: process.env[channel.CHANNEL_ENV],
+    henSource: process.env[henSource.HEN_SOURCE_ENV]});}
   finally {
     process.removeListener('SIGINT', stop);
     process.removeListener('SIGTERM', stop);
