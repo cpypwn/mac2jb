@@ -11,6 +11,6 @@ xcrun swiftc -parse-as-library -swift-version 5 -target arm64-apple-macos14.0 \
   "$ROOT/gui/PostBootstrapCommand.swift" "$ROOT/gui/HostProfile.swift" \
   "$ROOT/gui/BootstrapLineProgress.swift" \
   "$ROOT/gui/PostRunSessionState.swift" "$ROOT/gui/OunceCakeSession.swift" \
-  "$ROOT/gui/BuildIdentity.swift" "$ROOT/gui/Runtime.swift" "$ROOT/scripts/test-typing-preferences.swift" \
+  "$ROOT/gui/BuildIdentity.swift" "$ROOT/gui/Runtime.swift" "$ROOT/gui/RootCommand.swift" "$ROOT/scripts/test-typing-preferences.swift" \
   -o "$TASK_NETWORK_TEST/tests"
 "$TASK_NETWORK_TEST/tests"

@@ -24,6 +24,7 @@ import Combine
 
     private let stateDirectory = "/Library/Application Support/mac2jb/offline-ethernet"
     private var runtimeRoot: URL?
+    private var rootDigests: [String: String] = [:]
     private var pollTask: Task<Void, Never>?
     private var adapterRefreshGeneration = 0
     private var startInFlight = false
@@ -54,8 +55,9 @@ import Combine
     }
     var canRestore: Bool { !startInFlight && !stopInFlight && !restoreInFlight && (needsRestore || active) }
 
-    func open(runtimeRoot: URL?) {
-        self.runtimeRoot = runtimeRoot
+    func open(runtime: BundledRuntime?) {
+        runtimeRoot = runtime?.root
+        rootDigests = runtime?.rootDigests ?? [:]
         refreshAdapters()
         startPolling()
     }
@@ -115,13 +117,11 @@ import Combine
     func restore() { perform("restore") }
 
     private func perform(_ action: String, force: Bool = false) {
-        guard let tool = toolURL() else {
+        let interface = selectedInterface
+        guard toolURL() != nil, let runtimeRoot,
+              let script = Self.rootScript(root: runtimeRoot, digests: rootDigests, action: action, interface: interface,
+                                           stateDirectory: stateDirectory) else {
             message = "The Offline Ethernet tools are missing from this app"
-            return
-        }
-        let script = runtimeRoot!.appendingPathComponent("scripts/offline-ethernet-launch.applescript")
-        guard FileManager.default.fileExists(atPath: script.path) else {
-            message = "The Offline Ethernet administrator launcher is missing"
             return
         }
         if action == "start" {
@@ -139,9 +139,8 @@ import Combine
             restoreInFlight = true
             message = "Restoring the Mac Ethernet address"
         }
-        let interface = selectedInterface
         actionError = ""
-        let arguments = [script.path, action, tool.node.path, tool.helper.path, stateDirectory, interface]
+        let arguments = RootCommand.osascriptArguments(script)
         Task {
             let result = await Self.runProcess(executable: "/usr/bin/osascript", arguments: arguments)
             if action == "start" && stopAfterStart {
@@ -200,6 +199,20 @@ import Combine
         logPath = json["logPath"] as? String ?? ""
         if !stopAfterStart { message = json["message"] as? String ?? reported.capitalized }
         if let interface = json["interface"] as? String, !interface.isEmpty { selectedInterface = interface }
+    }
+
+    nonisolated static func rootScript(root: URL, digests: [String: String], action: String, interface: String,
+                                       stateDirectory: String) -> String? {
+        let directory = "/Library/PrivilegedHelperTools/mac2jb-offline-ethernet"
+        var command = [directory + "/node", directory + "/scripts/gui-offline-ethernet.cjs", action]
+        switch action {
+        case "start": command += ["--interface", interface, "--state-dir", stateDirectory]
+        case "stop", "restore": command += ["--state-dir", stateDirectory]
+        default: return nil
+        }
+        return RootCommand.script(root: root, digests: digests, directory: directory,
+                                  files: RootCommand.offlineEthernetFiles,
+                                  run: command.map(RootCommand.quoted).joined(separator: " "))
     }
 
     private func toolURL() -> (node: URL, helper: URL)? {

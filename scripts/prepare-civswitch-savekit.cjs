@@ -61,6 +61,14 @@ function patchedMemory(source) {
   return result;
 }
 
+const bridgeRelative = 'engine/lib/bridge.cjs';
+function guardedBridge(source) {
+  const before = "    if (req.method !== 'POST' || req.url !== '/') {";
+  check(source.split(before).length === 2, 'The pinned native bridge changed.');
+  return source.replace(before, "    if (req.method !== 'POST' || req.url !== '/' || req.headers.origin !== undefined ||\n" +
+    "        req.headers.host !== `127.0.0.1:${server.address().port}`) {");
+}
+
 async function regular(file) {
   const info = await fs.lstat(file);
   check(info.isFile() && !info.isSymbolicLink() && info.uid === process.getuid() &&
@@ -118,6 +126,7 @@ async function expectedFiles() {
   check(original && sha(original) === originalMemorySha,
     'The pinned CivSwitch memory endpoint changed.');
   expected.set(memoryRelative, Buffer.from(patchedMemory(original.toString('utf8'))));
+  expected.set(bridgeRelative, Buffer.from(guardedBridge(expected.get(bridgeRelative).toString('utf8'))));
   return expected;
 }
 async function stagedFiles(stage) {
@@ -151,7 +160,7 @@ async function prepare(stage) {
     check(actual.has(name) && sha(actual.get(name)) === sha(bytes),
       'The staged CivSwitch source changed before preparation: '+name);
   const expected = await expectedFiles();
-  for (const name of [...overlays.keys(), memoryRelative])
+  for (const name of [...overlays.keys(), memoryRelative, bridgeRelative])
     await fs.writeFile(path.join(stage, name), expected.get(name), {mode:0o600});
   const checked = await verifyStage(stage);
   const marker = {format:'mac2jb-civswitch-fs-stage-v1', target:'civ7',
@@ -189,7 +198,7 @@ async function verifyPreparedRun(runtimeRoot, runDirectory) {
     sourceSha256:marker.sourceSha256, replacements, target:'civ7'};
 }
 
-module.exports = {prepare, verifyPreparedRun, verifyStage, patchedMemory, bundledFiles, expectedFiles};
+module.exports = {prepare, verifyPreparedRun, verifyStage, patchedMemory, guardedBridge, bundledFiles, expectedFiles};
 if (require.main === module) (process.argv[2] === '--check-source' ? expectedFiles().then(files =>
   ({ready:true, files:files.size})) : prepare(process.argv[2])).then(value =>
   process.stdout.write(JSON.stringify(value)+'\n')).catch(error => {

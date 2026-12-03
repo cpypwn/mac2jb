@@ -14,6 +14,7 @@ private struct RuntimeFileManifest: Decodable {
 
 struct BundledRuntime {
     let root: URL
+    var rootDigests: [String: String] = [:]
     var host: HostProfile {
         guard let data = try? Data(contentsOf: root.appendingPathComponent("selected-host.json")),
               let value = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
@@ -106,6 +107,7 @@ struct BundledRuntime {
                     try manager.setAttributes([.posixPermissions: mode], ofItemAtPath: url.path)
                 }
             }
+            let rootDigests = RootCommand.digests(root: root)
             let manifestURL = root.appendingPathComponent("packaging/runtime-files.json")
             guard let manifestData = try? Data(contentsOf: manifestURL),
                   let manifest = try? JSONDecoder().decode(RuntimeFileManifest.self, from: manifestData) else {
@@ -144,7 +146,7 @@ struct BundledRuntime {
             guard select.terminationStatus == 0 else {
                 throw RuntimeError.invalid("Unable to prepare \(host.label): \(String(decoding: data, as: UTF8.self))")
             }
-            return BundledRuntime(root: root)
+            return BundledRuntime(root: root, rootDigests: rootDigests)
         } catch {
             try? manager.removeItem(at: root)
             throw error

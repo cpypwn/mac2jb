@@ -198,7 +198,7 @@ struct ContentView: View {
         .onAppear {
             model.prepare(); updater.start()
             if model.runtime != nil {
-                offlineEthernet.open(runtimeRoot: model.runtime?.root)
+                offlineEthernet.open(runtime: model.runtime)
                 bundledUpdates.checkKaiHENAtBoot(runtimeRoot: model.runtime?.root)
             }
             NSApp.activate(ignoringOtherApps: true)
@@ -219,7 +219,7 @@ struct ContentView: View {
         }
         .onChange(of: model.runtime?.root.path) { _, path in
             if path != nil {
-                offlineEthernet.open(runtimeRoot: model.runtime?.root)
+                offlineEthernet.open(runtime: model.runtime)
                 bundledUpdates.checkKaiHENAtBoot(runtimeRoot: model.runtime?.root)
             }
         }
@@ -817,7 +817,7 @@ struct ContentView: View {
                     .foregroundStyle(Mac2jbTheme.muted)
             }
             .font(.system(size: 11))
-            .onAppear { offlineEthernet.open(runtimeRoot: model.runtime?.root) }
+            .onAppear { offlineEthernet.open(runtime: model.runtime) }
         }
     }
 
@@ -2583,13 +2583,18 @@ struct ContentView: View {
     }
     private func loadDriver() {
         guard !driverSetupBlocked, let runtime = model.runtime else { return }
+        let directory = "/Library/PrivilegedHelperTools/mac2jb-driver"
+        guard let script = RootCommand.script(root: runtime.root, digests: runtime.rootDigests, directory: directory,
+                                              files: RootCommand.driverFiles, folders: ["drivers/usbgadget.kext"],
+                                              run: "/bin/bash \(RootCommand.quoted(directory + "/scripts/install-driver.sh"))",
+                                              removeAfter: true) else {
+            driverMessage = "The bundled driver installer is missing from this session."
+            return
+        }
         model.driverSetupRunning = true
         let task = Process()
         task.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
-        let script = runtime.root.appendingPathComponent("scripts/install-driver.sh").path
-        let command = "/bin/bash '" + script.replacingOccurrences(of: "'", with: "'\\''") + "'"
-        let appleString = command.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"")
-        task.arguments = ["-e", "do shell script \"" + appleString + "\" with administrator privileges"]
+        task.arguments = RootCommand.osascriptArguments(script)
         let pipe = Pipe()
         task.standardOutput = pipe
         task.standardError = pipe

@@ -12,6 +12,7 @@ const sha = bytes => crypto.createHash('sha256').update(bytes).digest('hex');
 const overlayNames = ['engine/shared/ipc.cjs', 'engine/switch2/ro/ncm.cjs',
   'engine/switch2/app/filesystem.cjs'];
 const memoryName = 'engine/switch2/memory/fs-memory-control.cjs';
+const bridgeName = 'engine/lib/bridge.cjs';
 
 async function regular(file) {
   const info = await fs.lstat(file);
@@ -49,7 +50,9 @@ async function expectedFiles() {
   }
   const originalMemory = await regular(path.join(root, 'integrations/civswitch/fs-kit/port', memoryName));
   check(sha(expected.get(memoryName)) === sha(originalMemory), 'Artemis memory endpoint source changed');
-  expected.set(memoryName, Buffer.from(require('./prepare-civswitch-savekit.cjs').patchedMemory(originalMemory.toString('utf8'))));
+  const civswitch = require('./prepare-civswitch-savekit.cjs');
+  expected.set(memoryName, Buffer.from(civswitch.patchedMemory(originalMemory.toString('utf8'))));
+  expected.set(bridgeName, Buffer.from(civswitch.guardedBridge(expected.get(bridgeName).toString('utf8'))));
   return expected;
 }
 
@@ -77,7 +80,7 @@ async function prepare(stage) {
   await stagePath(stage);
   await compare(await files(stage), await bundleFiles());
   const expected = await expectedFiles();
-  for (const name of [...overlayNames,memoryName])
+  for (const name of [...overlayNames,memoryName,bridgeName])
     await fs.writeFile(path.join(stage,name),expected.get(name),{mode:0o600});
   await compare(await files(stage), expected);
   const sourceSha256 = await digest(stage);

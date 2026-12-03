@@ -20,6 +20,13 @@ test('the pinned kit stages with SaveKit compatibility and a patched bridge addr
   assert.match(await fs.readFile(staged.bridgeFile, 'utf8'), /PC_IP: '192\.0\.2\.55'/);
   assert.match(await fs.readFile(path.join(staged.stagedPort, 'engine/switch2/memory/fs-memory-control.cjs'), 'utf8'),
     /state\.listening = 'unix'/);
+  const {serve} = require(path.join(staged.stagedPort, 'engine/lib/bridge.cjs'));
+  const bridge = await serve({connection: {}, calls: 0, target: {heartbeat: {intervalMs: 1e6}}});
+  t.after(() => bridge.close());
+  const post = headers => fetch(`http://127.0.0.1:${bridge.port}/`, {method: 'POST', headers,
+    body: JSON.stringify({command: 'status'})}).then(response => response.status);
+  assert.equal(await post({}), 200);
+  assert.equal(await post({origin: 'https://example.com'}), 403);
 });
 
 test('a failed preparation removes its partial staged copy', async t => {
