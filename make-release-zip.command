@@ -58,7 +58,6 @@ for item in \
     mac2jb.command \
     setup.sh \
     fetch-bootstrap.sh \
-    INDENT-TEST.md \
     indent-test.bas \
     upstream.lock \
     make-release-zip.command \
