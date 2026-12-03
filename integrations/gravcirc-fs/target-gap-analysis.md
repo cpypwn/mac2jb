@@ -1,7 +1,7 @@
 # Gravity Circuit FS target qualification
 
 This map covers Gravity Circuit v1.2.1 and the captured SDK image in
-`/Users/jaimin/Documents/Codex/mac2jb-gravcirc-profiles`. The target is accepted
+`mac2jb-gravcirc-profiles`. The target is accepted
 by the offline host and materializes captured SDK code signatures. Transport,
 CRC-32, SHA-256, timing, the integrated application worker, a 512 KiB owned
 save write, and one abort-control pinning window have live qualification

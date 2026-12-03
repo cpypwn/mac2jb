@@ -2,7 +2,7 @@
 
 These offsets are leads for a Balatro-specific target, not a verified 3/4 configuration. The latest included run does not establish an FS-side marker hit or memory access.
 
-Offline SDK: `/Users/jaimin/Documents/Codex/mac2jb-balatro-profiles/sdk-1.0.1f-code.bin`
+Offline SDK: `sdk-1.0.1f-code.bin`
 (+ `sdk-first-16k.bin` = MOD0 header, `sdk-1.0.1f-dynsym.bin` + `-dynstr.bin` = symbols).
 Data segment (GOT/relocations) is **not** available offline; those values are marked as runtime.
 
