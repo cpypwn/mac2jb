@@ -453,8 +453,8 @@ struct ContentView: View {
     private var kaiHENChannelControl: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 10) {
-                Text("kaiHEN version").font(.system(size: 12, weight: .semibold))
-                Picker("kaiHEN version", selection: $kaiHENChannel) {
+                Text("kaiHEN release").font(.system(size: 12, weight: .semibold))
+                Picker("kaiHEN release", selection: $kaiHENChannel) {
                     ForEach(KaiHENChannel.allCases) { Text($0.title).tag($0) }
                 }
                 .labelsHidden()
@@ -466,8 +466,8 @@ struct ContentView: View {
                 .font(.system(size: 11)).foregroundStyle(Mac2jbTheme.muted)
                 .fixedSize(horizontal: false, vertical: true)
             HStack(spacing: 10) {
-                Text("HEN on the card").font(.system(size: 12, weight: .semibold))
-                Picker("HEN on the card", selection: $kaiHENSource) {
+                Text("HEN to install").font(.system(size: 12, weight: .semibold))
+                Picker("HEN to install", selection: $kaiHENSource) {
                     ForEach(KaiHENSource.allCases) { Text($0.title).tag($0) }
                 }
                 .labelsHidden()
@@ -732,12 +732,12 @@ struct ContentView: View {
                     bundledUpdates.checkKaiHEN(runtimeRoot: model.runtime?.root)
                 }
                 .disabled(bundledUpdates.isCheckingKaiHEN)
-                Picker("kaiHEN version", selection: $kaiHENChannel) {
+                Picker("kaiHEN release", selection: $kaiHENChannel) {
                     ForEach(KaiHENChannel.allCases) { Text($0.title).tag($0) }
                 }
                 .pickerStyle(.inline)
                 .disabled(kaiHENRunning)
-                Picker("HEN on the card", selection: $kaiHENSource) {
+                Picker("HEN to install", selection: $kaiHENSource) {
                     ForEach(KaiHENSource.allCases) { Text($0.title).tag($0) }
                 }
                 .pickerStyle(.inline)

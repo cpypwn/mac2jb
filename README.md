@@ -54,14 +54,22 @@ mac2jb places kaiHEN first, with three entry points: **Civilization VII**,
 main screen under **kaiHEN installer**. **Upstream updates** checks the [kaiHEN releases](https://github.com/ouncebrew/kaihen/releases)
 and other bundled components.
 
-**kaiHEN version** at the top of the installer chooses which release the three
-installers download. **Pinned (reviewed)** is the default: the release this
-version of mac2jb was tested with. **Latest release** follows the newest
+**kaiHEN release** at the top of the installer chooses which release the three
+installers download. **Tested with this app** is the default: the release this
+version of mac2jb was tested with. **Newest on GitHub (untested)** follows the newest
 [kaiHEN release](https://github.com/ouncebrew/kaihen/releases): the archive is
 checked against the SHA-256 GitHub publishes for it (and the one in the
-release notes), but it has not been reviewed for mac2jb. if the latest release
+release notes), but it has not been reviewed for mac2jb. if the newest release
 cannot be verified, or its files are not where the hosts expect them, mac2jb
-uses the pinned release instead and says so in the activity log.
+uses the tested release instead and says so in the activity log.
+
+**HEN to install** chooses which HEN goes on the card. **Standard** is the one
+in the kaiHEN release. **For nx2-flow games** is the modified HEN from
+[nx2-flow](https://github.com/Olmectron/nx2-flow)'s kaiHEN fork, which nx2-flow
+needs to start its games through LayeredFS. it is downloaded from the nx2-flow
+release and checked against its published SHA-256, and it takes the standard
+HEN's place on the card, nothing more. if it cannot be verified or put in place,
+the standard HEN is installed and the activity log says why.
 
 ### Civilization VII
 

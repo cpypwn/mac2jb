@@ -9,13 +9,13 @@ enum KaiHENChannel: String, CaseIterable, Identifiable {
     static let environmentKey = "MAC2JB_KAIHEN_CHANNEL"
 
     var id: String { rawValue }
-    var title: String { self == .pinned ? "Pinned (reviewed)" : "Latest release" }
+    var title: String { self == .pinned ? "Tested with this app" : "Newest on GitHub (untested)" }
     var summary: String {
         switch self {
         case .pinned:
             return "Uses the kaiHEN release this version of mac2jb was tested with."
         case .latest:
-            return "Uses the newest kaiHEN release on GitHub, checked against its published SHA-256. Not reviewed for mac2jb; falls back to the pinned release if it can’t be verified or prepared."
+            return "Uses the newest kaiHEN release on GitHub, checked against its published SHA-256. Not tested with this app; falls back to the tested release if it can’t be verified or prepared."
         }
     }
 
@@ -43,7 +43,7 @@ enum KaiHENSource: String, CaseIterable, Identifiable {
     static let environmentKey = "MAC2JB_KAIHEN_HEN_SOURCE"
 
     var id: String { rawValue }
-    var title: String { self == .official ? "Official" : "nx2-flow fork" }
+    var title: String { self == .official ? "Standard" : "For nx2-flow games" }
     var summary: String {
         switch self {
         case .official:
