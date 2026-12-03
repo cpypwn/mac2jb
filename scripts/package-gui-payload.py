@@ -13,9 +13,6 @@ from pathlib import Path
 
 RUNTIME_MANIFEST = 'packaging/runtime-files.json'
 PREPARED_RUNTIME_PATHS = {
-    'vendor/MintBrew/apps/ftpd-sb/app.json',
-    'vendor/MintBrew/apps/mintftp/app.json',
-    'vendor/MintBrew/apps/ouncecake/app.json',
     'vendor/HBLauncher/apps/ftpd-sb/app.json',
     'vendor/GPUBrewLauncher/apps/ftpd-sb/app.json',
 }
@@ -45,11 +42,7 @@ RUNTIME_FOLDERS = (
     'integrations',
 )
 OMITTED_RUNTIME_FOLDERS = (
-    'vendor/MintBrew/apps/mintnes',
-    'vendor/MintBrew/apps/mintftp',
-    'integrations/mintnes',
     'integrations/luna-editor',
-    'integrations/mintbrew-file-explorer',
     'integrations/mintbrew-native/upstream/apps/mintnes/tests/build',
     'integrations/mintbrew-native',
     'integrations/mintbrew-stremio', 'integrations/nsp-box',
@@ -98,7 +91,9 @@ REMOVED_COMPONENTS = (
     'integrations/blitbun', 'integrations/vacootube', 'integrations/izdoom',
     'integrations/mintbrew-iz-exchange', 'integrations/super-file-bros',
     'integrations/civswitch/izlauncher-save',
-    'vendor/MintBrew/apps/izdoom', 'vendor/MintBrew/apps/iz-exchange',
+    'vendor/MintBrew/apps', 'vendor/MintBrew/sdk', 'vendor/MintBrew/manifest.json',
+    'integrations/mintbrew-file-explorer', 'integrations/mintnes',
+    'scripts/gui-mintbrew.cjs', 'scripts/prepare-mintbrew.cjs',
     'scripts/gui-izlauncher.cjs', 'scripts/gui-civswitch-izlauncher.cjs',
     'scripts/gui-civswitch-izlauncher-save.cjs', 'scripts/prepare-izlauncher.cjs',
     'scripts/check-izlauncher-runtime.cjs', 'scripts/izlauncher-modules.cjs',

@@ -171,9 +171,6 @@ function fixture(t, options = {}) {
     "},options.hblLaunchMs||20);setInterval(()=>{},1000);",
     "}"
   ].join('\n'));
-  fs.writeFileSync(path.join(root,'scripts/gui-mintbrew.cjs'),
-    "require('fs').writeFileSync('mint-entry-used',process.argv[2]);\n"+
-    fs.readFileSync(path.join(root,'scripts/gui-homebrew.cjs'),'utf8'));
   fs.writeFileSync(path.join(root,'scripts/gui-native-hblauncher.cjs'),
     "require('fs').writeFileSync('native-entry-used',process.argv[2]);require('fs').writeFileSync('native-args',JSON.stringify(process.argv.slice(3)));\n"+
     fs.readFileSync(path.join(root,'scripts/gui-homebrew.cjs'),'utf8'));
@@ -279,7 +276,7 @@ test('Balatro backup failure leaves held RPC and other actions available after a
   const result=await session.wait('savekit-recoverable');
   assert.match(result.message,/path longer than 768 bytes/);
   assert.equal(fs.existsSync(path.join(session.host,'runner-signals.txt')),false);
-  session.send({action:'launch-mintbrew'});
+  session.send({action:'launch-native-hblauncher'});
   await session.wait('homebrew-running');
   session.send({action:'finish'});
   assert.equal((await session.done).code,0);
@@ -349,7 +346,7 @@ test('Modloader waits for held '+hostId+' RPC, then leaves a verified game hando
   session.send({action:'modloader-install',source:'sd'});
   await session.wait('modloader-started');await session.wait('modloader-progress');
   assert.match((await session.wait('modloader-ready')).message,/test ready/);
-  session.send({action:'launch-mintbrew'});
+  session.send({action:'launch-native-hblauncher'});
   assert.match((await session.wait('action-rejected',3)).message,/final action/);
   session.send({action:'finish'});const result=await session.done;
   assert.equal(result.code,0,result.output+result.error);
@@ -357,13 +354,13 @@ test('Modloader waits for held '+hostId+' RPC, then leaves a verified game hando
   assert.equal(fs.readFileSync(path.join(session.host,'runs/switch2-test/modloader-invoked'),'utf8'),'yes');
   assert.equal(fs.readFileSync(path.join(session.host,'runs/switch2-test/modloader-source'),'utf8'),'sd');
 });
-test('Modloader preflight failure keeps held '+hostId+' RPC available for MintBrew',{timeout:10000},async t=>{
+test('Modloader preflight failure keeps held '+hostId+' RPC available for HBLauncher',{timeout:10000},async t=>{
   const session=fixture(t,{...(hostId==='kurumuz'?{}:{hostId}),modloaderRetrySafe:true});await session.wait('post-run-ready');
   session.send({action:'post-run',keepRPC:true,dumpFirmware:false});await session.wait('rpc-held');
   session.send({action:'modloader-install',modsFolder:'/tmp/mods'});
   const failed=await session.wait('modloader-failed');
   assert.equal(failed.retrySafe,true);
-  session.send({action:'launch-mintbrew'});await session.wait('homebrew-running');
+  session.send({action:'launch-native-hblauncher'});await session.wait('homebrew-running');
   session.send({action:'finish'});assert.equal((await session.done).code,0);
 });
 }
@@ -472,14 +469,14 @@ test('held RPC can dump system code without another exploit and remain available
   await session.wait('dump-complete');await session.wait('rpc-held',2);
   const records=fs.readFileSync(path.join(session.root,'dump-invocations.txt'),'utf8').trim().split('\n').map(JSON.parse);
   assert.equal(records.length,1);
-  session.send({action:'launch-mintbrew'});await session.wait('homebrew-running');
+  session.send({action:'launch-native-hblauncher'});await session.wait('homebrew-running');
   session.send({action:'finish'});assert.equal((await session.done).code,0);
   assert.equal(fs.readFileSync(path.join(session.host,'runner-signals.txt'),'utf8'),'TERM\n');
 });
-test('held RPC stops MintBrew before starting the system-code dump',{timeout:10000},async t=>{
+test('held RPC stops HBLauncher before starting the system-code dump',{timeout:10000},async t=>{
   const session=fixture(t,{hblStopMs:70,hblCloseMs:60});await session.wait('post-run-ready');
   session.send({action:'post-run',keepRPC:true,dumpFirmware:false});await session.wait('rpc-held');
-  session.send({action:'launch-mintbrew'});await session.wait('homebrew-running');
+  session.send({action:'launch-native-hblauncher'});await session.wait('homebrew-running');
   session.send({action:'dump-system-code'});await session.wait('homebrew-stopped');
   await session.wait('dump-started');
   assert.equal(fs.readFileSync(path.join(session.root,'homebrew-stop-completed'),'utf8'),'yes');
@@ -488,10 +485,10 @@ test('held RPC stops MintBrew before starting the system-code dump',{timeout:100
   assert.equal(invocations.length,1);
   session.send({action:'finish'});assert.equal((await session.done).code,0);
 });
-test('held RPC never starts a dump if MintBrew native cleanup is unverified',{timeout:10000},async t=>{
+test('held RPC never starts a dump if HBLauncher native cleanup is unverified',{timeout:10000},async t=>{
   const session=fixture(t,{hblStopFail:true});await session.wait('post-run-ready');
   session.send({action:'post-run',keepRPC:true,dumpFirmware:false});await session.wait('rpc-held');
-  session.send({action:'launch-mintbrew'});await session.wait('homebrew-running');
+  session.send({action:'launch-native-hblauncher'});await session.wait('homebrew-running');
   session.send({action:'dump-system-code'});await session.wait('homebrew-failed');
   const outcome=await session.done;assert.notEqual(outcome.code,0);
   assert.equal(fs.existsSync(path.join(session.root,'dump-invocations.txt')),false);
@@ -529,10 +526,10 @@ test('disconnect after held verification cannot become final success',{timeout:1
   assert.notEqual((await session.done).code,0);assert.ok(session.events().some(event=>event.type==='failed'));
   assert.equal(session.events().some(event=>event.type==='verified'),false);
 });
-test('network RPC loss while MintBrew is running stops the helper without claiming a recoverable session',{timeout:10000},async t=>{
+test('network RPC loss while HBLauncher is running stops the helper without claiming a recoverable session',{timeout:10000},async t=>{
   const session=fixture(t);await session.wait('post-run-ready');
   session.send({action:'post-run',keepRPC:true,dumpFirmware:false});await session.wait('rpc-held');
-  session.send({action:'launch-mintbrew'});await session.wait('homebrew-running');
+  session.send({action:'launch-native-hblauncher'});await session.wait('homebrew-running');
   process.kill(session.pid(),'SIGUSR1');
   const outcome=await session.done;
   assert.notEqual(outcome.code,0,outcome.output+outcome.error);
@@ -572,16 +569,16 @@ test('zero exit without final cleanup cannot claim verification',{timeout:10000}
   const session=fixture(t,{badCleanup:true});await session.wait('post-run-ready');session.send({action:'finish'});
   assert.notEqual((await session.done).code,0);assert.equal(session.events().some(event=>event.type==='verified'),false);
 });
-for(const application of ['mintbrew','native-hblauncher','custom-homebrew'])
+for(const application of ['native-hblauncher','custom-homebrew'])
 test(application+' requires confirmed held RPC, runs once, and stops before base RPC cleanup',{timeout:10000},async t=>{
   const session=fixture(t,{expectHomebrew:true,hblStopMs:150});await session.wait('post-run-ready');
   const launch={action:'launch-'+application,...(application==='custom-homebrew'?{customHomebrewPath:'/tmp/custom-gpu-app'}:{})};
   session.send(launch);await session.wait('action-rejected');
   session.send({action:'post-run',keepRPC:true,dumpFirmware:false});await session.wait('rpc-held');
   session.send(launch);await session.wait('homebrew-started');await session.wait('homebrew-running');
-  session.send({action:'launch-mintbrew'});session.send({action:'rpc-status'});await session.wait('action-rejected',3);
+  session.send({action:'launch-native-hblauncher'});session.send({action:'rpc-status'});await session.wait('action-rejected',3);
   session.send({action:'finish'});const outcome=await session.done;assert.equal(outcome.code,0,outcome.output+outcome.error);
-  assert.equal(fs.existsSync(path.join(session.root,{mintbrew:'mint-entry-used','native-hblauncher':'native-entry-used','custom-homebrew':'custom-entry-used'}[application])),true);
+  assert.equal(fs.existsSync(path.join(session.root,{'native-hblauncher':'native-entry-used','custom-homebrew':'custom-entry-used'}[application])),true);
   if(application==='native-hblauncher')assert.deepEqual(JSON.parse(fs.readFileSync(path.join(session.root,'native-args'),'utf8')),['--sd-rom-folder','/sd/roms/nes']);
   assert.equal(fs.readFileSync(path.join(session.host,'hbl-was-stopped.txt'),'utf8'),'true');
   assert.equal(fs.readFileSync(path.join(session.root,'homebrew-invocations.txt'),'utf8').trim().split('\n').length,1);
@@ -589,12 +586,12 @@ test(application+' requires confirmed held RPC, runs once, and stops before base
 });
 test('packaged runtime rejects unavailable launchers without consuming held RPC',{timeout:10000},async t=>{
   const session=fixture(t,{expectHomebrew:true});await session.wait('post-run-ready');
-  fs.writeFileSync(path.join(session.root,'packaging/runtime-homebrew.json'),JSON.stringify({allowed:['mintbrew','ouncecake']}));
+  fs.writeFileSync(path.join(session.root,'packaging/runtime-homebrew.json'),JSON.stringify({allowed:['native-hblauncher']}));
   session.send({action:'post-run',keepRPC:true,dumpFirmware:false});await session.wait('rpc-held');
-  session.send({action:'launch-native-hblauncher'});
+  session.send({action:'launch-ouncecake',consoleAddress:'192.0.2.20'});
   assert.match((await session.wait('action-rejected')).message,/unavailable in this build/);
   assert.equal(fs.existsSync(path.join(session.root,'homebrew-invocations.txt')),false);
-  session.send({action:'launch-mintbrew'});await session.wait('homebrew-running');
+  session.send({action:'launch-native-hblauncher'});await session.wait('homebrew-running');
   session.send({action:'finish'});assert.equal((await session.done).code,0);
 });
 test('invalid custom app path does not consume the held RPC launch attempt',{timeout:10000},async t=>{
@@ -639,7 +636,7 @@ for(const [folder,kind,entry,argument] of [
   const args=JSON.parse(fs.readFileSync(path.join(session.root,'native-args'),'utf8'));
   assert.equal(args.includes(argument),true);
   assert.equal(args.at(-1),path.join(session.root,'staged/custom-native-app'));
-  session.send({action:'launch-mintbrew'});await session.wait('action-rejected');
+  session.send({action:'launch-native-hblauncher'});await session.wait('action-rejected');
   session.send({action:'finish'});
   const outcome=await session.done;assert.equal(outcome.code,0,outcome.output+outcome.error);
   assert.equal(fs.readFileSync(path.join(session.root,'custom-preflight-cleaned'),'utf8'),'yes');
@@ -680,7 +677,7 @@ test('manifest-defined RPC app uses its own adapter with one launch attempt',{ti
   assert.equal(accepted.customHomebrewKind,'rpc-app');
   assert.equal(accepted.adapter,'script');
   await session.wait('homebrew-running');
-  session.send({action:'launch-mintbrew'});await session.wait('action-rejected');
+  session.send({action:'launch-native-hblauncher'});await session.wait('action-rejected');
   session.send({action:'finish'});
   const outcome=await session.done;assert.equal(outcome.code,0,outcome.output+outcome.error);
   assert.equal(fs.readFileSync(path.join(session.root,'custom-preflight-cleaned'),'utf8'),'yes');
@@ -689,17 +686,17 @@ for(const terminal of ['failed','stopped'])
   test('Finish after homebrew-'+terminal+' waits for helper close without sending another signal',{timeout:10000},async t=>{
     const session=fixture(t,{expectHomebrew:true,hblTerminal:terminal,hblCloseMs:150});await session.wait('post-run-ready');
     session.send({action:'post-run',keepRPC:true,dumpFirmware:false});await session.wait('rpc-held');
-    session.send({action:'launch-mintbrew'});await session.wait('homebrew-'+terminal);
+    session.send({action:'launch-native-hblauncher'});await session.wait('homebrew-'+terminal);
     session.send({action:'finish'});const outcome=await session.done;
     assert.equal(outcome.code,terminal==='failed'?1:0,outcome.output+outcome.error);
     assert.equal(fs.readFileSync(path.join(session.host,'hbl-was-stopped.txt'),'utf8'),'true');
     assert.equal(fs.existsSync(path.join(session.root,'homebrew-extra-signal')),false);
   });
-test('a failed MintBrew launch leaves Finish available and is never retried',{timeout:10000},async t=>{
+test('a failed HBLauncher launch leaves Finish available and is never retried',{timeout:10000},async t=>{
   const session=fixture(t,{expectHomebrew:true,hblFail:true,hblCloseMs:150});await session.wait('post-run-ready');
   session.send({action:'post-run',keepRPC:true,dumpFirmware:false});await session.wait('rpc-held');
-  session.send({action:'launch-mintbrew'});await session.wait('homebrew-failed');
-  assert.equal(session.child.exitCode,null);session.send({action:'launch-mintbrew'});await session.wait('action-rejected');
+  session.send({action:'launch-native-hblauncher'});await session.wait('homebrew-failed');
+  assert.equal(session.child.exitCode,null);session.send({action:'launch-native-hblauncher'});await session.wait('action-rejected');
   session.send({action:'finish'});assert.equal((await session.done).code,1);
   assert.equal(fs.readFileSync(path.join(session.root,'homebrew-invocations.txt'),'utf8').trim().split('\n').length,1);
   assert.equal(fs.existsSync(path.join(session.root,'homebrew-extra-signal')),false);
@@ -712,14 +709,14 @@ test('read-only custom preparation failure keeps held RPC available for a differ
   await session.wait('homebrew-accepted');
   const failure=await session.wait('homebrew-failed');
   assert.equal(failure.retrySafe,true,JSON.stringify(session.events()));
-  session.send({action:'launch-mintbrew'});await session.wait('homebrew-running');
+  session.send({action:'launch-native-hblauncher'});await session.wait('homebrew-running');
   assert.equal(fs.readFileSync(path.join(session.root,'homebrew-invocations.txt'),'utf8').trim().split('\n').length,2);
   session.send({action:'finish'});assert.equal((await session.done).code,0);
 });
 test('homebrew frame timing does not bury the FTP address in session logs',{timeout:10000},async t=>{
   const session=fixture(t,{expectHomebrew:true,hblFpsNoise:true});await session.wait('post-run-ready');
   session.send({action:'post-run',keepRPC:true,dumpFirmware:false});await session.wait('rpc-held');
-  session.send({action:'launch-mintbrew'});await session.wait('homebrew-running');
+  session.send({action:'launch-native-hblauncher'});await session.wait('homebrew-running');
   const messages=session.events().filter(event=>event.type==='log').map(event=>event.message);
   assert.ok(messages.some(message=>message.includes('FTP on this Mac ftp://127.0.0.1:32123/')));
   assert.equal(messages.some(message=>message.includes('HBLauncher continuous: 60 frames / 1.000s')),false);
@@ -728,37 +725,37 @@ test('homebrew frame timing does not bury the FTP address in session logs',{time
 test('EOF during homebrew setup stops the helper before ending original RPC',{timeout:10000},async t=>{
   const session=fixture(t,{expectHomebrew:true,hblLaunchMs:5000});await session.wait('post-run-ready');
   session.send({action:'post-run',keepRPC:true,dumpFirmware:false});await session.wait('rpc-held');
-  session.send({action:'launch-mintbrew'});await session.wait('homebrew-started');session.child.stdin.end();
+  session.send({action:'launch-native-hblauncher'});await session.wait('homebrew-started');session.child.stdin.end();
   assert.equal((await session.done).code,1);
   assert.equal(fs.readFileSync(path.join(session.host,'hbl-was-stopped.txt'),'utf8'),'true');
 });
 
-test('MintBrew requires positive held proof, owns one app attempt, and finishes before its original host',{timeout:10000},async t=>{
+test('HBLauncher requires positive held proof, owns one app attempt, and finishes before its original host',{timeout:10000},async t=>{
   const session=fixture(t,{expectHomebrew:true,hblLaunchMs:150,hblStopMs:100});
   await session.wait('post-run-ready');const originalHost=session.pid();
-  session.send({action:'launch-mintbrew'});await session.wait('action-rejected');
-  assert.equal(fs.existsSync(path.join(session.root,'mint-entry-used')),false);
+  session.send({action:'launch-native-hblauncher'});await session.wait('action-rejected');
+  assert.equal(fs.existsSync(path.join(session.root,'native-entry-used')),false);
   session.send({action:'post-run',keepRPC:true,dumpFirmware:false});await session.wait('rpc-held');
-  session.send({action:'launch-mintbrew'});await session.wait('homebrew-started');
+  session.send({action:'launch-native-hblauncher'});await session.wait('homebrew-started');
   session.send({action:'finish'});await session.wait('action-rejected',2);
   await session.wait('homebrew-running');
-  for(const action of ['launch-mintbrew','launch-unavailable','launch-mintbrew','launch-ouncecake','rpc-status'])
+  for(const action of ['launch-native-hblauncher','launch-unavailable','launch-native-hblauncher','launch-ouncecake','rpc-status'])
     session.send({action,consoleAddress:'192.0.2.20'});
   await session.wait('action-rejected',7);
   assert.equal(session.pid(),originalHost);
-  assert.equal(fs.readFileSync(path.join(session.root,'mint-entry-used'),'utf8'),path.join(session.host,'runs/switch2-test'));
+  assert.equal(fs.readFileSync(path.join(session.root,'native-entry-used'),'utf8'),path.join(session.host,'runs/switch2-test'));
   assert.equal(fs.readFileSync(path.join(session.root,'homebrew-invocations.txt'),'utf8').trim().split('\n').length,1);
   session.send({action:'finish'});const result=await session.done;assert.equal(result.code,0,result.output+result.error);
   assert.equal(fs.readFileSync(path.join(session.host,'hbl-was-stopped.txt'),'utf8'),'true');
   assert.equal(fs.readFileSync(path.join(session.host,'runner-signals.txt'),'utf8'),'TERM\n');
   assert.equal(fs.existsSync(path.join(session.host,'group-signal.txt')),false);
 });
-test('another homebrew app prevents MintBrew in the same held session',{timeout:10000},async t=>{
+test('a running homebrew app prevents a second launch in the same held session',{timeout:10000},async t=>{
   const session=fixture(t,{expectHomebrew:true});await session.wait('post-run-ready');
   session.send({action:'post-run',keepRPC:true,dumpFirmware:false});await session.wait('rpc-held');
   session.send({action:'launch-native-hblauncher'});await session.wait('homebrew-running');
-  session.send({action:'launch-mintbrew'});await session.wait('action-rejected');
-  assert.equal(fs.existsSync(path.join(session.root,'mint-entry-used')),false);
+  session.send({action:'launch-custom-homebrew',customHomebrewPath:'/tmp/custom-gpu-app'});await session.wait('action-rejected');
+  assert.equal(fs.existsSync(path.join(session.root,'custom-entry-used')),false);
   session.send({action:'finish'});assert.equal((await session.done).code,0);
 });
 test('stopping one launcher verifies RPC and permits another in the same held session',{timeout:10000},async t=>{
@@ -779,11 +776,10 @@ test('stopping one launcher verifies RPC and permits another in the same held se
     });
     emit('started');emit('running');setInterval(()=>{},1000);
   `;
-  for(const name of ['gui-mintbrew.cjs','gui-native-hblauncher.cjs'])
-    fs.writeFileSync(path.join(session.root,'scripts',name),cleanLauncher);
+  fs.writeFileSync(path.join(session.root,'scripts/gui-native-hblauncher.cjs'),cleanLauncher);
   await session.wait('post-run-ready');session.send({action:'post-run',keepRPC:true,dumpFirmware:false});
   await session.wait('rpc-held');
-  session.send({action:'launch-mintbrew'});await session.wait('homebrew-running');
+  session.send({action:'launch-native-hblauncher'});await session.wait('homebrew-running');
   session.send({action:'launch-native-hblauncher'});await session.wait('action-rejected');
   session.send({action:'stop-homebrew'});await session.wait('homebrew-stopping');
   await session.wait('homebrew-ready');
@@ -793,17 +789,17 @@ test('stopping one launcher verifies RPC and permits another in the same held se
   assert.equal(fs.readFileSync(path.join(session.root,'homebrew-invocations.txt'),'utf8').trim().split('\n').length,2);
   session.send({action:'finish'});assert.equal((await session.done).code,0);
 });
-test('MintBrew startup failure consumes its attempt and leaves Finish available',{timeout:10000},async t=>{
+test('HBLauncher startup failure consumes its attempt and leaves Finish available',{timeout:10000},async t=>{
   const session=fixture(t,{expectHomebrew:true,hblFail:true});await session.wait('post-run-ready');
   session.send({action:'post-run',keepRPC:true,dumpFirmware:false});await session.wait('rpc-held');
-  session.send({action:'launch-mintbrew'});await session.wait('homebrew-failed');
-  session.send({action:'launch-mintbrew'});await session.wait('action-rejected');
+  session.send({action:'launch-native-hblauncher'});await session.wait('homebrew-failed');
+  session.send({action:'launch-native-hblauncher'});await session.wait('action-rejected');
   session.send({action:'finish'});const result=await session.done;assert.equal(result.code,1,result.output+result.error);
   assert.equal(fs.readFileSync(path.join(session.root,'homebrew-invocations.txt'),'utf8').trim().split('\n').length,1);
   assert.equal(session.events().some(event=>event.type==='verified'),false);
   assert.equal(fs.readFileSync(path.join(session.host,'hbl-was-stopped.txt'),'utf8'),'true');
 });
-for(const application of ['mintbrew','native-hblauncher'])test(application+' unexpected zero exit cannot claim shutdown or final verification',{timeout:10000},async t=>{
+for(const application of ['native-hblauncher'])test(application+' unexpected zero exit cannot claim shutdown or final verification',{timeout:10000},async t=>{
   const session=fixture(t);fs.writeFileSync(path.join(session.root,'scripts/gui-'+application+'.cjs'),
     "console.log('MAC2JB_HOMEBREW '+JSON.stringify({type:'started'}));process.exitCode=0;\n");
   await session.wait('post-run-ready');session.send({action:'post-run',keepRPC:true,dumpFirmware:false});await session.wait('rpc-held');
@@ -813,7 +809,7 @@ for(const application of ['mintbrew','native-hblauncher'])test(application+' une
   const result=await session.done;assert.equal(result.code,1,result.output+result.error);
   assert.equal(session.events().some(event=>event.type==='verified'),false);
 });
-for(const application of ['mintbrew','native-hblauncher'])test(application+' uncertain shutdown retains original native resources and blocks Finish',{timeout:10000},async t=>{
+for(const application of ['native-hblauncher'])test(application+' uncertain shutdown retains original native resources and blocks Finish',{timeout:10000},async t=>{
   const session=fixture(t);fs.writeFileSync(path.join(session.root,'scripts/gui-'+application+'.cjs'),
     "console.log('MAC2JB_HOMEBREW '+JSON.stringify({type:'failed',cleanupBlocked:true,message:'Native shutdown uncertain'}));process.exitCode=1;\n");
   await session.wait('post-run-ready');session.send({action:'post-run',keepRPC:true,dumpFirmware:false});await session.wait('rpc-held');
@@ -825,20 +821,20 @@ for(const application of ['mintbrew','native-hblauncher'])test(application+' unc
   assert.equal(fs.existsSync(path.join(session.host,'runner-signals.txt')),false);
   assert.equal(session.events().some(row=>row.type==='verified'),false);
 });
-test('MintBrew short receive with confirmed native shutdown still permits normal held-session cleanup',{timeout:10000},async t=>{
-  const session=fixture(t,{expectHomebrew:true});fs.writeFileSync(path.join(session.root,'scripts/gui-mintbrew.cjs'),
+test('HBLauncher short receive with confirmed native shutdown still permits normal held-session cleanup',{timeout:10000},async t=>{
+  const session=fixture(t,{expectHomebrew:true});fs.writeFileSync(path.join(session.root,'scripts/gui-native-hblauncher.cjs'),
     "process.stdin.resume();process.stdin.on('end',()=>{require('fs').writeFileSync('homebrew-stop-completed','yes');console.log('MAC2JB_HOMEBREW '+JSON.stringify({type:'failed',cleanupBlocked:false,message:'Short receive; native workers joined'}));process.exitCode=1;});\n");
   await session.wait('post-run-ready');session.send({action:'post-run',keepRPC:true,dumpFirmware:false});await session.wait('rpc-held');
-  session.send({action:'launch-mintbrew'});const failure=await session.wait('homebrew-failed');assert.equal(failure.cleanupBlocked,false);
+  session.send({action:'launch-native-hblauncher'});const failure=await session.wait('homebrew-failed');assert.equal(failure.cleanupBlocked,false);
   session.send({action:'finish'});assert.equal((await session.done).code,1);
   assert.equal(fs.readFileSync(path.join(session.host,'runner-signals.txt'),'utf8'),'TERM\n');
   assert.equal(fs.readFileSync(path.join(session.host,'hbl-was-stopped.txt'),'utf8'),'true');
   assert.equal(session.events().some(row=>row.type==='action-rejected'),false);
 });
-test('EOF during MintBrew startup stops its helper before base RPC cleanup',{timeout:10000},async t=>{
+test('EOF during HBLauncher startup stops its helper before base RPC cleanup',{timeout:10000},async t=>{
   const session=fixture(t,{expectHomebrew:true,hblLaunchMs:5000});await session.wait('post-run-ready');
   session.send({action:'post-run',keepRPC:true,dumpFirmware:false});await session.wait('rpc-held');
-  session.send({action:'launch-mintbrew'});await session.wait('homebrew-started');session.child.stdin.end();
+  session.send({action:'launch-native-hblauncher'});await session.wait('homebrew-started');session.child.stdin.end();
   assert.equal((await session.done).code,1);
   assert.equal(fs.readFileSync(path.join(session.host,'hbl-was-stopped.txt'),'utf8'),'true');
 });
@@ -902,7 +898,7 @@ test('OunceCake requires confirmed held RPC, an explicit console IP and one tool
   session.send({action:'launch-ouncecake',consoleAddress:'192.0.2.20'});const catalog=await session.wait('homebrew-catalog');
   assert.deepEqual(catalog.games,[ounceGame]);
   assert.deepEqual(JSON.parse(fs.readFileSync(path.join(session.root,'ounce-config.json'),'utf8')),{consoleAddress:'192.0.2.20',port:2121});
-  session.send({action:'launch-mintbrew'});await session.wait('action-rejected',4);
+  session.send({action:'launch-native-hblauncher'});await session.wait('action-rejected',4);
   session.send({action:'select-ouncecake-game',titleId:ounceGame.titleId});const running=await session.wait('homebrew-running');
   assert.equal(running.host,'192.0.2.20');assert.equal(running.port,2121);assert.equal(running.httpURL,'http://192.0.2.20:2121/');
   session.send({action:'finish'});assert.equal((await session.done).code,0);

@@ -8,7 +8,6 @@ const {lines} = require('./gui-host.cjs');
 const {validSavekitToolEvent, validLocalFTPURL} = require('./gui-session.cjs');
 
 const applications = Object.freeze({
-  'launch-mintbrew': ['mintbrew', 'scripts/gui-mintbrew.cjs'],
   'launch-native-hblauncher': ['native-hblauncher', 'scripts/gui-native-hblauncher.cjs'],
   'launch-custom-homebrew': ['custom-homebrew', 'scripts/gui-custom-homebrew.cjs'],
   'launch-ouncecake': ['ouncecake', 'scripts/gui-ouncecake.cjs']
@@ -228,7 +227,7 @@ async function main(options = {}) {
       catch (error) {fail('Could not release the unused application claim: ' + error.message, true);}
       return;
     }
-  const configurable = application === 'mintbrew' || application === 'ouncecake' ||
+  const configurable = application === 'ouncecake' ||
       application === 'custom-homebrew' && config.customHomebrewKind === 'rpc-app';
     child = spawn(process.execPath, [path.join(root, selection.script), context.directory,
       ...(application === 'native-hblauncher' ? ['--sd-rom-folder', config.sdRomFolder] : []),
@@ -252,11 +251,6 @@ async function main(options = {}) {
       catch {protocolFailure('The selected app returned an invalid event.'); return;}
       if (!event || typeof event !== 'object' || Array.isArray(event)) {protocolFailure('The selected app returned an invalid event.'); return;}
       if (sourceLost || closed) return;
-      if (event.type === 'account-progress') {
-        if (application === 'mintbrew' && event.watchProgress && typeof event.watchProgress === 'object' && !Array.isArray(event.watchProgress))
-          safeEmit('account-progress', {watchProgress: event.watchProgress});
-        return;
-      }
       if (event.type === 'catalog') {
         if (!ouncecakeMode || gameTitles.size || awaitingGame || running || settled || finishing || !validCatalog(event.games)) {
           protocolFailure('OunceCake returned an invalid game list.'); return;
@@ -288,7 +282,7 @@ async function main(options = {}) {
       }
       if (retrySafeFailure) return;
       safeEmit('homebrew-' + event.type, {path: context.directory, message: event.message,
-        ...(['mintbrew','native-hblauncher'].includes(application) ? {cleanupBlocked} : {}),
+        ...(application === 'native-hblauncher' ? {cleanupBlocked} : {}),
         ...(ouncecakeMode ? {host: event.host, port: event.port,
           ...(civ7OunceCake ? {ftpURL:event.ftpURL,mode:'civ7-ftp'} :
             {httpURL:event.httpURL,...(event.ftpURL && validLocalFTPURL(event.ftpURL) ? {ftpURL:event.ftpURL} : {})}),
@@ -299,7 +293,6 @@ async function main(options = {}) {
       owned.stdin.on('error', () => protocolFailure('Could not configure the selected app.'));
       try {
         owned.stdin.write(JSON.stringify(config) + '\n');
-        if (application === 'mintbrew') owned.stdin.end();
       } catch {protocolFailure('Could not configure the selected app.');}
     }
     const outcome = await outcomeTask;
@@ -815,7 +808,7 @@ async function main(options = {}) {
     }
     if (applications[command.action]) {
       if (['civswitch-fs','artemis-seedsow'].includes(context.profileId) &&
-          ['launch-mintbrew', 'launch-native-hblauncher'].includes(command.action)) {
+          command.action === 'launch-native-hblauncher') {
         safeEmit('action-rejected', {action:command.action,
           message:'This launcher requires a SmileBASIC held RPC session. This filesystem session remains available for SaveKit and OunceCake.'});
         return;

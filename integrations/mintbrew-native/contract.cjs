@@ -45,10 +45,10 @@ function inspectPackage(folder) {
   const root = fs.realpathSync(folder);
   check(fs.statSync(root).isDirectory(), 'Native package must be a folder');
   check(!fs.existsSync(path.join(root, 'app.json')),
-    'GPU ABI 1 packages belong in the existing MintBrew app path');
+    'GPU ABI 1 packages are not native packages');
   const manifest = jsonFile(path.join(root, 'manifest.json'));
   check(manifest.abi === ABI && manifest.kind === 'native',
-    'MintBrew native preparation accepts only HBLauncher ABI 3 native packages');
+    'Native preparation accepts only HBLauncher ABI 3 native packages');
   check(typeof manifest.id === 'string' && /^[a-z0-9][a-z0-9._-]{0,63}$/.test(manifest.id),
     'Invalid native package id');
   check(typeof manifest.name === 'string' && manifest.name.length > 0 && manifest.name.length <= 128,
@@ -151,8 +151,7 @@ function inspectHost({nativeRoot, hostRoot, toolAvailable = commandAvailable} = 
   if (!fontAtlas) blockers.push('the native font atlas is missing');
   if (!bulkMapSource) blockers.push('the host payload source lacks ABI 3 bulk map commands');
   return {nativeSource, builtLauncher, builtHello, fontAtlas, bulkMapSource, missingBuildTools,
-    readyForLiveLaunch: blockers.length === 0, consoleTested: false,
-    mintbrewHandoffReady: false, blockers};
+    readyForLiveLaunch: blockers.length === 0, consoleTested: false, blockers};
 }
 
 function refuseLiveLaunch(host) {

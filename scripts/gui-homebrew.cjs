@@ -34,15 +34,6 @@ const souljaOwners = [
     ready:'Game sound effects ready.'}
 ];
 function applicationConfig(application='gpubrewlauncher',kind='gpu-app') {
-  if(application==='mintbrew'){
-    const manifest=require('../vendor/MintBrew/manifest.json');
-    if(manifest.name!=='MintBrew'||typeof manifest.version!=='string'||
-      !/^\d+\.\d+\.\d+$/.test(manifest.version))throw Error('Invalid MintBrew manifest.');
-    return {id:application,vendor:'MintBrew',name:manifest.name,
-      version:manifest.version,source:{format:'mintbrew-v1'},
-      owners:owners.map(owner=>owner.role==='graphics'?{...owner,ready:'MintBrew game event source ready.'}:owner),
-      frameReady:'MintBrew continuous native frame loop running.'};
-  }
   if(application==='hblauncher')return {id:application,vendor:'HBLauncher',name:'HBLauncher',
     version:'0.2.0',source:{tag:'v0.2.0',commit:'b40723be04baa51e5d1f121a1e2242c4167b6cbc'},
     owners:owners.map(owner=>owner.role==='graphics'?{...owner,ready:'HBLauncher game event source ready.'}:owner),
@@ -399,10 +390,6 @@ async function main(args = process.argv.slice(2), options = {}) {
   const directory=await fs.mkdtemp(path.join(await fs.realpath(parent),selected.id+'-'));
   let custom,launcher,attempt;
   try {
-    if(selected.id==='mintbrew') {
-      await writeJSON(path.join(directory,'mintbrew-host.json'),
-        {runDirectory:run.directory,sourceSession:run.proof.session},true);
-    }
     if(selected.id==='custom-homebrew'&&options.customHomebrewKind==='launcher') {
       launcher=await stageCustomLauncher(options.customHomebrewPath,directory);
       vendor=launcher.folder;

@@ -92,7 +92,9 @@ rm -rf "$TMP/mac2jb/vendor/GPUBrewLauncher/runs" "$TMP/mac2jb/vendor/GPUBrewLaun
 for removed in \
     vendor/IZ2S-Platform vendor/IZDOOM vendor/BlitBun \
     vendor/ns2jb-hosts/izmysh-legacy \
-    vendor/MintBrew/apps/izdoom vendor/MintBrew/apps/iz-exchange \
+    vendor/MintBrew/apps vendor/MintBrew/sdk vendor/MintBrew/manifest.json \
+    integrations/mintbrew-file-explorer integrations/mintnes \
+    scripts/gui-mintbrew.cjs scripts/prepare-mintbrew.cjs \
     integrations/izlauncher-shell integrations/blitbun integrations/vacootube \
     integrations/civswitch-control-center vendor/CivSwitch-ControlCenter \
     integrations/izdoom integrations/mintbrew-iz-exchange \

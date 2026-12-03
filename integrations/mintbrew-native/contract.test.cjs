@@ -98,7 +98,6 @@ test('Mac source preflight separates runtime readiness from optional build tools
   assert.equal(host.fontAtlas, true);
   assert.equal(host.bulkMapSource, true);
   assert.equal(host.readyForLiveLaunch, true);
-  assert.equal(host.mintbrewHandoffReady, false);
   assert.equal(host.consoleTested, false);
   assert.equal(refuseLiveLaunch(host), true);
   fs.writeFileSync(payload, 'if (command == 0x524f0012) {}');

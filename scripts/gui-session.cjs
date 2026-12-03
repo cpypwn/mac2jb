@@ -10,11 +10,10 @@ const {releaseMarkers} = require('./homebrew-reentry.cjs');
 const heldMessage = '4/4 verified. SmileBASIC RPC and FS memory endpoint remain live while this process and the app stay open.';
 const homebrewScripts = Object.freeze({
   ouncecake: 'scripts/gui-ouncecake.cjs',
-  mintbrew: 'scripts/gui-mintbrew.cjs',
   'native-hblauncher': 'scripts/gui-native-hblauncher.cjs',
   'custom-homebrew': 'scripts/gui-custom-homebrew.cjs'
 });
-const nativeCleanupApps = new Set(['ouncecake', 'mintbrew', 'native-hblauncher', 'custom-homebrew']);
+const nativeCleanupApps = new Set(['ouncecake', 'native-hblauncher', 'custom-homebrew']);
 const artemisGameNames = Object.freeze({
   seedsow: 'Seedsow Lullaby',
   nora: 'Nora Princess 2',
@@ -546,7 +545,7 @@ async function main({root, address, emit, lines, verifiedResult, input = process
         application === 'custom-homebrew' && config.customHomebrewKind === 'rpc-app' && config.adapter === 'ouncecake';
       let retrySafeFailure, cleanStopProof;
       const script = homebrewScripts[application];
-      const configurable = application === 'mintbrew' || application === 'ouncecake' ||
+      const configurable = application === 'ouncecake' ||
         application === 'custom-homebrew' && config.customHomebrewKind === 'rpc-app';
       homebrewChild = spawn(process.execPath, [path.join(root, script), directory,
         ...(application === 'native-hblauncher' ? ['--sd-rom-folder', config.sdRomFolder] : []),
@@ -560,12 +559,11 @@ async function main({root, address, emit, lines, verifiedResult, input = process
       if (configurable) {
         homebrewChild.stdin.on('error', error => {if (error.code !== 'EPIPE') fail('Could not configure the selected app.');});
         homebrewChild.stdin.write(JSON.stringify(config) + '\n');
-        if (application === 'mintbrew') homebrewChild.stdin.end();
       }
       const child = homebrewChild, done = finished(child);
       const observe = line => {
         if (!line.startsWith('MAC2JB_HOMEBREW ')) {
-          if (/^(?:MintBrew|HBLauncher|GPUBrewLauncher) continuous: \d+ frames \/ \d+\.\d{3}s$/.test(line)) return;
+          if (/^(?:HBLauncher|GPUBrewLauncher) continuous: \d+ frames \/ \d+\.\d{3}s$/.test(line)) return;
           safeEmit('log', {message: line}); return;
         }
         let event;
@@ -573,11 +571,6 @@ async function main({root, address, emit, lines, verifiedResult, input = process
         catch {safeEmit('log', {message: 'Invalid homebrew event.'}); return;}
         if (!event || typeof event !== 'object' || Array.isArray(event)) {
           safeEmit('log', {message: 'Invalid homebrew event.'}); return;
-        }
-        if (event.type === 'account-progress') {
-          if (application === 'mintbrew' && event.watchProgress && typeof event.watchProgress === 'object' && !Array.isArray(event.watchProgress))
-            safeEmit('account-progress', {watchProgress: event.watchProgress});
-          return;
         }
         if (event.type === 'catalog') {
           if (!ouncecakeMode || gameTitles.size !== 0 || awaitingGame || homebrewRunning || homebrewSettled ||
@@ -613,7 +606,7 @@ async function main({root, address, emit, lines, verifiedResult, input = process
         }
         if (retrySafeFailure) return;
         safeEmit('homebrew-' + event.type, {path: event.path || directory, message: event.message,
-          ...(['mintbrew','native-hblauncher'].includes(application) ? {cleanupBlocked} : {}),
+          ...(application === 'native-hblauncher' ? {cleanupBlocked} : {}),
           ...(ouncecakeMode ? {host:event.host,port:event.port,httpURL:event.httpURL,
             ...(event.ftpURL && validLocalFTPURL(event.ftpURL) ? {ftpURL:event.ftpURL} : {}),cleanupBlocked} : {})});
       };
@@ -920,7 +913,7 @@ async function main({root, address, emit, lines, verifiedResult, input = process
         }).finally(() => {dumpBusy = false;});
         return;
       }
-      if (['launch-ouncecake','launch-mintbrew','launch-native-hblauncher','launch-custom-homebrew'].includes(command.action)) {
+      if (['launch-ouncecake','launch-native-hblauncher','launch-custom-homebrew'].includes(command.action)) {
         if (savekitSelected || savekitBusy || toolBusy ||
             savekitSaveTouched && !savekitFinishedForHomebrew) {
           safeEmit('action-rejected', {action: command.action,
@@ -940,13 +933,6 @@ async function main({root, address, emit, lines, verifiedResult, input = process
         if (command.action === 'launch-ouncecake' && command.mode !== undefined &&
             !['webdav','ftp'].includes(command.mode)) {
           safeEmit('action-rejected', {action:command.action,message:'Choose OunceCake WebDAV or FTP.'}); return;
-        }
-        if (command.action === 'launch-mintbrew' && (command.addonUrls !== undefined &&
-            (!Array.isArray(command.addonUrls) || command.addonUrls.length > 32 ||
-             command.addonUrls.some(url => typeof url !== 'string' || url.length > 4096)) ||
-            command.libraryItems !== undefined && (!Array.isArray(command.libraryItems) || command.libraryItems.length > 500 ||
-             command.libraryItems.some(item => !item || typeof item !== 'object' || Array.isArray(item))))) {
-          safeEmit('action-rejected', {message:'The add-on configuration is invalid.'}); return;
         }
         let sdRomFolder;
         if (command.action === 'launch-native-hblauncher') {
@@ -1015,9 +1001,7 @@ async function main({root, address, emit, lines, verifiedResult, input = process
         const application = command.action.slice('launch-'.length);
         homebrewTask = homebrew(application, application === 'ouncecake' ? {consoleAddress:command.consoleAddress,
           port:2121,...(command.mode === 'ftp' ? {mode:'ftp'} : {})} :
-          {addonUrls: command.addonUrls || [], libraryItems: command.libraryItems || [],
-            ...(application === 'mintbrew' ? {quality:command.quality ?? '720p'} : {}),
-            ...(application === 'native-hblauncher' ? {sdRomFolder} : {}),
+          {...(application === 'native-hblauncher' ? {sdRomFolder} : {}),
             ...(command.action === 'launch-custom-homebrew' ? {customHomebrewPath:command.customHomebrewPath} : {})}).catch(error => {
           if (nativeCleanupApps.has(application)) cleanupBlocked = true;
           fail(error.message); safeEmit('homebrew-failed', {path: directory,

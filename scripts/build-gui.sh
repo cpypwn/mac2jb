@@ -49,15 +49,6 @@ if ! NODE_BINARY="$NODE_BINARY" sh integrations/mintbrew-native/build-native.sh 
   NODE_BINARY="$NODE_BINARY" sh integrations/mintbrew-native/build-native.sh
 fi
 sh integrations/mintbrew-native/upstream/apps/mintnes/tests/run.sh
-MAC2JB_HBLAUNCHER_FONT="$BUILD/homebrew/fonts/DejaVuSans.ttf" \
-  "$BUILD/homebrew/python/bin/python3" vendor/MintBrew/homebrew-launcher/launcher-text.py
-for stage in vert frag comp; do
-  "$BUILD/homebrew/bin/glslangValidator" -V -Os -g0 --target-env vulkan1.0 \
-    "vendor/MintBrew/homebrew-launcher/shaders/launcher.$stage" \
-    -o "vendor/MintBrew/homebrew-launcher/shaders/launcher.$stage.spv"
-  "$BUILD/homebrew/bin/spirv-val" --target-env vulkan1.0 \
-    "vendor/MintBrew/homebrew-launcher/shaders/launcher.$stage.spv"
-done
 "$NODE_BINARY" scripts/prepare-bootstrap.cjs --check
 "$NODE_BINARY" scripts/prepare-host-profiles.cjs --check
 "$NODE_BINARY" scripts/prepare-seedsow-host.cjs --check
@@ -105,11 +96,10 @@ bash scripts/test-artemis-http.sh
 "$NODE_BINARY" --test integrations/mintbrew-native/contract.test.cjs
 "$NODE_BINARY" --test integrations/mintbrew-native/host.test.cjs integrations/mintbrew-native/sd-roms.test.cjs scripts/test-kurumuz-native-ranges.cjs
 "$NODE_BINARY" scripts/prepare-homebrew-apps.cjs --check
-"$NODE_BINARY" scripts/prepare-mintbrew.cjs --check-source
 "$NODE_BINARY" scripts/gui-ouncecake.cjs --self-test
 "$NODE_BINARY" scripts/gui-ouncecake-civ7.cjs --self-test
 PATH="$BUILD/homebrew/python/bin:$BUILD/homebrew/bin:$PATH" "$NODE_BINARY" --test \
-  scripts/test-gui-ouncecake.cjs scripts/test-gui-ouncecake-civ7.cjs scripts/test-mintbrew-ouncecake.cjs scripts/test-ouncecake-server.cjs \
+  scripts/test-gui-ouncecake.cjs scripts/test-gui-ouncecake-civ7.cjs scripts/test-ouncecake-server.cjs \
   integrations/mintbrew-ouncecake/ftp-bridge.test.cjs
 shasum -a 256 -c assets/bootstrap.bas.sha256
 bash scripts/install-driver.sh --verify

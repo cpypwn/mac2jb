@@ -32,11 +32,10 @@ struct SaveKitArchiveEntry: Decodable, Identifiable {
 }
 
 enum HomebrewAppID: Equatable {
-    case mintBrew, nativeHBLauncher, ounceCake, custom, modloader
+    case nativeHBLauncher, ounceCake, custom, modloader
 
     var title: String {
         switch self {
-        case .mintBrew: return "MintBrew"
         case .nativeHBLauncher: return "HBLauncher"
         case .ounceCake: return "OunceCake"
         case .custom: return "Custom homebrew"
@@ -258,7 +257,7 @@ private struct GUIEvent: Decodable {
     @Published private(set) var dumpFolder: URL?
     @Published private(set) var homebrewMessage = ""
     @Published private(set) var homebrewFolder: URL?
-    @Published private(set) var homebrewApp: HomebrewAppID = .mintBrew
+    @Published private(set) var homebrewApp: HomebrewAppID = .custom
     @Published private(set) var modloaderInstallReady = false
     @Published private(set) var homebrewStopPending = false
     var homebrewTitle: String { homebrewApp.title }
@@ -504,7 +503,6 @@ private struct GUIEvent: Decodable {
         (!seedsowInstallStarted || seedsowInstallCompleted) && !savekitChoicePending &&
         (!savekitChoiceStarted || savekitChoiceFinished) && !sdBusy && !sdRunning
     }
-    var canLaunchMintBrew: Bool { canLaunchHomebrew && !isAttachedFilesystemFS }
     var canStopCurrentHomebrew: Bool {
         homebrewApp != .modloader && postRun.canStopHomebrew && !homebrewStopPending &&
         hostProcess?.isRunning == true && hostInput != nil
@@ -812,7 +810,7 @@ private struct GUIEvent: Decodable {
         sdConsoleAddress = ""; sdBrowserURL = nil; sdFTPURL = ""
         sdBusy = false; sdRunning = false
         sdMessage = "Hold RPC to browse the Switch SD card read-only"
-        homebrewMessage = ""; homebrewFolder = nil; homebrewApp = .mintBrew; pendingHomebrewAction = nil
+        homebrewMessage = ""; homebrewFolder = nil; homebrewApp = .custom; pendingHomebrewAction = nil
         modloaderInstallReady = false; modloaderUsedMacFolder = false
         homebrewStopPending = false
         pendingCustomConsoleAddress = nil
@@ -1215,16 +1213,6 @@ private struct GUIEvent: Decodable {
         detail = "Validating the selected package before starting it through the held RPC session."
     }
 
-    func openMintBrewAppsFolder() {
-        guard let runtime else { return }
-        let folder = runtime.root.appendingPathComponent("vendor/MintBrew/apps", isDirectory: true)
-        guard FileManager.default.fileExists(atPath: folder.path) else {
-            detail = "The MintBrew app folder is unavailable in this session."
-            return
-        }
-        if !NSWorkspace.shared.open(folder) { detail = "Could not open the MintBrew app folder in Finder." }
-    }
-
     func openNativeAppsFolder() {
         guard let runtime else { return }
         let folder = runtime.root.appendingPathComponent("integrations/mintbrew-native/upstream/apps", isDirectory: true)
@@ -1521,8 +1509,6 @@ private struct GUIEvent: Decodable {
                 phase = .launchingHomebrew; status = "Starting \(homebrewTitle)"
                 detail = homebrewApp == .modloader
                     ? "\(modloaderUsedMacFolder ? "Writing selected mods to the Switch SD card, then installing the modloader" : "Installing the modloader using mods on the Switch SD card"). Keep \(attachedFilesystemGameName) and mac2jb open until the loader reports ready."
-                    : homebrewApp == .mintBrew && !isAttachedRPCSession
-                    ? "You can safely disconnect the Switch from this Mac’s USB port. \(sessionReminder)"
                     : "\(sessionReminder) The app is starting."
                 progress = nil; progressLabel = homebrewMessage
             case .selecting:
@@ -1896,7 +1882,7 @@ private struct GUIEvent: Decodable {
                 progress = nil; progressLabel = "RPC verified · choose the next step"
             } else if activeRunMode == .heldRPC {
                 status = "Choose what to open"
-                detail = "RPC is held. Choose MintBrew or another available app."
+                detail = "RPC is held. Choose an available app."
             }
         case "savekit-progress":
             guard role == "host", activeRunMode == .seedsowSave || activeRunMode == .hostOnlyHeld || isAttachedFilesystemFS,
