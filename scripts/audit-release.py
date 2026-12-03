@@ -76,12 +76,6 @@ required = {
     'mac2jb/vendor/OunceCake-Civ7/engine/oz-code/native-civ7.bin',
     'mac2jb/packaging/OunceCake-Civ7-provenance.json',
     'mac2jb/packaging/OunceCake-Civ7-SHA256SUMS',
-    'mac2jb/packaging/ftpd-sb-v0.1.0-SHA256SUMS',
-    'mac2jb/packaging/ftpd-sb-v0.1.0-release-SHA256SUMS',
-    'mac2jb/packaging/ftpd-sb-v0.1.0-provenance.json',
-    'mac2jb/scripts/prepare-homebrew-apps.cjs',
-    'mac2jb/assets/homebrew-apps/ftpd-sb/README.md',
-    'mac2jb/assets/homebrew-apps/ftpd-sb/app.json',
     'mac2jb/drivers/LICENSE',
     'mac2jb/drivers/LICENSE-APSL-2.0.txt',
     'mac2jb/drivers/SHA256SUMS',
@@ -122,6 +116,9 @@ with zipfile.ZipFile(archive) as z:
         'packaging/GPUBrewLauncher-provenance.json', 'packaging/GPUBrewLauncher-SHA256SUMS',
         'packaging/HBLauncher-v0.2.0-SHA256SUMS', 'packaging/homebrew-runtime.lock.json',
         'packaging/homebrew', 'packaging/licenses/python-3.13.17',
+        'assets/homebrew-apps', 'scripts/prepare-homebrew-apps.cjs',
+        'packaging/ftpd-sb-v0.1.0-SHA256SUMS', 'packaging/ftpd-sb-v0.1.0-release-SHA256SUMS',
+        'packaging/ftpd-sb-v0.1.0-provenance.json',
         'integrations/mintbrew-file-explorer', 'integrations/mintnes',
         'scripts/gui-mintbrew.cjs', 'scripts/prepare-mintbrew.cjs',
         'scripts/gui-izlauncher.cjs', 'scripts/gui-civswitch-izlauncher.cjs',
@@ -340,39 +337,6 @@ with zipfile.ZipFile(archive) as z:
                 violations.append('missing OunceCake Civ7 GPL license text')
         except (KeyError, ValueError, UnicodeError):
             violations.append('missing or malformed OunceCake Civ7 source/provenance')
-    # The app overlay must be the exact published package, independently of
-    # the frozen GPUBrewLauncher tree and its unchanged integrity manifest.
-    ftpd_manifest = 'mac2jb/packaging/ftpd-sb-v0.1.0-SHA256SUMS'
-    ftpd_published = 'mac2jb/packaging/ftpd-sb-v0.1.0-release-SHA256SUMS'
-    if (ftpd_published not in names or hashlib.sha256(z.read(ftpd_published)).hexdigest() !=
-            'a162967e19d004564301f0607690ebae1cea7b3acf402345016607e9409b2381'):
-        violations.append('missing or changed published ftpd-sb archive checksums')
-    if ftpd_manifest in names:
-        manifest_bytes = z.read(ftpd_manifest)
-        if hashlib.sha256(manifest_bytes).hexdigest() != '0f085741f5707a41458be681eb7d2241cbc49f0574f5b0a4b3abba907f20214b':
-            violations.append('changed pinned ftpd-sb integrity manifest')
-        else:
-            app_prefix = 'mac2jb/assets/homebrew-apps/ftpd-sb/'
-            expected = {}
-            for line in manifest_bytes.decode().splitlines():
-                digest, relative = line.split('  ', 1)
-                expected[app_prefix + relative] = digest
-            actual = {name for name in names if name.startswith(app_prefix) and not name.endswith('/')}
-            if actual != set(expected):
-                violations.append('missing or unexpected ftpd-sb package files')
-            for name, digest in expected.items():
-                if name not in names or hashlib.sha256(z.read(name)).hexdigest() != digest:
-                    violations.append('missing or changed released ftpd-sb file: ' + name)
-                elif stat.S_IFMT(z.getinfo(name).external_attr >> 16) not in (0, stat.S_IFREG):
-                    violations.append('non-regular ftpd-sb archive member: ' + name)
-            try:
-                provenance = json.loads(z.read('mac2jb/packaging/ftpd-sb-v0.1.0-provenance.json'))
-                if (provenance.get('commit') != 'ab2123cfb97d492264bf6609cb410e285d6d9b5f' or
-                        provenance.get('asset', {}).get('digest') != 'sha256:e3c0e0387d2cdaa6b9345cd8e601cab584f7e46c5f16a285a39c368b5d33140e'):
-                    violations.append('changed ftpd-sb release provenance')
-            except (KeyError, ValueError):
-                violations.append('missing or malformed ftpd-sb release provenance')
-
     try:
         civ = json.loads(z.read('mac2jb/integrations/civswitch/provenance.json'))
         payload = z.read('mac2jb/integrations/civswitch/payload.txt')

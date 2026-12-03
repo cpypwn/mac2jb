@@ -85,7 +85,6 @@ bash scripts/test-artemis-http.sh
 "$NODE_BINARY" --test scripts/test-gui-modloader.cjs
 "$NODE_BINARY" scripts/check-savekit-research.cjs
 "$NODE_BINARY" --test scripts/test-kurumuz-native-ranges.cjs
-"$NODE_BINARY" scripts/prepare-homebrew-apps.cjs --check
 "$NODE_BINARY" scripts/gui-ouncecake.cjs --self-test
 "$NODE_BINARY" scripts/gui-ouncecake-civ7.cjs --self-test
 "$NODE_BINARY" --test \
