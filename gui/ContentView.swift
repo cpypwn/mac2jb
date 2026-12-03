@@ -848,17 +848,18 @@ struct ContentView: View {
                 .overlay(RoundedRectangle(cornerRadius: 16).stroke(.white.opacity(0.08), lineWidth: 1))
                 VStack(alignment: .leading, spacing: 7) {
                     demoEditionCheckbox
-                    Toggle("USB power flows from the Switch to this Mac", isOn: $smilePowerConfirmed)
-                        .toggleStyle(.checkbox).font(.system(size: 12, weight: .medium)).foregroundStyle(ink)
-                        .disabled(configurationLocked)
+                    if model.driverLoaded {
+                        Toggle("USB power flows from the Switch to this Mac", isOn: $smilePowerConfirmed)
+                            .toggleStyle(.checkbox).font(.system(size: 12, weight: .medium)).foregroundStyle(ink)
+                            .disabled(configurationLocked)
+                    }
                     Toggle("SmileBASIC Direct mode is open", isOn: $smileDirectModeConfirmed)
                         .toggleStyle(.checkbox).font(.system(size: 12, weight: .medium)).foregroundStyle(ink)
                         .disabled(configurationLocked)
-                    Text("""
-                        Restart your Switch and open SmileBASIC → Make a Program → Direct mode.
-                        USB power: Switch → Mac. The Mac must not charge the Switch.
-                        Connect both devices to the same local network. The Switch must use Ethernet.
-                        """)
+                    Text((["Restart your Switch and open SmileBASIC → Make a Program → Direct mode."] +
+                          (model.driverLoaded ? ["USB power: Switch → Mac. The Mac must not charge the Switch."] : []) +
+                          ["Connect both devices to the same local network. The Switch must use Ethernet."])
+                        .joined(separator: "\n"))
                         .font(.system(size: 12))
                         .foregroundStyle(Mac2jbTheme.muted)
                         .lineSpacing(2)
@@ -898,7 +899,7 @@ struct ContentView: View {
                             if kaiHEN.phase != .idle { showNS2JBSetup = false }
                         }
                         .buttonStyle(PrimaryActionStyle())
-                        .disabled(launchBlocked || !smilePowerConfirmed || !smileDirectModeConfirmed ||
+                        .disabled(launchBlocked || (model.driverLoaded && !smilePowerConfirmed) || !smileDirectModeConfirmed ||
                                   !CivSwitchFSModel.validIPv4(model.selectedAddress))
                     }
                 }
@@ -1254,6 +1255,8 @@ struct ContentView: View {
                                 .joined(separator: "\n"))
                                 .font(.system(size: 12, design: .monospaced))
                                 .foregroundStyle(ink)
+                                .multilineTextAlignment(.trailing)
+                                .frame(maxWidth: .infinity, alignment: .trailing)
                                 .textSelection(.enabled)
                         }
                         .font(.system(size: 11, weight: .medium))
