@@ -29,12 +29,9 @@ function fixture(t, mode = '--seedsow-save', options = {}) {
 
   for (const name of ['gui-host.cjs', 'usb-controllers.cjs', 'gui-session.cjs', 'homebrew-reentry.cjs'])
     fs.copyFileSync(path.join(__dirname, name), path.join(scripts, name));
-  fs.mkdirSync(path.join(root, 'integrations/mintbrew-native'), {recursive: true});
-  fs.copyFileSync(path.join(__dirname, '../integrations/mintbrew-native/sd-roms.cjs'),
-    path.join(root, 'integrations/mintbrew-native/sd-roms.cjs'));
   fs.writeFileSync(path.join(scripts, 'host-profiles.cjs'), `
     const profile = {id: ${JSON.stringify(options.hostId || 'kurumuz')}, supportsHeldRPC: true,
-      supportsSaveKit: true, supportsNativeHBLauncher: true,
+      supportsSaveKit: true,
       startPort: 39380, startArgumentCount: 5};
     exports.selectedProfile = () => profile;
     exports.profileById = () => profile;
@@ -226,13 +223,22 @@ function fixture(t, mode = '--seedsow-save', options = {}) {
       });
     }
   `);
-  fs.writeFileSync(path.join(scripts, 'gui-native-hblauncher.cjs'), `
+  fs.writeFileSync(path.join(scripts, 'gui-ouncecake.cjs'), `
     const fs = require('node:fs');
     const path = require('node:path');
     const root = path.resolve(__dirname, '..');
-    fs.writeFileSync(path.join(root, 'hblauncher-launched'), 'yes');
-    const emit = type => console.log('MAC2JB_HOMEBREW ' + JSON.stringify({type, message: 'fixture ' + type}));
-    emit('started'); emit('running');
+    const emit = (type, fields) => console.log('MAC2JB_HOMEBREW ' + JSON.stringify({type, message: 'fixture ' + type, ...fields}));
+    let config;
+    require('node:readline').createInterface({input: process.stdin}).on('line', line => {
+      const value = JSON.parse(line);
+      if (!config) {
+        config = value;
+        fs.writeFileSync(path.join(root, 'ouncecake-launched'), 'yes');
+        emit('started');
+        emit('catalog', {games: [{titleId: ${JSON.stringify(noraTitle)}, name: 'Fixture game', storages: [2]}]});
+      } else if (value.action === 'select-game')
+        emit('running', {host: config.consoleAddress, port: 2121, httpURL: 'http://' + config.consoleAddress + ':2121/'});
+    });
     process.on('SIGTERM', () => { emit('stopped'); process.exit(0); });
     setInterval(() => {}, 1000);
   `);
@@ -270,8 +276,13 @@ function fixture(t, mode = '--seedsow-save', options = {}) {
     }
     return events().filter(event => event.type === type).at(-1);
   }
-  return {root, child, done, events, wait,
-    send: value => child.stdin.write(JSON.stringify(value) + '\n')};
+  const send = value => child.stdin.write(JSON.stringify(value) + '\n');
+  async function ouncecake() {
+    send({action: 'launch-ouncecake', consoleAddress: '192.0.2.9'});
+    send({action: 'select-ouncecake-game', titleId: (await wait('homebrew-catalog')).games[0].titleId});
+    return wait('homebrew-running');
+  }
+  return {root, child, done, events, wait, send, ouncecake};
 }
 
 for (const hostId of ['kurumuz']) test(
@@ -307,18 +318,17 @@ for (const hostId of ['kurumuz']) test(
     action: 'write', titleId: noraTitle, uid: account, sourceFolder: '/tmp/fixture'
   }});
   await session.wait('savekit-tool-complete', 5);
-  session.send({action: 'launch-native-hblauncher'});
+  session.send({action: 'launch-ouncecake', consoleAddress: '192.0.2.9'});
   await session.wait('action-rejected');
-  assert.equal(fs.existsSync(path.join(session.root, 'hblauncher-launched')), false);
+  assert.equal(fs.existsSync(path.join(session.root, 'ouncecake-launched')), false);
   const invocations = fs.readFileSync(path.join(session.root, 'tool-invocations'), 'utf8').trim().split('\n').map(JSON.parse);
   assert.deepEqual(invocations.map(item => item.action), ['titles', 'accounts', 'backup', 'backup', 'write']);
   assert.deepEqual(invocations[2], request);
 
   session.send({action: 'finish-savekit'});
   await session.wait('savekit-done');
-  session.send({action: 'launch-native-hblauncher'});
-  await session.wait('homebrew-running');
-  assert.equal(fs.existsSync(path.join(session.root, 'hblauncher-launched')), true);
+  await session.ouncecake();
+  assert.equal(fs.existsSync(path.join(session.root, 'ouncecake-launched')), true);
 
   session.send({action: 'finish'});
   const result = await session.done;
@@ -349,9 +359,8 @@ for (const mode of ['--seedsow-save', '--savekit-tools']) for (const game of ['s
   assert.equal(complete.game, game);
   assert.equal((await session.wait('savekit-ready')).game, game);
   assert.equal(fs.readFileSync(path.join(session.root, 'artemis-game'), 'utf8'), game);
-  session.send({action: 'launch-native-hblauncher'});
-  await session.wait('homebrew-running');
-  assert.equal(fs.existsSync(path.join(session.root, 'hblauncher-launched')), true);
+  await session.ouncecake();
+  assert.equal(fs.existsSync(path.join(session.root, 'ouncecake-launched')), true);
   session.send({action: 'finish'});
   const result = await session.done;
   assert.equal(result.code, 0, result.output + result.error);
@@ -385,8 +394,7 @@ test('a full-game save mismatch after backup keeps verified held RPC available',
   await session.wait('rpc-held');
   session.send({action: 'install-artemis-save', game: 'seedsow', variant: 'full'});
   await session.wait('savekit-recoverable');
-  session.send({action: 'launch-native-hblauncher'});
-  await session.wait('homebrew-running');
+  await session.ouncecake();
   session.send({action: 'finish'});
   const result = await session.done;
   assert.equal(result.code, 0, result.output + result.error);
@@ -428,8 +436,7 @@ for (const variant of ['upstream', 'showcase']) test(
     assert.equal(complete.files, variant === 'showcase' ? 21 : 20);
     assert.equal((await session.wait('savekit-ready')).game, 'balatro');
     assert.equal(fs.readFileSync(path.join(session.root, 'balatro-variant'), 'utf8'), variant);
-    session.send({action: 'launch-native-hblauncher'});
-    await session.wait('homebrew-running');
+    await session.ouncecake();
     assert.equal(session.events().some(event => event.type === 'rpc-finishing'), false);
     session.send({action: 'finish'});
     const result = await session.done;
@@ -447,8 +454,7 @@ test('Balatro without an existing save remains a recoverable held RPC action',
     assert.equal(recoverable.game, 'balatro');
     assert.match(recoverable.message, /create a save/);
     assert.equal(session.events().some(event => event.type === 'rpc-finishing'), false);
-    session.send({action: 'launch-native-hblauncher'});
-    await session.wait('homebrew-running');
+    await session.ouncecake();
     session.send({action: 'finish'});
     const result = await session.done;
     assert.equal(result.code, 0, result.output + result.error);
@@ -500,8 +506,7 @@ test('Artemis download failure before save access keeps verified RPC available',
   assert.equal(recoverable.game, 'nora');
   assert.equal(session.events().some(event => event.type === 'rpc-finishing'), false);
   assert.equal(session.events().some(event => event.type === 'savekit-backup'), false);
-  session.send({action: 'launch-native-hblauncher'});
-  await session.wait('homebrew-running');
+  await session.ouncecake();
   session.send({action: 'finish'});
   const result = await session.done;
   assert.equal(result.code, 0, result.output + result.error);
@@ -520,8 +525,7 @@ for (const game of [undefined, 'seedsow', 'nora']) test(
     assert.match(recoverable.message, /create a save/);
     assert.equal(session.events().some(event =>
       ['savekit-complete', 'savekit-failed', 'rpc-finishing'].includes(event.type)), false);
-    session.send({action: 'launch-native-hblauncher'});
-    await session.wait('homebrew-running');
+    await session.ouncecake();
     session.send({action: 'finish'});
     const result = await session.done;
     assert.equal(result.code, 0, result.output + result.error);
@@ -575,8 +579,7 @@ test('two Artemis saves use separate workers and keep held RPC available', {time
   await session.wait('savekit-ready', 2);
   assert.equal(session.events().some(event => event.type === 'rpc-finishing'), false);
   assert.equal(fs.readFileSync(path.join(session.root, 'install-invocations'), 'utf8'), 'install\ninstall\n');
-  session.send({action: 'launch-native-hblauncher'});
-  await session.wait('homebrew-running');
+  await session.ouncecake();
   session.send({action: 'finish'});
   const result = await session.done;
   assert.equal(result.code, 0, result.output + result.error);
@@ -627,8 +630,7 @@ test('SaveKit writes use fresh backups and can resume after Done in one held ses
   assert.equal(repeated.backupPath, path.join(session.root, 'savekit-exports/write-backup-3'));
   session.send({action: 'finish-savekit'});
   await session.wait('savekit-done', 2);
-  session.send({action: 'launch-native-hblauncher'});
-  await session.wait('homebrew-running');
+  await session.ouncecake();
   session.send({action: 'finish'});
   const result = await session.done;
   assert.equal(result.code, 0, result.output + result.error);
@@ -650,8 +652,7 @@ test('verified SaveKit write and Done return to homebrew without status probes',
     await session.wait('savekit-done');
     assert.equal(session.events().some(event =>
       ['savekit-tool-failed', 'action-rejected', 'rpc-finishing'].includes(event.type)), false);
-    session.send({action: 'launch-native-hblauncher'});
-    await session.wait('homebrew-running');
+    await session.ouncecake();
     session.send({action: 'finish'});
     const result = await session.done;
     assert.equal(result.code, 0, result.output + result.error);
@@ -737,8 +738,7 @@ for (const hostId of ['kurumuz']) test(
   assert.equal(fs.existsSync(path.join(session.root, 'install-invocations')), false);
   session.send({action: 'finish-savekit'});
   await session.wait('savekit-done');
-  session.send({action: 'launch-native-hblauncher'});
-  await session.wait('homebrew-running');
+  await session.ouncecake();
   session.send({action: 'finish'});
   const result = await session.done;
   assert.equal(result.code, 0, result.output + result.error);
@@ -765,9 +765,8 @@ for (const hostId of ['kurumuz']) test(
   await session.wait('savekit-tool-complete');
   session.send({action: 'finish-savekit'});
   await session.wait('savekit-done');
-  session.send({action: 'launch-native-hblauncher'});
-  await session.wait('homebrew-running');
-  assert.equal(fs.readFileSync(path.join(session.root, 'hblauncher-launched'), 'utf8'), 'yes');
+  await session.ouncecake();
+  assert.equal(fs.readFileSync(path.join(session.root, 'ouncecake-launched'), 'utf8'), 'yes');
   session.send({action: 'finish'});
   const result = await session.done;
   assert.equal(result.code, 0, result.output + result.error);
@@ -789,8 +788,7 @@ test('host-only held rpc can select SaveKit instead of installing Seedsow',
   await session.wait('savekit-tool-complete');
   session.send({action: 'finish-savekit'});
   await session.wait('savekit-done');
-  session.send({action: 'launch-native-hblauncher'});
-  await session.wait('homebrew-running');
+  await session.ouncecake();
   session.send({action: 'finish'});
   const result = await session.done;
   assert.equal(result.code, 0, result.output + result.error);
@@ -854,7 +852,7 @@ test('upstream Seedsow editor write keeps rpc held for Nora export', {timeout: 1
 });
 
 for (const existingEditor of [false, true]) test(
-  (existingEditor ? 'skipped' : 'written') + ' Seedsow save allows HBLauncher in the same held session',
+  (existingEditor ? 'skipped' : 'written') + ' Seedsow save allows OunceCake in the same held session',
   {timeout: 15000}, async t => {
     const session = fixture(t, '--seedsow-save', {existingEditor});
     await session.wait('post-run-ready');
@@ -863,11 +861,10 @@ for (const existingEditor of [false, true]) test(
     session.send({action: 'install-seedsow-save'});
     await session.wait(existingEditor ? 'savekit-skipped' : 'savekit-complete');
     await session.wait('savekit-ready');
-    session.send({action: 'launch-native-hblauncher'});
-    await session.wait('homebrew-running');
-    assert.equal(fs.readFileSync(path.join(session.root, 'hblauncher-launched'), 'utf8'), 'yes');
+    await session.ouncecake();
+    assert.equal(fs.readFileSync(path.join(session.root, 'ouncecake-launched'), 'utf8'), 'yes');
     assert.equal(session.events().some(event => event.type === 'rpc-finishing'), false);
-    session.send({action: 'launch-native-hblauncher'});
+    session.send({action: 'launch-ouncecake', consoleAddress: '192.0.2.9'});
     await session.wait('action-rejected');
     session.send({action: 'finish'});
     const result = await session.done;
@@ -885,23 +882,21 @@ test('verified Seedsow write returns to homebrew without a post-write status pro
     await session.wait('savekit-complete');
     await session.wait('savekit-ready');
     assert.equal(session.events().some(event => event.type === 'savekit-failed'), false);
-    session.send({action: 'launch-native-hblauncher'});
-    await session.wait('homebrew-running');
+    await session.ouncecake();
     session.send({action: 'finish'});
     const result = await session.done;
     assert.equal(result.code, 0, result.output + result.error);
-    assert.equal(fs.existsSync(path.join(session.root, 'hblauncher-launched')), true);
+    assert.equal(fs.existsSync(path.join(session.root, 'ouncecake-launched')), true);
   });
 
-test('held jailbreak offers HBLauncher before any Seedsow save operation', {timeout: 15000}, async t => {
+test('held jailbreak offers OunceCake before any Seedsow save operation', {timeout: 15000}, async t => {
   const session = fixture(t);
   await session.wait('post-run-ready');
   session.send({action: 'post-run', keepRPC: true, dumpFirmware: false});
   await session.wait('rpc-held');
   assert.equal(fs.existsSync(path.join(session.root, 'install-invocations')), false);
-  session.send({action: 'launch-native-hblauncher'});
-  await session.wait('homebrew-running');
-  assert.equal(fs.readFileSync(path.join(session.root, 'hblauncher-launched'), 'utf8'), 'yes');
+  await session.ouncecake();
+  assert.equal(fs.readFileSync(path.join(session.root, 'ouncecake-launched'), 'utf8'), 'yes');
   session.send({action: 'install-seedsow-save'});
   await session.wait('action-rejected');
   assert.equal(fs.existsSync(path.join(session.root, 'install-invocations')), false);
@@ -944,9 +939,8 @@ test('held jailbreak can choose SaveKit instead of installing a Seedsow save',
     session.send({action: 'finish-savekit'});
     await session.wait('savekit-done');
     assert.equal(session.events().some(event => event.type === 'rpc-finishing'), false);
-    session.send({action: 'launch-native-hblauncher'});
-    await session.wait('homebrew-running');
-    assert.equal(fs.existsSync(path.join(session.root, 'hblauncher-launched')), true);
+    await session.ouncecake();
+    assert.equal(fs.existsSync(path.join(session.root, 'ouncecake-launched')), true);
     session.send({action: 'finish'});
     const result = await session.done;
     assert.equal(result.code, 0, result.output + result.error);

@@ -34,7 +34,6 @@
       "supportsHeldRPC": true,
       "supportsDemo": true,
       "supportsSaveKit": true,
-      "supportsNativeHBLauncher": true,
       "licenseStatus": "No license file supplied by this pinned upstream; README and original source notices are retained.",
       "distributionManifest": "vendor/ns2jb-hosts/kurumuz/SHA256SUMS",
       "upstreamManifest": "packaging/ns2jb-kurumuz-2da1fda3-SHA256SUMS.upstream",

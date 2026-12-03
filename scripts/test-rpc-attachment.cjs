@@ -133,7 +133,7 @@ test('generated Kurumuz wave-overlap archive accepts only its pinned source byte
   await assert.rejects(context.verify(), /unrecognized executable/);
 });
 
-for (const application of ['hblauncher','native-hblauncher','modloader']) test(application+' external run needs exact claimed authorization; normal current-run validation stays strict', async t => {
+for (const application of ['ouncecake','savekit','modloader']) test(application+' external run needs exact claimed authorization; normal current-run validation stays strict', async t => {
   const f = await fixture(t), context = await f.attach();
   await assert.rejects(validateRun(f.root, f.directory, verifiedSession), /current held run|authorized/);
   await assert.rejects(validateManifest(f.root, f.directory, context.manifestPath), /authorization/);
@@ -154,9 +154,9 @@ for (const application of ['hblauncher','native-hblauncher','modloader']) test(a
 
 test('a proven pre-transfer failure releases only its own claim and permits another app', async t => {
   const f = await fixture(t), context = await f.attach();
-  await context.claimApplication('custom-homebrew');
+  await context.claimApplication('system-code-dump');
   const attemptFile = path.join(f.directory, ATTEMPT);
-  await write(attemptFile, {application:'custom-homebrew'});
+  await write(attemptFile, {application:'system-code-dump'});
   await assert.rejects(context.releaseApplication(), /did not prove a pre-transfer failure/);
   await fs.unlink(attemptFile);
   assert.equal((await context.releaseApplication()).ready, true);
@@ -170,13 +170,13 @@ test('a proven pre-transfer failure releases only its own claim and permits anot
 
 test('exclusive source reservation allows only one attachment and never duplicates helper attempt marker', async t => {
   const f = await fixture(t), first = await f.attach(), second = await f.attach();
-  const settled = await Promise.allSettled([first.claimApplication('native-hblauncher'), second.claimApplication('ouncecake')]);
+  const settled = await Promise.allSettled([first.claimApplication('modloader'), second.claimApplication('ouncecake')]);
   assert.equal(settled.filter(row => row.status === 'fulfilled').length, 1);
   assert.equal(settled.filter(row => row.status === 'rejected').length, 1);
   const owner = JSON.parse(await fs.readFile(path.join(f.directory, OWNER)));
-  assert.ok(['native-hblauncher','ouncecake'].includes(owner.application));
+  assert.ok(['modloader','ouncecake'].includes(owner.application));
   await assert.rejects(fs.access(path.join(f.directory, ATTEMPT)), {code:'ENOENT'});
-  const winner = owner.application === 'native-hblauncher' ? first : second;
+  const winner = owner.application === 'modloader' ? first : second;
   await write(path.join(f.directory, ATTEMPT), {application:owner.application});
   assert.equal((await winner.verify()).ready, true);
   await assert.rejects(winner.claimApplication(owner.application), /already used/);
@@ -184,11 +184,11 @@ test('exclusive source reservation allows only one attachment and never duplicat
 
 test('source attempt already consumed or claimed after preparation cannot launch another helper', async t => {
   const f = await fixture(t), context = await f.attach();
-  await write(path.join(f.directory, ATTEMPT), {application:'native-hblauncher'});
+  await write(path.join(f.directory, ATTEMPT), {application:'modloader'});
   await assert.rejects(context.claimApplication('ouncecake'), /Another homebrew attempt/);
   await assert.rejects(fs.access(path.join(f.directory, OWNER)), {code:'ENOENT'});
   await assert.rejects(f.attach(), /already has a homebrew attempt/);
-  assert.equal(JSON.parse(await fs.readFile(path.join(f.directory, ATTEMPT))).application, 'native-hblauncher');
+  assert.equal(JSON.parse(await fs.readFile(path.join(f.directory, ATTEMPT))).application, 'modloader');
 });
 
 test('wrong source, changed copied code and added executable code are rejected before live requests', async t => {
@@ -220,7 +220,7 @@ test(hostId+' SaveKit patched host attaches only with the exact verified overlay
   const context = await f.attach();
   assert.equal(JSON.parse(await fs.readFile(context.manifestPath)).sourceSha256, expected.sourceSha256);
   assert.equal((await context.verify()).ready, true);
-  await context.claimApplication('native-hblauncher');
+  await context.claimApplication('modloader');
   assert.equal((await validateManifest(f.root, f.directory, context.manifestPath)).sourceSha256,
     expected.sourceSha256);
 });
@@ -293,7 +293,7 @@ test('wrong live endpoint identity and unready native status cannot authorize at
 
 test('lost proof invalidates authorization permanently without touching source host or proof', async t => {
   const f = await fixture(t), context = await f.attach();
-  await context.claimApplication('native-hblauncher');
+  await context.claimApplication('modloader');
   await update(f.resultFile, value => {value.rpc.state = 'stopped';});
   const stopped = await fs.readFile(f.resultFile);
   await assert.rejects(context.verify(), /no longer available/);
@@ -321,7 +321,7 @@ test('uncertain live probe is never replayed and changed connection invalidates 
 
 test('closing during a claim cannot recreate authorization or stop the original host', async t => {
   const f = await fixture(t), context = await f.attach();
-  const claiming = context.claimApplication('gpubrewlauncher');
+  const claiming = context.claimApplication('ouncecake');
   const closed = context.close();
   await assert.rejects(claiming, /closed|abort/i); await closed;
   await assert.rejects(fs.access(context.manifestPath), {code:'ENOENT'});
@@ -353,7 +353,7 @@ test('a retained operation busy reply is not replayed or mistaken for source los
   assert.equal((await context.verify()).retainedBusy, true);
   assert.equal(f.retainedRequests.length, count+1);
   await fs.access(context.manifestPath);
-  await assert.rejects(context.claimApplication('native-hblauncher'), /Another memory request is active/);
+  await assert.rejects(context.claimApplication('modloader'), /Another memory request is active/);
   await assert.rejects(fs.access(path.join(f.directory, OWNER)), {code:'ENOENT'});
 });
 

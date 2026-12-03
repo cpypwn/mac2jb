@@ -38,13 +38,6 @@ mac2jb-active-connect.txt
 /vendor/macos_usb_gadget_poc/usb_device/
 /vendor/macos_usb_gadget_poc/usbgadget/usbgadget.xcodeproj/xcuserdata/
 
-# Homebrew session files and generated tools.
-/vendor/HBLauncher/runs/
-/vendor/HBLauncher/tools/
-/vendor/HBLauncher/dist/
-/vendor/GPUBrewLauncher/runs/
-/vendor/GPUBrewLauncher/tools/
-/vendor/GPUBrewLauncher/dist/
 /vendor/CivSwitch/installer-creator/node_modules/
 *.kate-swp
 

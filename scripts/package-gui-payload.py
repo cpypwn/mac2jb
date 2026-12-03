@@ -12,10 +12,6 @@ import zipfile
 from pathlib import Path
 
 RUNTIME_MANIFEST = 'packaging/runtime-files.json'
-PREPARED_RUNTIME_PATHS = {
-    'vendor/HBLauncher/apps/ftpd-sb/app.json',
-    'vendor/GPUBrewLauncher/apps/ftpd-sb/app.json',
-}
 RESEARCH_ONLY_FOLDERS = (
     'integrations/gravcirc-fs',
     'integrations/balatro-fs',
@@ -43,8 +39,6 @@ RUNTIME_FOLDERS = (
 )
 OMITTED_RUNTIME_FOLDERS = (
     'integrations/luna-editor',
-    'integrations/mintbrew-native/upstream/apps/mintnes/tests/build',
-    'integrations/mintbrew-native',
     'integrations/mintbrew-stremio', 'integrations/nsp-box',
     'integrations/civ-stremio', 'integrations/kaihen-stremio',
     'integrations/civhomebrew-catalog', 'integrations/sw2nes', 'integrations/jellyfin',
@@ -91,7 +85,15 @@ REMOVED_COMPONENTS = (
     'integrations/blitbun', 'integrations/vacootube', 'integrations/izdoom',
     'integrations/mintbrew-iz-exchange', 'integrations/super-file-bros',
     'integrations/civswitch/izlauncher-save',
-    'vendor/MintBrew/apps', 'vendor/MintBrew/sdk', 'vendor/MintBrew/manifest.json',
+    'vendor/MintBrew', 'vendor/HBLauncher', 'vendor/GPUBrewLauncher',
+    'integrations/mintbrew-native',
+    'scripts/gui-native-hblauncher.cjs', 'scripts/gui-custom-homebrew.cjs',
+    'scripts/gui-hblauncher.cjs', 'scripts/gui-gpubrewlauncher.cjs',
+    'scripts/custom-rpc-package.cjs', 'scripts/check-custom-launcher-bundle.cjs',
+    'scripts/check-homebrew-runtime.cjs', 'scripts/prepare-homebrew-runtime.py',
+    'packaging/GPUBrewLauncher-provenance.json', 'packaging/GPUBrewLauncher-SHA256SUMS',
+    'packaging/HBLauncher-v0.2.0-SHA256SUMS', 'packaging/homebrew-runtime.lock.json',
+    'packaging/homebrew', 'packaging/licenses/python-3.13.17',
     'integrations/mintbrew-file-explorer', 'integrations/mintnes',
     'scripts/gui-mintbrew.cjs', 'scripts/prepare-mintbrew.cjs',
     'scripts/gui-izlauncher.cjs', 'scripts/gui-civswitch-izlauncher.cjs',
@@ -153,8 +155,6 @@ def safe(relative, source, test_build=False):
         return False
     if parts[-2:] == ('packaging', 'test-build.json'):
         return False
-    if len(parts) > 2 and parts[0] == 'vendor' and parts[1] in ('HBLauncher', 'GPUBrewLauncher') and parts[2] in ('tools', 'dist'):
-        return False
     if 'usbgadget.kext' in parts and 'drivers' not in parts:
         return False
     return (
@@ -182,9 +182,9 @@ def copy_tree(root, folder, destination, runtime=False, test_build=False):
         name = relative.as_posix()
         if not test_build and any(name == prefix or name.startswith(prefix + '/') for prefix in RESEARCH_ONLY_FOLDERS):
             continue
-        if runtime and not test_build and relative.parts[:1] == ('integrations',) and not name.startswith((
-            'integrations/mintbrew-native/upstream/', 'integrations/civswitch/fs-kit/port/'
-        )) and (
+        if runtime and not test_build and relative.parts[:1] == ('integrations',) and not name.startswith(
+            'integrations/civswitch/fs-kit/port/'
+        ) and (
             name.endswith(('.test.cjs', '.test.lua', '.test.py')) or relative.name == 'test.cjs'
         ):
             continue
@@ -231,7 +231,6 @@ def stage(root, payload, node):
     for folder in RUNTIME_FOLDERS:
         copy_tree(root, folder, payload, runtime=True, test_build=test_build)
     always_omit = {
-        'integrations/mintbrew-native',
         'integrations/mintbrew-stremio', 'integrations/nsp-box',
         'integrations/civ-stremio', 'integrations/kaihen-stremio',
         'integrations/civhomebrew-catalog', 'integrations/sw2nes', 'integrations/jellyfin',
@@ -257,8 +256,6 @@ def stage(root, payload, node):
                     target.unlink()
     required = manifest['requiredPaths'] + (manifest['testRequiredPaths'] if test_build else [])
     for name in required:
-        if name in PREPARED_RUNTIME_PATHS:
-            continue
         if not (payload / name).is_file():
             raise SystemExit('Missing GUI runtime file: ' + name)
     provenance = {

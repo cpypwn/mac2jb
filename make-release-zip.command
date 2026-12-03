@@ -87,12 +87,18 @@ PYTEST
 # Exclude generated runtime data, memory captures, and session logs.
 rm -rf "$TMP/mac2jb/vendor/ns2jb/runs"
 rm -rf "$TMP/mac2jb/vendor/ns2jb/dumps"
-rm -rf "$TMP/mac2jb/vendor/HBLauncher/runs" "$TMP/mac2jb/vendor/HBLauncher/tools" "$TMP/mac2jb/vendor/HBLauncher/dist"
-rm -rf "$TMP/mac2jb/vendor/GPUBrewLauncher/runs" "$TMP/mac2jb/vendor/GPUBrewLauncher/tools" "$TMP/mac2jb/vendor/GPUBrewLauncher/dist"
 for removed in \
     vendor/IZ2S-Platform vendor/IZDOOM vendor/BlitBun \
     vendor/ns2jb-hosts/izmysh-legacy \
-    vendor/MintBrew/apps vendor/MintBrew/sdk vendor/MintBrew/manifest.json \
+    vendor/MintBrew vendor/HBLauncher vendor/GPUBrewLauncher \
+    integrations/mintbrew-native \
+    scripts/gui-native-hblauncher.cjs scripts/gui-custom-homebrew.cjs \
+    scripts/gui-hblauncher.cjs scripts/gui-gpubrewlauncher.cjs \
+    scripts/custom-rpc-package.cjs scripts/check-custom-launcher-bundle.cjs \
+    scripts/check-homebrew-runtime.cjs scripts/prepare-homebrew-runtime.py \
+    packaging/GPUBrewLauncher-provenance.json packaging/GPUBrewLauncher-SHA256SUMS \
+    packaging/HBLauncher-v0.2.0-SHA256SUMS packaging/homebrew-runtime.lock.json \
+    packaging/homebrew packaging/licenses/python-3.13.17 \
     integrations/mintbrew-file-explorer integrations/mintnes \
     scripts/gui-mintbrew.cjs scripts/prepare-mintbrew.cjs \
     integrations/izlauncher-shell integrations/blitbun integrations/vacootube \

@@ -32,13 +32,11 @@ struct SaveKitArchiveEntry: Decodable, Identifiable {
 }
 
 enum HomebrewAppID: Equatable {
-    case nativeHBLauncher, ounceCake, custom, modloader
+    case ounceCake, modloader
 
     var title: String {
         switch self {
-        case .nativeHBLauncher: return "HBLauncher"
         case .ounceCake: return "OunceCake"
-        case .custom: return "Custom homebrew"
         case .modloader: return "Modloader"
         }
     }
@@ -84,8 +82,6 @@ private struct GUIEvent: Decodable {
     let type: String
     let action: String?
     let game: String?
-    let customHomebrewKind: String?
-    let adapter: String?
     let message: String?
     let kind: String?
     let path: String?
@@ -257,13 +253,12 @@ private struct GUIEvent: Decodable {
     @Published private(set) var dumpFolder: URL?
     @Published private(set) var homebrewMessage = ""
     @Published private(set) var homebrewFolder: URL?
-    @Published private(set) var homebrewApp: HomebrewAppID = .custom
+    @Published private(set) var homebrewApp: HomebrewAppID = .ounceCake
     @Published private(set) var modloaderInstallReady = false
     @Published private(set) var homebrewStopPending = false
     var homebrewTitle: String { homebrewApp.title }
     @Published private(set) var pendingHomebrewAction: String?
     private var modloaderUsedMacFolder = false
-    private var pendingCustomConsoleAddress: String?
     @Published private(set) var keyboardStatus = "Connect the Switch to use this Mac keyboard."
     @Published var keyboardText = ""
     @Published var keyboardTextAutoIndent = true
@@ -507,10 +502,6 @@ private struct GUIEvent: Decodable {
         homebrewApp != .modloader && postRun.canStopHomebrew && !homebrewStopPending &&
         hostProcess?.isRunning == true && hostInput != nil
     }
-    var canLaunchNativeHBLauncher: Bool {
-        canLaunchHomebrew && !isAttachedFilesystemFS &&
-        activeHost.supportsNativeHBLauncher && nativeHBLauncherRuntimeAvailable
-    }
     var canLaunchModloader: Bool {
         canLaunchHomebrew && !isAttachedArtemisFS &&
         (isAttachedCivSwitchFS || !isAttachedRPCSession && activeHost.supportsModloader)
@@ -574,16 +565,6 @@ private struct GUIEvent: Decodable {
         hostInput != nil && runFolder != nil
     }
     var canStopSDBrowser: Bool { sdBusy || sdRunning }
-    private var nativeHBLauncherRuntimeAvailable: Bool {
-        guard let root = runtime?.root else { return false }
-        let launcher = root.appendingPathComponent("integrations/mintbrew-native/upstream/launcher/build/report.json")
-        let marker = root.appendingPathComponent("packaging/runtime-homebrew.json")
-        guard FileManager.default.fileExists(atPath: launcher.path),
-              let data = try? Data(contentsOf: marker),
-              let value = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let allowed = value["allowed"] as? [String] else { return false }
-        return allowed.contains("native-hblauncher")
-    }
     var canSelectOunceCakeGame: Bool {
         postRun.canSelectHomebrew && ounceCakeSession.stage == .choosing &&
         ounceCakeSession.games.contains { $0.titleId == selectedOunceCakeGame } && hostProcess?.isRunning == true
@@ -810,10 +791,9 @@ private struct GUIEvent: Decodable {
         sdConsoleAddress = ""; sdBrowserURL = nil; sdFTPURL = ""
         sdBusy = false; sdRunning = false
         sdMessage = "Hold RPC to browse the Switch SD card read-only"
-        homebrewMessage = ""; homebrewFolder = nil; homebrewApp = .custom; pendingHomebrewAction = nil
+        homebrewMessage = ""; homebrewFolder = nil; homebrewApp = .ounceCake; pendingHomebrewAction = nil
         modloaderInstallReady = false; modloaderUsedMacFolder = false
         homebrewStopPending = false
-        pendingCustomConsoleAddress = nil
         ounceCakeSession = OunceCakeSession(); selectedOunceCakeGame = ""
         ounceCakeFTPURL = nil; ounceCakeFTPRequested = false
         startPrefixCompleted = false; keyboardHandoffPending = false; completingStartWithKeyboard = false
@@ -1151,15 +1131,6 @@ private struct GUIEvent: Decodable {
         if let folder = homebrewFolder ?? runFolder { NSWorkspace.shared.open(folder) }
     }
 
-    func launchNativeHBLauncher(sdRomFolder: String) {
-        guard canLaunchNativeHBLauncher,
-              sendHostControl(["action": "launch-native-hblauncher", "sdRomFolder": sdRomFolder]) else { return }
-        homebrewApp = .nativeHBLauncher
-        postRun.launchHomebrew()
-        homebrewMessage = "Starting HBLauncher in the current held session…"
-        presentPostRunState()
-    }
-
     func launchOunceCake(ftp: Bool) {
         guard canLaunchOunceCake, (!isAttachedCivSwitchFS || ftp),
               let address = OunceCakeSession.validConsoleAddress(ounceCakeConsoleAddress) else { return }
@@ -1193,48 +1164,6 @@ private struct GUIEvent: Decodable {
             ? "Reading mods already on the Switch SD card before installing the modloader."
             : "Checking the selected folder before copying mods to the Switch SD card."
         progressLabel = homebrewMessage
-    }
-
-
-    func launchCustomHomebrew(folder: URL) {
-        guard canLaunchHomebrew else { return }
-        var control: [String: Any] = ["action": "launch-custom-homebrew",
-                                      "customHomebrewPath": folder.standardizedFileURL.path]
-        let address = OunceCakeSession.validConsoleAddress(ounceCakeConsoleAddress)
-        if let address {
-            control["consoleAddress"] = address
-        }
-        guard sendHostControl(control) else { return }
-        pendingCustomConsoleAddress = address
-        pendingHomebrewAction = "launch-custom-homebrew"
-        homebrewApp = .custom
-        homebrewMessage = "Checking the selected homebrew folder…"
-        status = "Checking custom homebrew"
-        detail = "Validating the selected package before starting it through the held RPC session."
-    }
-
-    func openNativeAppsFolder() {
-        guard let runtime else { return }
-        let folder = runtime.root.appendingPathComponent("integrations/mintbrew-native/upstream/apps", isDirectory: true)
-        guard FileManager.default.fileExists(atPath: folder.path) else {
-            detail = "The native app folder is unavailable in this session."
-            return
-        }
-        if !NSWorkspace.shared.open(folder) { detail = "Could not open the native app folder in Finder." }
-    }
-
-    func openNativeROMsFolder() {
-        let manager = FileManager.default
-        guard let support = try? manager.url(for: .applicationSupportDirectory, in: .userDomainMask,
-                                             appropriateFor: nil, create: true) else {
-            detail = "The MintNES ROM folder is unavailable on this Mac."
-            return
-        }
-        let folder = support.appendingPathComponent("mac2jb/MintNES/roms", isDirectory: true)
-        do { try manager.createDirectory(at: folder, withIntermediateDirectories: true,
-                                         attributes: [.posixPermissions: 0o700]) }
-        catch { detail = "Could not create the MintNES ROM folder on this Mac."; return }
-        if !NSWorkspace.shared.open(folder) { detail = "Could not open the MintNES ROM folder in Finder." }
     }
 
     func refreshExploitLogs() {
@@ -2114,33 +2043,6 @@ private struct GUIEvent: Decodable {
             if let folder = sessionURL(event.path) { homebrewFolder = folder }
             homebrewMessage = event.message ?? "The modloader install failed. Restart the Switch before another attempt."
             presentPostRunState()
-        case "homebrew-accepted":
-            guard role == "host", let action = event.action, action == pendingHomebrewAction else { return }
-            if action == "launch-custom-homebrew" {
-                if event.customHomebrewKind == "native-app" { homebrewApp = .nativeHBLauncher }
-            }
-            let customOunceCake = action == "launch-custom-homebrew" &&
-                event.customHomebrewKind == "rpc-app" && event.adapter == "ouncecake"
-            var compatibleSession: OunceCakeSession?
-            if customOunceCake {
-                var session = OunceCakeSession()
-                guard let address = pendingCustomConsoleAddress, session.begin(consoleAddress: address) else {
-                    pendingHomebrewAction = nil
-                    pendingCustomConsoleAddress = nil
-                    fail("Enter your Switch IP address before starting this OunceCake-compatible package.")
-                    return
-                }
-                compatibleSession = session
-            }
-            guard postRun.launchHomebrew() else { return }
-            pendingHomebrewAction = nil
-            pendingCustomConsoleAddress = nil
-            if let session = compatibleSession {
-                ounceCakeSession = session
-                selectedOunceCakeGame = ""
-            }
-            homebrewMessage = event.message ?? "Opening the selected app in the console launcher…"
-            presentPostRunState()
         case "homebrew-stopping":
             guard role == "host", homebrewStopPending, postRun.canStopHomebrew else { return }
             homebrewMessage = event.message ?? "Stopping \(homebrewTitle) and checking RPC…"
@@ -2252,14 +2154,10 @@ private struct GUIEvent: Decodable {
             }
             if role == "host", let action = event.action, action == pendingHomebrewAction {
                 pendingHomebrewAction = nil
-                pendingCustomConsoleAddress = nil
-                homebrewMessage = event.message ?? (action == "modloader-install"
-                    ? modloaderUsedMacFolder ? "The selected mods folder is invalid. Choose another folder." : "The Switch SD card mods could not be read."
-                    : "The selected app folder is invalid. Choose another folder.")
+                homebrewMessage = event.message ?? (modloaderUsedMacFolder
+                    ? "The selected mods folder is invalid. Choose another folder." : "The Switch SD card mods could not be read.")
                 presentPostRunState()
-                status = action == "modloader-install"
-                    ? modloaderUsedMacFolder ? "Choose another mod folder" : "Check the Switch SD card"
-                    : "Choose another app folder"
+                status = modloaderUsedMacFolder ? "Choose another mod folder" : "Check the Switch SD card"
                 detail = homebrewMessage
                 return
             }
@@ -2279,7 +2177,6 @@ private struct GUIEvent: Decodable {
         case "rpc-finishing":
             guard role == "host", postRun.receive(event.type) else { return }
             pendingHomebrewAction = nil
-            pendingCustomConsoleAddress = nil
                 hostIsExploiting = false
             presentPostRunState()
         case "rpc-status-started", "rpc-status":

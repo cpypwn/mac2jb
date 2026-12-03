@@ -90,29 +90,6 @@ function fixture(t, options = {}) {
       options.releaseMarkers?.(run, proof, ouncecakeMode);
     },
     validateModloaderFolder: options.validateModloaderFolder || (() => true),
-    preflightCustomApp: async (selectedRoot, folder) => {
-      calls.push(['preflight', selectedRoot, folder]);
-      if (options.customPreflightGate) await options.customPreflightGate;
-      if (folder.includes('missing')) throw Error('Missing or incompatible app.json');
-      if (folder.includes('Soulja'))
-        return {kind:'launcher',app:{name:'SouljaLauncher 2'},
-          launcherFolder:root+'/runs/staged/souljalauncher',
-          cleanup:async()=>{calls.push(['preflight-cleanup']);}};
-      if (folder.includes('OunceFork'))
-        return {kind:'rpc-app',adapter:'ouncecake',app:{name:'OunceCake fork'},
-          packageFolder:root+'/runs/staged/ouncecake-fork',
-          cleanup:async()=>{calls.push(['preflight-cleanup']);}};
-      if (folder.includes('NativeTool'))
-        return {kind:'rpc-app',adapter:'script',app:{name:'Native tool'},
-          packageFolder:root+'/runs/staged/native-tool',
-          cleanup:async()=>{calls.push(['preflight-cleanup']);}};
-      if (folder.includes('ABI3App'))
-        return {kind:'native-app',app:{name:'ABI 3 app'},
-          packageFolder:root+'/runs/staged/abi3-app',
-          cleanup:async()=>{calls.push(['preflight-cleanup']);}};
-      return {app: {name: 'My GPU App'}, appFolder: root + '/runs/staged/my-gpu-app',
-        cleanup: async () => {calls.push(['preflight-cleanup']);}};
-    },
     prepare: async (receivedRoot, connection, preparation) => {
       calls.push(['prepare', receivedRoot, connection]);
       await options.prepare?.(preparation.signal); return context;
@@ -137,13 +114,20 @@ function fixture(t, options = {}) {
     return events.filter(event => event.type === type).at(-1);
   }
   async function attach() {send({action: 'attach', connection: {kind: 'local', runDirectory: directory}}); return wait('rpc-attached');}
+  async function ouncecake(count = 1) {
+    send({action: 'launch-ouncecake', consoleAddress: '192.0.2.9'}); await wait('homebrew-started', count);
+    const child = children.at(-1); child.event({type: 'catalog', games: [game]}); await wait('homebrew-catalog', count);
+    send({action: 'select-ouncecake-game', titleId: game.titleId}); await until(() => child.input.includes('select-game'));
+    child.event({type: 'running', host: '192.0.2.9', port: 2121, httpURL: 'http://192.0.2.9:2121/'});
+    return wait('homebrew-running', count);
+  }
   t.after(async () => {
     if (!finished) {send({action: 'finish'}); for (const child of children) child.close();}
     await Promise.race([done, new Promise(resolve => setTimeout(resolve, 500))]);
     clearInterval(keepAlive);
     input.destroy(); output.destroy();
   });
-  return {input, output, signals, events, calls, children, state, context, done, send, wait, attach};
+  return {input, output, signals, events, calls, children, state, context, done, send, wait, attach, ouncecake};
 }
 
 test('local attachment is announced only after prepare and live verification', async t => {
@@ -151,7 +135,7 @@ test('local attachment is announced only after prepare and live verification', a
   session.send({action: 'attach', connection: {kind: 'local', runDirectory: directory}});
   await until(() => session.state.checks === 1);
   assert.equal(session.events.some(event => event.type === 'rpc-attached'), false);
-  session.send({action: 'launch-native-hblauncher'}); await session.wait('action-rejected');
+  session.send({action: 'launch-ouncecake', consoleAddress: '192.0.2.9'}); await session.wait('action-rejected');
   proof.resolve(); const attached = await session.wait('rpc-attached');
   assert.equal(attached.path, directory); assert.equal(attached.sourceSession, 'switch2-held');
   assert.equal(attached.profileId, 'kurumuz');
@@ -245,44 +229,6 @@ test('other attached RPC profiles cannot install the CivSwitch modloader', async
   assert.equal(session.calls.some(row=>row[0]==='claim'||row[0]==='spawn'),false);
   session.send({action:'finish'}); assert.equal(await session.done,0);
 });
-test('CivSwitch FS rejects SmileBASIC launchers before claiming and keeps SaveKit available', async t => {
-  const session=fixture(t,{profileId:'civswitch-fs'}); await session.attach();
-  for(const [index,action] of ['launch-native-hblauncher'].entries()){
-    session.send({action});
-    const rejected=await session.wait('action-rejected',index+1);
-    assert.equal(rejected.action,action);
-    assert.match(rejected.message,/SmileBASIC held RPC session/);
-  }
-  assert.equal(session.calls.some(row=>row[0]==='claim'||row[0]==='spawn'),false);
-  session.send({action:'start-savekit'}); await session.wait('savekit-selected');
-  assert.deepEqual(session.calls.filter(row=>row[0]==='claim'),[['claim','savekit']]);
-  session.send({action:'finish-savekit'}); await session.wait('savekit-done');
-  session.send({action:'finish'}); assert.equal(await session.done,0);
-});
-test('CivSwitch FS rejects incompatible custom apps before claiming and accepts an OunceCake RPC package', async t => {
-  const session=fixture(t,{profileId:'civswitch-fs',childStart:child=>child.event({type:'started'})}); await session.attach();
-  for(const [index,folder] of ['/Users/test/GPUApp','/Users/test/Soulja',
-    '/Users/test/ABI3App','/Users/test/NativeTool'].entries()){
-    session.send({action:'launch-custom-homebrew',customHomebrewPath:folder});
-    const rejected=await session.wait('action-rejected',index+1);
-    assert.equal(rejected.action,'launch-custom-homebrew');
-    assert.match(rejected.message,/SmileBASIC held RPC session/);
-    await until(()=>session.calls.filter(row=>row[0]==='preflight-cleanup').length===index+1);
-  }
-  assert.equal(session.calls.some(row=>row[0]==='claim'||row[0]==='spawn'),false);
-  session.send({action:'launch-custom-homebrew',customHomebrewPath:'/Users/test/OunceFork',
-    consoleAddress:'192.0.2.9'});
-  assert.equal((await session.wait('homebrew-accepted')).adapter,'ouncecake');
-  await session.wait('homebrew-started');
-  assert.deepEqual(session.calls.filter(row=>row[0]==='claim'),[['claim','custom-homebrew']]);
-  const child=session.children[0];
-  child.event({type:'catalog',games:[game]}); await session.wait('homebrew-catalog');
-  session.send({action:'select-ouncecake-game',titleId:game.titleId});
-  await until(()=>child.input.includes('select-game'));
-  child.event({type:'running',host:'192.0.2.9',port:2121,httpURL:'http://192.0.2.9:2121/'});
-  await session.wait('homebrew-running');
-  session.send({action:'finish'}); assert.equal(await session.done,0);
-});
 test('CivSwitch FS SaveKit read failure preserves the SaveKit event type and permits another action', async t => {
   const session = fixture(t, {profileId:'civswitch-fs', savekitToolExitCode:1,
     savekitToolEvents:[{type:'failed', safeToContinue:true, message:'No save exists'}]});
@@ -327,12 +273,13 @@ test('packaged attachment rejects unavailable launcher before claiming RPC', asy
   const runtime=fs.mkdtempSync(path.join(os.tmpdir(),'mac2jb-attached-apps-'));
   t.after(()=>fs.rmSync(runtime,{recursive:true,force:true}));
   fs.mkdirSync(path.join(runtime,'packaging'));
-  fs.writeFileSync(path.join(runtime,'packaging/runtime-homebrew.json'),JSON.stringify({allowed:['native-hblauncher']}));
+  fs.writeFileSync(path.join(runtime,'packaging/runtime-homebrew.json'),JSON.stringify({allowed:[]}));
   const session=fixture(t,{root:runtime});await session.attach();
   session.send({action:'launch-ouncecake',consoleAddress:'192.0.2.9'});
   assert.match((await session.wait('action-rejected')).message,/unavailable in this build/);
   assert.equal(session.calls.some(row=>row[0]==='claim'),false);
-  session.send({action:'launch-native-hblauncher'});await session.wait('homebrew-running');
+  fs.writeFileSync(path.join(runtime,'packaging/runtime-homebrew.json'),JSON.stringify({allowed:['ouncecake']}));
+  await session.ouncecake();
   session.send({action:'finish'});assert.equal(await session.done,0);
 });
 test('attached held RPC dumps system code and releases its claim before launching homebrew', async t => {
@@ -344,18 +291,18 @@ test('attached held RPC dumps system code and releases its claim before launchin
   await session.wait('dump-complete');
   assert.deepEqual(session.calls.filter(row => row[0] === 'claim'), [['claim','system-code-dump']]);
   assert.equal(session.calls.filter(row => row[0] === 'release').length, 1);
-  session.send({action:'launch-native-hblauncher'}); await session.wait('homebrew-running');
+  await session.ouncecake();
   session.send({action:'finish'}); assert.equal(await session.done, 0);
 });
-test('attached held RPC waits for HBLauncher shutdown before a system-code dump', async t => {
+test('attached held RPC waits for OunceCake shutdown before a system-code dump', async t => {
   const session = fixture(t); await session.attach();
-  session.send({action:'launch-native-hblauncher'}); await session.wait('homebrew-running');
+  await session.ouncecake();
   session.send({action:'dump-system-code'}); await session.wait('homebrew-stopped');
   await session.wait('dump-complete');
   const stop = session.calls.findIndex(row => row[0] === 'signal' && row[1] === 'SIGTERM');
   const dump = session.calls.findIndex(row => row[0] === 'spawn' && row[2][0].endsWith('gui-dump.cjs'));
   assert.ok(stop >= 0 && dump > stop);
-  assert.deepEqual(session.calls.filter(row => row[0] === 'claim'), [['claim','native-hblauncher'],['claim','system-code-dump']]);
+  assert.deepEqual(session.calls.filter(row => row[0] === 'claim'), [['claim','ouncecake'],['claim','system-code-dump']]);
   assert.equal(session.calls.filter(row => row[0] === 'release').length, 2);
   session.send({action:'finish'}); assert.equal(await session.done, 0);
 });
@@ -363,22 +310,22 @@ test('attached stop button releases a clean launcher and accepts another app', a
   const session = fixture(t); await session.attach();
   session.send({action:'stop-homebrew'});
   assert.equal((await session.wait('action-rejected')).action, 'stop-homebrew');
-  session.send({action:'launch-native-hblauncher'}); await session.wait('homebrew-running');
-  session.send({action:'launch-native-hblauncher'});
+  await session.ouncecake();
+  session.send({action:'launch-ouncecake',consoleAddress:'192.0.2.9'});
   assert.match((await session.wait('action-rejected',2)).message,/one homebrew launch attempt/i);
   session.send({action:'stop-homebrew'});
   await session.wait('homebrew-stopping');
   await session.wait('homebrew-ready');
   assert.equal(session.calls.filter(row => row[0] === 'release').length, 1);
   assert.equal(session.calls.filter(row => row[0] === 'release-markers').length, 1);
-  session.send({action:'launch-custom-homebrew',customHomebrewPath:'/Users/test/My App'}); await session.wait('homebrew-running',2);
-  assert.deepEqual(session.calls.filter(row=>row[0]==='claim'),[['claim','native-hblauncher'],['claim','custom-homebrew']]);
+  await session.ouncecake(2);
+  assert.deepEqual(session.calls.filter(row=>row[0]==='claim'),[['claim','ouncecake'],['claim','ouncecake']]);
   session.send({action:'finish'}); assert.equal(await session.done, 0);
 });
 test('detaching during a delayed claim releases it before closing the attachment', async t => {
   const claim = deferred(), session = fixture(t, {claim: () => claim.promise});
   await session.attach();
-  session.send({action:'launch-native-hblauncher'});
+  session.send({action:'launch-ouncecake',consoleAddress:'192.0.2.9'});
   await until(() => session.calls.some(row => row[0] === 'claim'));
   session.send({action:'finish'});
   claim.resolve();
@@ -392,7 +339,7 @@ test('attached stop without cleanup proof keeps the source claimed', async t => 
     child.event({type:'stopped'}); child.close();
   })});
   await session.attach();
-  session.send({action:'launch-native-hblauncher'}); await session.wait('homebrew-running');
+  await session.ouncecake();
   session.send({action:'stop-homebrew'}); await session.wait('homebrew-stopping');
   await session.wait('cleanup-blocked');
   assert.equal(session.events.some(event => event.type === 'homebrew-ready'), false);
@@ -400,11 +347,11 @@ test('attached stop without cleanup proof keeps the source claimed', async t => 
   session.send({action:'finish'});
   assert.notEqual(await session.done, 0);
 });
-test('attached held RPC never starts a dump if HBLauncher cleanup fails', async t => {
+test('attached held RPC never starts a dump if OunceCake cleanup fails', async t => {
   const session = fixture(t, {stopChild:child => setImmediate(() => {
     child.event({type:'failed', message:'native cleanup failed', cleanupBlocked:true}); child.close(1);
   })});
-  await session.attach(); session.send({action:'launch-native-hblauncher'}); await session.wait('homebrew-running');
+  await session.attach(); await session.ouncecake();
   session.send({action:'dump-system-code'}); await session.wait('cleanup-blocked');
   assert.equal(session.calls.some(row => row[0] === 'spawn' && row[2][0].endsWith('gui-dump.cjs')), false);
   assert.notEqual(await session.done, 0);
@@ -422,7 +369,7 @@ test('attached dump failure retains its native claim and original host', async t
 test('invalid and nonlocal controls cannot prepare or claim a source', async t => {
   const session = fixture(t);
   for (const value of ['{', 'null', '[]', {action: 'attach', connection: {kind: 'ssh'}}, {action: 'attach'},
-    {action: 'host'}, {action: 'launch-native-hblauncher'}]) session.send(value);
+    {action: 'host'}, {action: 'launch-ouncecake', consoleAddress: '192.0.2.9'}]) session.send(value);
   await session.wait('action-rejected', 7);
   assert.deepEqual(session.calls, []); assert.equal(session.children.length, 0);
   await session.attach(); session.send({action: 'attach', connection: {kind: 'local', runDirectory: '/elsewhere'}});
@@ -443,168 +390,47 @@ test('launch configurations reject unsupported input before reserving a native a
     {action: 'launch-stremio'},
     {action: 'launch-ouncecake', consoleAddress: 'host.example'},
     {action: 'launch-ouncecake', consoleAddress: '192.0.2.9', mode:'bad'},
-    {action: 'launch-custom-homebrew'},
-    {action: 'launch-custom-homebrew', customHomebrewPath: 'relative/app'},
-    {action: 'launch-custom-homebrew', customHomebrewPath: '/tmp/app\nother'}
+    {action: 'launch-native-hblauncher'},
+    {action: 'launch-custom-homebrew'}
   ];
   for (const command of bad) session.send(command);
   await session.wait('action-rejected', bad.length);
   assert.equal(session.calls.some(row => row[0] === 'claim'), false);
-  session.send({action: 'launch-native-hblauncher'}); await session.wait('homebrew-running');
+  await session.ouncecake();
   assert.equal(session.children.length, 1);
 });
-test('invalid custom app package can be corrected before claiming the attached run', async t => {
-  const session = fixture(t); await session.attach();
-  const checksBefore = session.calls.filter(row => row[0] === 'verify').length;
-  session.send({action: 'launch-custom-homebrew', customHomebrewPath: '/Users/test/missing-app'});
-  const rejected = await session.wait('action-rejected');
-  assert.equal(rejected.action, 'launch-custom-homebrew');
-  assert.match(rejected.message, /incompatible app.json/);
-  assert.equal(session.calls.filter(row => row[0] === 'claim').length, 0);
-  assert.equal(session.calls.filter(row => row[0] === 'verify').length, checksBefore);
-  assert.equal(session.children.length, 0);
-  session.send({action: 'launch-custom-homebrew', customHomebrewPath: '/Users/test/My App'});
-  assert.equal((await session.wait('homebrew-accepted')).action, 'launch-custom-homebrew');
-  await session.wait('homebrew-running');
-  assert.deepEqual(session.calls.filter(row => row[0] === 'claim'), [['claim', 'custom-homebrew']]);
-  session.send({action: 'finish'}); assert.equal(await session.done, 0);
-  assert.equal(session.calls.filter(row => row[0] === 'preflight-cleanup').length, 1);
-});
-test('attached custom launcher keeps the same held RPC and selects its staged bundle',async t=>{
-  const session=fixture(t);await session.attach();
-  session.send({action:'launch-custom-homebrew',customHomebrewPath:'/Users/test/Soulja Launcher'});
-  await session.wait('homebrew-running');
-  assert.deepEqual(session.calls.filter(row=>row[0]==='claim'),[['claim','custom-homebrew']]);
-  assert.deepEqual(session.calls.find(row=>row[0]==='spawn')[2].slice(2),
-    ['--launcher-folder',root+'/runs/staged/souljalauncher']);
-  session.send({action:'finish'});assert.equal(await session.done,0);
-  assert.equal(session.calls.filter(row=>row[0]==='preflight-cleanup').length,1);
-});
-for(const [folder,kind,claim,helper,argument] of [
-  ['/Users/test/ABI3App','native-app','native-hblauncher','gui-native-hblauncher.cjs','--app-folder']
-])test('attached custom '+kind+' claims its matching runtime',async t=>{
-  const session=fixture(t);await session.attach();
-  session.send({action:'launch-custom-homebrew',customHomebrewPath:folder});
-  const accepted=await session.wait('homebrew-accepted');
-  assert.equal(accepted.customHomebrewKind,kind);
-  if(kind==='native-app')assert.match(accepted.message,/Select it in HBLauncher/);
-  await session.wait('homebrew-running');
-  assert.deepEqual(session.calls.filter(row=>row[0]==='claim'),[['claim',claim]]);
-  const args=session.calls.find(row=>row[0]==='spawn')[2];
-  assert.equal(args[0],root+'/scripts/'+helper);
-  assert.equal(args.includes(argument),true);
-  assert.equal(args.at(-1),root+'/runs/staged/abi3-app');
-  session.send({action:'launch-native-hblauncher'});await session.wait('action-rejected');
-  session.send({action:'finish'});assert.equal(await session.done,0);
-  assert.equal(session.calls.filter(row=>row[0]==='preflight-cleanup').length,1);
-});
-test('attached custom native app rejects a non-Kurumuz host before claiming',async t=>{
-  const session=fixture(t,{profileId:'bermthesequel'});await session.attach();
-  session.send({action:'launch-custom-homebrew',customHomebrewPath:'/Users/test/ABI3App'});
-  assert.match((await session.wait('action-rejected')).message,/supported held RPC/);
-  assert.equal(session.calls.some(row=>row[0]==='claim'),false);
-  assert.equal(session.calls.filter(row=>row[0]==='preflight-cleanup').length,1);
-  session.send({action:'launch-custom-homebrew',customHomebrewPath:'/Users/test/My App'});await session.wait('homebrew-running');
-  session.send({action:'finish'});assert.equal(await session.done,0);
-});
-test('attached direct OunceCake fork uses the catalog and selected WebDAV endpoint',async t=>{
-  const session=fixture(t,{childStart:child=>child.event({type:'started'})});await session.attach();
-  session.send({action:'launch-custom-homebrew',customHomebrewPath:'/Users/test/OunceFork'});
-  const rejected=await session.wait('action-rejected');
-  assert.equal(rejected.action,'launch-custom-homebrew');
-  assert.match(rejected.message,/IPv4|address/i);
-  assert.equal(session.calls.filter(row=>row[0]==='claim').length,0);
-  session.send({action:'launch-custom-homebrew',customHomebrewPath:'/Users/test/OunceFork',consoleAddress:'192.0.2.9'});
-  const accepted=await session.wait('homebrew-accepted');
-  assert.equal(accepted.customHomebrewKind,'rpc-app');
-  assert.equal(accepted.adapter,'ouncecake');
-  await session.wait('homebrew-started');
-  assert.deepEqual(session.calls.find(row=>row[0]==='spawn')[2].slice(2),
-    ['--rpc-folder',root+'/runs/staged/ouncecake-fork']);
-  const child=session.children[0];
-  assert.equal(JSON.parse(child.input.split('\n')[0]).consoleAddress,'192.0.2.9');
-  child.event({type:'catalog',games:[game]});
-  assert.deepEqual((await session.wait('homebrew-catalog')).games,[game]);
-  session.send({action:'select-ouncecake-game',titleId:game.titleId});
-  await until(()=>child.input.includes('select-game'));
-  assert.deepEqual(JSON.parse(child.input.split('\n')[1]),{action:'select-game',titleId:game.titleId});
-  child.event({type:'running',host:'192.0.2.9',port:2121,httpURL:'http://192.0.2.9:2121/'});
-  assert.equal((await session.wait('homebrew-running')).httpURL,'http://192.0.2.9:2121/');
-  session.send({action:'finish'});assert.equal(await session.done,0);
-});
-test('attached OunceCake fork cannot claim a different WebDAV endpoint',async t=>{
-  const session=fixture(t,{childStart:child=>child.event({type:'started'})});await session.attach();
-  session.send({action:'launch-custom-homebrew',customHomebrewPath:'/Users/test/OunceFork',consoleAddress:'192.0.2.9'});
-  await session.wait('homebrew-started');
-  const child=session.children[0];child.event({type:'catalog',games:[game]});
-  await session.wait('homebrew-catalog');
-  session.send({action:'select-ouncecake-game',titleId:game.titleId});
-  await until(()=>child.input.split('\n').filter(Boolean).length===2);
-  child.event({type:'running',host:'192.0.2.10',port:2121,httpURL:'http://192.0.2.10:2121/'});
-  await session.wait('homebrew-stopped');
-  assert.equal(session.events.some(row=>row.type==='homebrew-running'),false);
-  session.send({action:'finish'});assert.equal(await session.done,1);
-});
-test('attached manifest RPC app uses the staged adapter and retains one attempt',async t=>{
-  const session=fixture(t);await session.attach();
-  session.send({action:'launch-custom-homebrew',customHomebrewPath:'/Users/test/NativeTool'});
-  const accepted=await session.wait('homebrew-accepted');
-  assert.equal(accepted.customHomebrewKind,'rpc-app');
-  assert.equal(accepted.adapter,'script');
-  await session.wait('homebrew-running');
-  assert.deepEqual(session.calls.find(row=>row[0]==='spawn')[2].slice(2),
-    ['--rpc-folder',root+'/runs/staged/native-tool']);
-  session.send({action:'launch-native-hblauncher'});await session.wait('action-rejected');
-  session.send({action:'finish'});assert.equal(await session.done,0);
-});
-test('pre-transfer custom preparation failure leaves attached RPC ready for another app',async t=>{
+test('pre-transfer OunceCake preparation failure leaves attached RPC ready for another app',async t=>{
   let first=true;
   const session=fixture(t,{childStart:child=>{
-    child.event({type:'started'});
-    if(first){first=false;child.event({type:'failed',retrySafe:true,message:'Local launcher dependency is missing. RPC remains open.'});child.close(1);}
-    else child.event({type:'running'});
+    if(first){first=false;child.event({type:'failed',retrySafe:true,message:'Local dependency is missing. RPC remains open.'});child.close(1);}
+    else child.event({type:'started'});
   }});
   await session.attach();
-  session.send({action:'launch-custom-homebrew',customHomebrewPath:'/Users/test/Soulja Launcher'});
+  session.send({action:'launch-ouncecake',consoleAddress:'192.0.2.9'});
   const failure=await session.wait('homebrew-failed');
   assert.equal(failure.retrySafe,true);
   assert.deepEqual(session.calls.filter(row=>row[0]==='release'),[['release']]);
-  session.send({action:'launch-native-hblauncher'});
-  await session.wait('homebrew-running');
-  assert.deepEqual(session.calls.filter(row=>row[0]==='claim'),[['claim','custom-homebrew'],['claim','native-hblauncher']]);
+  await session.ouncecake();
+  assert.deepEqual(session.calls.filter(row=>row[0]==='claim'),[['claim','ouncecake'],['claim','ouncecake']]);
   session.send({action:'finish'});assert.equal(await session.done,0);
 });
-test('failed custom preparation without transfer proof still reserves the held session',async t=>{
+test('failed OunceCake preparation without transfer proof still reserves the held session',async t=>{
   const session=fixture(t,{childStart:child=>{
     child.event({type:'started'});
     child.event({type:'failed',message:'Native preparation failed.'});child.close(1);
   }});
   await session.attach();
-  session.send({action:'launch-custom-homebrew',customHomebrewPath:'/Users/test/Soulja Launcher'});
+  session.send({action:'launch-ouncecake',consoleAddress:'192.0.2.9'});
   const failure=await session.wait('homebrew-failed');
   assert.notEqual(failure.retrySafe,true);
-  session.send({action:'launch-native-hblauncher'});await session.wait('action-rejected');
+  session.send({action:'launch-ouncecake',consoleAddress:'192.0.2.9'});await session.wait('action-rejected');
   assert.equal(session.calls.filter(row=>row[0]==='release').length,0);
 });
-test('detaching during custom package validation cleans staging without claiming the source', async t => {
-  const gate = deferred(), session = fixture(t, {customPreflightGate: gate.promise});
-  await session.attach();
-  session.send({action: 'launch-custom-homebrew', customHomebrewPath: '/Users/test/My App'});
-  await until(() => session.calls.some(row => row[0] === 'preflight'));
-  session.send({action: 'finish'});
-  gate.resolve();
-  assert.equal(await session.done, 0);
-  assert.equal(session.calls.filter(row => row[0] === 'claim').length, 0);
-  assert.equal(session.calls.filter(row => row[0] === 'spawn').length, 0);
-  assert.equal(session.calls.filter(row => row[0] === 'preflight-cleanup').length, 1);
-});
 for (const [action, application, name] of [
-  ['launch-native-hblauncher', 'native-hblauncher', 'gui-native-hblauncher.cjs'],
-  ['launch-custom-homebrew', 'custom-homebrew', 'gui-custom-homebrew.cjs'],
   ['launch-ouncecake', 'ouncecake', 'gui-ouncecake.cjs']
 ]) test(application + ' claims the original run once before the correct local helper starts', async t => {
   const session = fixture(t); await session.attach();
-  const command = {action, consoleAddress: '192.0.2.9', customHomebrewPath: '/Users/test/My App'};
+  const command = {action, consoleAddress: '192.0.2.9'};
   session.send(command); session.send(command); await session.wait('action-rejected'); await session.wait('homebrew-started');
   assert.deepEqual(session.calls.filter(row => row[0] === 'claim'), [['claim', application]]);
   const call = session.calls.find(row => row[0] === 'spawn');
@@ -612,51 +438,30 @@ for (const [action, application, name] of [
   assert.equal(call[1], process.execPath); assert.equal(call[2][0], root + '/scripts/' + name); assert.equal(call[2][1], directory);
   assert.equal(call[3].env.MAC2JB_ATTACHED_RUN_MANIFEST, session.context.manifestPath);
   assert.equal(call[3].detached, true); assert.equal(call[3].cwd, root);
-  if (application === 'native-hblauncher') assert.deepEqual(call[2].slice(2), ['--sd-rom-folder', '/sd/roms/nes']);
-  if (application === 'custom-homebrew') assert.deepEqual(call[2].slice(2), ['--app-folder', root + '/runs/staged/my-gpu-app']);
-  if (application === 'ouncecake') assert.deepEqual(JSON.parse(session.children[0].input), {consoleAddress: '192.0.2.9', port: 2121});
+  assert.deepEqual(JSON.parse(session.children[0].input), {consoleAddress: '192.0.2.9', port: 2121});
   session.send({action: 'finish'}); assert.equal(await session.done, 0);
   assert.deepEqual(session.children[0].signals, [['SIGTERM', false]]);
   assert.ok(session.events.findIndex(row => row.type === 'homebrew-stopped') < session.events.findIndex(row => row.type === 'rpc-detached'));
 });
-test('native SD ROM path is checked before claiming the held RPC session', async t => {
-  const session = fixture(t); await session.attach();
-  session.send({action: 'launch-native-hblauncher', sdRomFolder: '/sd/../user'});
-  assert.match((await session.wait('action-rejected')).message, /SD ROM folder/i);
-  assert.equal(session.calls.some(row => row[0] === 'claim'), false);
-  session.send({action: 'launch-native-hblauncher', sdRomFolder: '/sd/games/nes'});
-  await session.wait('homebrew-started');
-  assert.deepEqual(session.calls.find(row => row[0] === 'spawn')[2].slice(2),
-    ['--sd-rom-folder', '/sd/games/nes']);
-  session.send({action: 'finish'}); assert.equal(await session.done, 0);
-});
-test('direct native HBLauncher rejects unsupported host without consuming held RPC', async t => {
-  const session = fixture(t, {profileId: 'BermTheSequel'}); await session.attach();
-  session.send({action: 'launch-native-hblauncher'});
-  assert.match((await session.wait('action-rejected')).message, /supported held RPC/);
-  assert.equal(session.calls.some(row => row[0] === 'claim'), false);
-  session.send({action: 'launch-custom-homebrew', customHomebrewPath: '/Users/test/My App'}); await session.wait('homebrew-running');
-  session.send({action: 'finish'}); assert.equal(await session.done, 0);
-});
 test('atomic source claim failure never spawns and cannot be retried', async t => {
   const session = fixture(t, {claim: async () => {throw Error('already claimed');}}); await session.attach();
-  session.send({action: 'launch-native-hblauncher'}); await session.wait('homebrew-failed');
-  session.send({action: 'launch-native-hblauncher'}); await session.wait('action-rejected');
+  session.send({action: 'launch-ouncecake', consoleAddress: '192.0.2.9'}); await session.wait('homebrew-failed');
+  session.send({action: 'launch-ouncecake', consoleAddress: '192.0.2.9'}); await session.wait('action-rejected');
   assert.equal(session.children.length, 0); assert.equal(session.calls.filter(row => row[0] === 'claim').length, 1);
   session.send({action: 'finish'}); assert.equal(await session.done, 1);
 });
 test('finish during a pending source claim prevents helper spawn', async t => {
   const claim = deferred(), session = fixture(t, {claim: () => claim.promise}); await session.attach();
-  session.send({action: 'launch-native-hblauncher'}); await until(() => session.calls.some(row => row[0] === 'claim'));
+  session.send({action: 'launch-ouncecake', consoleAddress: '192.0.2.9'}); await until(() => session.calls.some(row => row[0] === 'claim'));
   session.send({action: 'finish'}); await session.wait('rpc-finishing'); claim.resolve();
   assert.equal(await session.done, 0); assert.equal(session.children.length, 0); assert.equal(session.state.closed, true);
 });
 test('source monitoring never races installation of the atomic claim marker', async t => {
   const claim = deferred(), session = fixture(t, {pollMs: 5, claim: () => claim.promise}); await session.attach();
-  session.send({action: 'launch-native-hblauncher'}); await until(() => session.calls.some(row => row[0] === 'claim'));
+  session.send({action: 'launch-ouncecake', consoleAddress: '192.0.2.9'}); await until(() => session.calls.some(row => row[0] === 'claim'));
   const checks = session.state.checks; await new Promise(resolve => setTimeout(resolve, 20));
   assert.equal(session.state.checks, checks); assert.equal(session.children.length, 0);
-  claim.resolve(); await session.wait('homebrew-running');
+  claim.resolve(); await session.wait('homebrew-started');
   await until(() => session.state.checks > checks);
   session.send({action: 'finish'}); assert.equal(await session.done, 0);
 });
@@ -690,7 +495,7 @@ test('finish aborts a monitor only after the owned app has finished native clean
   const session = fixture(t, {pollMs: 5, verify: state => state.checks >= 3 ? probe.promise : undefined,
     abortVerification: () => probe.reject(Object.assign(Error('probe aborted'), {name: 'AbortError'})),
     stopChild: child => stopped.promise.then(() => {child.event({type: 'stopped'}); child.close();})});
-  await session.attach(); session.send({action: 'launch-native-hblauncher'}); await session.wait('homebrew-running');
+  await session.attach(); await session.ouncecake();
   await until(() => session.state.checks >= 3); session.send({action: 'finish'});
   await until(() => session.children[0].signals.length === 1);
   assert.equal(session.calls.some(row => row[0] === 'abort-verification'), false);
@@ -703,7 +508,7 @@ for (const stop of ['EOF', 'SIGTERM', 'SIGINT']) test(stop + ' drains only the o
     child.stdout.write('MAC2JB_HOMEBREW {"type":"sto');
     stopped.promise.then(() => {child.stdout.write('pped"}\n'); child.close();});
   }});
-  await session.attach(); session.send({action: 'launch-native-hblauncher'}); await session.wait('homebrew-running');
+  await session.attach(); await session.ouncecake();
   if (stop === 'EOF') session.input.end(); else session.signals.emit(stop);
   await until(() => session.children[0].signals.length === 1);
   assert.equal(session.state.closed, false); assert.equal(session.events.some(row => row.type === 'rpc-detached'), false);
@@ -712,7 +517,7 @@ for (const stop of ['EOF', 'SIGTERM', 'SIGINT']) test(stop + ' drains only the o
 });
 test('source loss kills only owned helpers and retains original resources without native cleanup', async t => {
   const session = fixture(t, {pollMs: 5}); await session.attach();
-  session.send({action: 'launch-native-hblauncher'}); await session.wait('homebrew-running'); session.state.lost = true;
+  await session.ouncecake(); session.state.lost = true;
   assert.equal(await session.done, 1);
   assert.deepEqual(session.children[0].signals, [['SIGKILL', true]]);
   assert.ok(session.events.some(row => row.type === 'cleanup-blocked' && row.resourcesRetained));
@@ -721,16 +526,16 @@ test('source loss kills only owned helpers and retains original resources withou
 });
 test('unconfirmed helper shutdown reaches its grace limit and reports cleanup blocked', async t => {
   const session = fixture(t, {graceMs: 20, stopChild: () => {}}); await session.attach();
-  session.send({action: 'launch-native-hblauncher'}); await session.wait('homebrew-running'); session.send({action: 'finish'});
+  await session.ouncecake(); session.send({action: 'finish'});
   assert.equal(await session.done, 1);
   assert.deepEqual(session.children[0].signals, [['SIGTERM', false], ['SIGKILL', true]]);
   assert.equal(session.events.at(-1).cleanupBlocked, true); assert.equal(session.state.closed, true);
 });
 test('a zero helper exit without terminal cleanup proof is not a successful app shutdown', async t => {
   const session = fixture(t, {childStart: child => {child.event({type: 'started'}); child.close();}}); await session.attach();
-  session.send({action: 'launch-native-hblauncher'}); await session.wait('homebrew-failed');
+  session.send({action: 'launch-ouncecake', consoleAddress: '192.0.2.9'}); await session.wait('homebrew-failed');
   assert.ok(session.events.some(row => row.type === 'cleanup-blocked'));
-  session.send({action: 'launch-native-hblauncher'}); await session.wait('action-rejected');
+  session.send({action: 'launch-ouncecake', consoleAddress: '192.0.2.9'}); await session.wait('action-rejected');
   session.send({action: 'finish'}); assert.equal(await session.done, 1);
 });
 test('OunceCake catalog selection and WebDAV endpoint belong to the attached session', async t => {
@@ -807,7 +612,7 @@ test('selected OunceCake game rejects mismatched endpoint ' + endpoint.httpURL, 
   await session.wait('homebrew-stopped'); assert.equal(session.events.some(row => row.type === 'homebrew-running'), false);
   session.send({action: 'finish'}); assert.equal(await session.done, 1);
 });
-for (const application of ['ouncecake', 'native-hblauncher']) test(application + ' uncertain native cleanup is retained when the local helper is detached', async t => {
+for (const application of ['ouncecake']) test(application + ' uncertain native cleanup is retained when the local helper is detached', async t => {
   const session = fixture(t); await session.attach(); session.send({action: 'launch-' + application, consoleAddress: '192.0.2.9'});
   await session.wait('homebrew-started');
   session.children[0].event({type: 'failed', cleanupBlocked: true, message: 'Native join was not confirmed.'});
@@ -817,8 +622,8 @@ for (const application of ['ouncecake', 'native-hblauncher']) test(application +
   assert.equal(await session.done, 1); assert.deepEqual(session.children[0].signals, [['SIGKILL', true]]);
   assert.equal(session.events.at(-1).cleanupBlocked, true); assert.equal(session.state.closed, true);
 });
-test('HBLauncher receive failure with confirmed native shutdown detaches without claiming uncertainty', async t => {
-  const session=fixture(t);await session.attach();session.send({action:'launch-native-hblauncher'});await session.wait('homebrew-running');
+test('OunceCake failure with confirmed native shutdown detaches without claiming uncertainty', async t => {
+  const session=fixture(t);await session.attach();await session.ouncecake();
   session.children[0].event({type:'failed',cleanupBlocked:false,message:'Short receive; native workers joined'});
   assert.equal((await session.wait('homebrew-failed')).cleanupBlocked,false);session.children[0].close(1);
   await until(()=>session.events.filter(row=>row.type==='homebrew-failed').length===2);
@@ -827,9 +632,9 @@ test('HBLauncher receive failure with confirmed native shutdown detaches without
   assert.deepEqual(session.children[0].signals,[]);
 });
 test('malformed helper events stop the owned helper without another launch', async t => {
-  const session = fixture(t); await session.attach(); session.send({action: 'launch-native-hblauncher'}); await session.wait('homebrew-running');
+  const session = fixture(t); await session.attach(); await session.ouncecake();
   session.children[0].stdout.write('MAC2JB_HOMEBREW null\n'); await session.wait('homebrew-stopped');
-  session.send({action: 'launch-native-hblauncher'}); await session.wait('action-rejected');
+  session.send({action: 'launch-ouncecake', consoleAddress: '192.0.2.9'}); await session.wait('action-rejected');
   session.send({action: 'finish'}); assert.equal(await session.done, 1); assert.equal(session.children.length, 1);
 });
 test('status loss without an active app detaches without claiming native cleanup', async t => {
@@ -839,7 +644,7 @@ test('status loss without an active app detaches without claiming native cleanup
   assert.equal(session.events.at(-1).cleanupBlocked, false); assert.equal(session.events.at(-1).resourcesRetained, true);
 });
 test('stdout EPIPE still drains the owned helper and closes only local authorization', async t => {
-  const session = fixture(t); await session.attach(); session.send({action: 'launch-native-hblauncher'}); await session.wait('homebrew-running');
+  const session = fixture(t); await session.attach(); await session.ouncecake();
   session.output.emit('error', Object.assign(Error('pipe closed'), {code: 'EPIPE'}));
   assert.equal(await session.done, 0); assert.equal(session.state.closed, true);
   assert.deepEqual(session.children[0].signals, [['SIGTERM', false]]);

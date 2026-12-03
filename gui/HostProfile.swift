@@ -10,7 +10,6 @@ enum HostProfile: String, CaseIterable, Identifiable, Codable {
     var label: String { rawValue }
     var supportsHeldRPC: Bool { self != .pepsipu }
     var supportsSaveKit: Bool { self == .kurumuz }
-    var supportsNativeHBLauncher: Bool { self == .kurumuz }
     var supportsModloader: Bool { self == .kurumuz }
     var supportsDemo: Bool { self != .pepsipu }
     var startArgumentCount: Int { self == .pepsipu ? 9 : 5 }

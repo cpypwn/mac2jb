@@ -42,13 +42,6 @@ xcrun swiftc -swift-version 5 -target arm64-apple-macos14.0 \
   gui/CivSwitchModel.swift scripts/test-civswitch-model.swift \
   -o "$BUILD/test-civswitch-model"
 "$BUILD/test-civswitch-model"
-if ! python3 scripts/prepare-homebrew-runtime.py --check; then
-  python3 scripts/prepare-homebrew-runtime.py
-fi
-if ! NODE_BINARY="$NODE_BINARY" sh integrations/mintbrew-native/build-native.sh --check >/dev/null; then
-  NODE_BINARY="$NODE_BINARY" sh integrations/mintbrew-native/build-native.sh
-fi
-sh integrations/mintbrew-native/upstream/apps/mintnes/tests/run.sh
 "$NODE_BINARY" scripts/prepare-bootstrap.cjs --check
 "$NODE_BINARY" scripts/prepare-host-profiles.cjs --check
 "$NODE_BINARY" scripts/prepare-seedsow-host.cjs --check
@@ -89,22 +82,18 @@ bash scripts/test-artemis-http.sh
 "$NODE_BINARY" --test vendor/ns2-savekit/tests/test_diagnose_ns2jb.cjs
 "$NODE_BINARY" --test scripts/test-savekit-title-names.cjs
 "$NODE_BINARY" --test scripts/test-seedsow-held-session.cjs
-"$NODE_BINARY" --test scripts/test-custom-rpc-package.cjs
 "$NODE_BINARY" --test scripts/test-gui-modloader.cjs
 "$NODE_BINARY" scripts/check-savekit-research.cjs
-"$NODE_BINARY" --test integrations/mintbrew-native/contract.test.cjs
-"$NODE_BINARY" --test integrations/mintbrew-native/host.test.cjs integrations/mintbrew-native/sd-roms.test.cjs scripts/test-kurumuz-native-ranges.cjs
+"$NODE_BINARY" --test scripts/test-kurumuz-native-ranges.cjs
 "$NODE_BINARY" scripts/prepare-homebrew-apps.cjs --check
 "$NODE_BINARY" scripts/gui-ouncecake.cjs --self-test
 "$NODE_BINARY" scripts/gui-ouncecake-civ7.cjs --self-test
-PATH="$BUILD/homebrew/python/bin:$BUILD/homebrew/bin:$PATH" "$NODE_BINARY" --test \
+"$NODE_BINARY" --test \
   scripts/test-gui-ouncecake.cjs scripts/test-gui-ouncecake-civ7.cjs scripts/test-ouncecake-server.cjs \
   integrations/mintbrew-ouncecake/ftp-bridge.test.cjs
 shasum -a 256 -c assets/bootstrap.bas.sha256
 bash scripts/install-driver.sh --verify
 (cd vendor/ns2jb && shasum -a 256 -c SHA256SUMS >/dev/null)
-(cd vendor/HBLauncher && shasum -a 256 -c ../../packaging/HBLauncher-v0.2.0-SHA256SUMS >/dev/null)
-(cd vendor/GPUBrewLauncher && shasum -a 256 -c ../../packaging/GPUBrewLauncher-SHA256SUMS >/dev/null)
 # force a fresh gui payload build to retain the macos 14 deployment target.
 MACOSX_DEPLOYMENT_TARGET=14.0 make -B
 
@@ -170,7 +159,6 @@ fi
 python3 scripts/package-gui-payload.py verify-runtime "$ROOT" "$PAYLOAD"
 
 python3 scripts/package-gui-payload.py archive "$PAYLOAD" "$BUILD" "$SOURCE_ARCHIVE"
-rm -rf "$BUILD/homebrew"
 
 xcrun clang -target arm64-apple-macos14.0 -O2 -c gui/EmbeddedPayload.c -o "$BUILD/EmbeddedPayload.o"
 mkdir -p "$STAGE/mac2jb.app/Contents/MacOS" "$STAGE/mac2jb.app/Contents/Resources"

@@ -9,11 +9,9 @@ const {incompatibleLegacyStartHint, selectedProfile} = require('./host-profiles.
 const {releaseMarkers} = require('./homebrew-reentry.cjs');
 const heldMessage = '4/4 verified. SmileBASIC RPC and FS memory endpoint remain live while this process and the app stay open.';
 const homebrewScripts = Object.freeze({
-  ouncecake: 'scripts/gui-ouncecake.cjs',
-  'native-hblauncher': 'scripts/gui-native-hblauncher.cjs',
-  'custom-homebrew': 'scripts/gui-custom-homebrew.cjs'
+  ouncecake: 'scripts/gui-ouncecake.cjs'
 });
-const nativeCleanupApps = new Set(['ouncecake', 'native-hblauncher', 'custom-homebrew']);
+const nativeCleanupApps = new Set(['ouncecake']);
 const artemisGameNames = Object.freeze({
   seedsow: 'Seedsow Lullaby',
   nora: 'Nora Princess 2',
@@ -161,8 +159,7 @@ function heldSignalGuard(message) {
 }
 
 async function main({root, address, emit, lines, verifiedResult, input = process.stdin, graceMs = 300000,
-  seedsowSave = false, savekitTools = false, stageTimeoutMinutes = 10,
-  preflightCustomApp}) {
+  seedsowSave = false, savekitTools = false, stageTimeoutMinutes = 10}) {
   if (!net.isIPv4(address)) throw Error('Choose the Mac’s LAN IPv4 address.');
   if ((seedsowSave || savekitTools) &&
       !selectedProfile(root).supportsSaveKit)
@@ -194,10 +191,9 @@ async function main({root, address, emit, lines, verifiedResult, input = process
   let savekitUsers = new Set();
   let toolChild, toolTask, toolBusy = false, toolAction, savekitSaveTouched = false;
   let savekitToolFailed = false;
-  let preflightBusy = false, preflightTask;
   let homebrewRunning = false, homebrewSettled = false, homebrewStopTimer, homebrewFailurePublished = false;
   let homebrewStopRequested = false;
-  let homebrewApplication, homebrewAdapter, awaitingGame = false, gameTitles = new Set(), cleanupBlocked = false;
+  let homebrewApplication, awaitingGame = false, gameTitles = new Set(), cleanupBlocked = false;
   let networkFailure, progressed = false;
   const safeEmit = (type, fields = {}) => {
     if (outputClosed) return;
@@ -263,7 +259,6 @@ async function main({root, address, emit, lines, verifiedResult, input = process
         signalGroup(modloaderChild, 'SIGTERM');
         modloaderTask.finally(releaseRunner);
       }
-      else if (preflightTask) preflightTask.finally(releaseRunner);
       else releaseRunner();
     } else {
       cancelBeforeReady = true;
@@ -539,21 +534,12 @@ async function main({root, address, emit, lines, verifiedResult, input = process
     }
     async function homebrew(application, config = {}) {
       homebrewApplication = application;
-      homebrewAdapter = config.adapter;
       homebrewStopRequested = false;
-      const ouncecakeMode = application === 'ouncecake' ||
-        application === 'custom-homebrew' && config.customHomebrewKind === 'rpc-app' && config.adapter === 'ouncecake';
+      const ouncecakeMode = application === 'ouncecake';
       let retrySafeFailure, cleanStopProof;
       const script = homebrewScripts[application];
-      const configurable = application === 'ouncecake' ||
-        application === 'custom-homebrew' && config.customHomebrewKind === 'rpc-app';
-      homebrewChild = spawn(process.execPath, [path.join(root, script), directory,
-        ...(application === 'native-hblauncher' ? ['--sd-rom-folder', config.sdRomFolder] : []),
-        ...(application === 'native-hblauncher' && config.nativeAppFolder ?
-          ['--app-folder', config.nativeAppFolder] : []),
-        ...(application === 'custom-homebrew' ? [
-          config.customHomebrewKind==='launcher'?'--launcher-folder':
-            config.customHomebrewKind==='rpc-app'?'--rpc-folder':'--app-folder', config.customHomebrewPath] : [])], {
+      const configurable = application === 'ouncecake';
+      homebrewChild = spawn(process.execPath, [path.join(root, script), directory], {
         cwd: root, detached: true, stdio: [configurable ? 'pipe' : 'ignore', 'pipe', 'pipe']
       });
       if (configurable) {
@@ -563,7 +549,6 @@ async function main({root, address, emit, lines, verifiedResult, input = process
       const child = homebrewChild, done = finished(child);
       const observe = line => {
         if (!line.startsWith('MAC2JB_HOMEBREW ')) {
-          if (/^(?:HBLauncher|GPUBrewLauncher) continuous: \d+ frames \/ \d+\.\d{3}s$/.test(line)) return;
           safeEmit('log', {message: line}); return;
         }
         let event;
@@ -606,7 +591,6 @@ async function main({root, address, emit, lines, verifiedResult, input = process
         }
         if (retrySafeFailure) return;
         safeEmit('homebrew-' + event.type, {path: event.path || directory, message: event.message,
-          ...(application === 'native-hblauncher' ? {cleanupBlocked} : {}),
           ...(ouncecakeMode ? {host:event.host,port:event.port,httpURL:event.httpURL,
             ...(event.ftpURL && validLocalFTPURL(event.ftpURL) ? {ftpURL:event.ftpURL} : {}),cleanupBlocked} : {})});
       };
@@ -619,7 +603,7 @@ async function main({root, address, emit, lines, verifiedResult, input = process
         try {
           const status = await require(path.join(folder, 'rpc.cjs')).request(directory, {command: 'status'});
           if (status?.ready !== true) throw Error('The held RPC session is no longer ready.');
-          homebrewAttempted = false; homebrewSettled = false; homebrewApplication = undefined; homebrewAdapter = undefined;
+          homebrewAttempted = false; homebrewSettled = false; homebrewApplication = undefined;
           safeEmit('homebrew-failed', {path: retrySafeFailure.path || directory, retrySafe: true,
             message: retrySafeFailure.message || 'Preparation failed before transfer. RPC remains open; choose another app.'});
           return;
@@ -648,7 +632,7 @@ async function main({root, address, emit, lines, verifiedResult, input = process
           return;
         }
         homebrewAttempted = false; homebrewSettled = false; homebrewApplication = undefined;
-        homebrewAdapter = undefined; homebrewFailurePublished = false;
+        homebrewFailurePublished = false;
         awaitingGame = false; gameTitles.clear();
         safeEmit('homebrew-ready', {message: 'RPC is ready. Choose another homebrew app.'});
       } else if (!failure && !cleanupBlocked && !closed && !finishing && homebrewSettled) {
@@ -754,7 +738,7 @@ async function main({root, address, emit, lines, verifiedResult, input = process
         if (!savekitTools || !(savekitSelected || savekitCompleted ||
             savekitSaveTouched) ||
             savekitFinishedForHomebrew || !rpcHeldConfirmed || savekitBusy || toolBusy ||
-            statusBusy || helper || preflightBusy || dumpBusy  || homebrewAttempted || failure) {
+            statusBusy || helper || dumpBusy  || homebrewAttempted || failure) {
           safeEmit('action-rejected', {action: command.action,
             message: 'Wait for SaveKit to finish before returning to homebrew.'}); return;
         }
@@ -770,7 +754,7 @@ async function main({root, address, emit, lines, verifiedResult, input = process
       if (command.action === 'start-savekit') {
         if (!savekitTools || !rpcHeldConfirmed || savekitSelected || savekitToolFailed ||
             savekitBusy || toolBusy ||
-            homebrewAttempted  || helper || statusBusy || preflightBusy || dumpBusy || failure) {
+            homebrewAttempted  || helper || statusBusy || dumpBusy || failure) {
           safeEmit('action-rejected', {action: command.action,
             message: 'SaveKit needs a free, verified held RPC session.'}); return;
         }
@@ -783,7 +767,7 @@ async function main({root, address, emit, lines, verifiedResult, input = process
         if (!(seedsowSave || savekitTools) || !rpcHeldConfirmed  || savekitSelected ||
             savekitBusy || savekitToolFailed || toolBusy ||
             cleanupBlocked || failure || homebrewAttempted ||
-            helper || statusBusy || preflightBusy || dumpBusy) {
+            helper || statusBusy || dumpBusy) {
           safeEmit('action-rejected', {action: command.action,
             message: 'Save installation needs this session’s verified held RPC.'});
           return;
@@ -838,7 +822,7 @@ async function main({root, address, emit, lines, verifiedResult, input = process
       }
       if (command.action === 'savekit-tool') {
         if (!savekitTools || !rpcHeldConfirmed || toolBusy || savekitBusy || savekitToolFailed ||
-            homebrewAttempted || helper || statusBusy || preflightBusy || dumpBusy || failure ||
+            homebrewAttempted || helper || statusBusy || dumpBusy || failure ||
             seedsowSave && !savekitCompleted && !savekitSelected) {
           safeEmit('action-rejected', {action: command.action,
             message: savekitToolFailed
@@ -871,7 +855,7 @@ async function main({root, address, emit, lines, verifiedResult, input = process
         if (!selectedProfile(root).supportsModloader || !rpcHeldConfirmed ||
             homebrewAttempted || savekitSelected || savekitBusy || toolBusy ||
             savekitSaveTouched && !savekitFinishedForHomebrew  || helper ||
-            statusBusy || preflightBusy || dumpBusy || cleanupBlocked || failure) {
+            statusBusy || dumpBusy || cleanupBlocked || failure) {
           safeEmit('action-rejected', {action: command.action,
             message: 'Modloader needs a free Kurumuz held RPC session owned by this app.'});
           return;
@@ -891,7 +875,7 @@ async function main({root, address, emit, lines, verifiedResult, input = process
         return;
       }
       if (command.action === 'select-ouncecake-game') {
-        if (!(homebrewApplication === 'ouncecake' || homebrewApplication === 'custom-homebrew' && homebrewAdapter === 'ouncecake') ||
+        if (homebrewApplication !== 'ouncecake' ||
             !awaitingGame || !homebrewChild || homebrewSettled || cleanupBlocked ||
             typeof command.titleId !== 'string' || !gameTitles.has(command.titleId)) {
           safeEmit('action-rejected', {message:'Choose one game from this session’s OunceCake list.'}); return;
@@ -900,7 +884,7 @@ async function main({root, address, emit, lines, verifiedResult, input = process
         homebrewChild.stdin.write(JSON.stringify({action:'select-game',titleId:command.titleId}) + '\n'); return;
       }
       if (command.action === 'dump-system-code') {
-        if (!rpcHeldConfirmed || dumpTask || dumpBusy || helper || statusBusy || preflightBusy || cleanupBlocked ||
+        if (!rpcHeldConfirmed || dumpTask || dumpBusy || helper || statusBusy || cleanupBlocked ||
             savekitBusy || savekitCompleted || toolBusy ||
             failure || homebrewChild && (!homebrewRunning || homebrewSettled)) {
           safeEmit('action-rejected', {action:'dump-system-code',
@@ -913,7 +897,7 @@ async function main({root, address, emit, lines, verifiedResult, input = process
         }).finally(() => {dumpBusy = false;});
         return;
       }
-      if (['launch-ouncecake','launch-native-hblauncher','launch-custom-homebrew'].includes(command.action)) {
+      if (command.action === 'launch-ouncecake') {
         if (savekitSelected || savekitBusy || toolBusy ||
             savekitSaveTouched && !savekitFinishedForHomebrew) {
           safeEmit('action-rejected', {action: command.action,
@@ -922,11 +906,6 @@ async function main({root, address, emit, lines, verifiedResult, input = process
         if (!availableHomebrew(root, command.action.slice('launch-'.length))) {
           safeEmit('action-rejected',{action:command.action,message:'This homebrew option is unavailable in this build.'}); return;
         }
-        if (command.action === 'launch-custom-homebrew' &&
-            (typeof command.customHomebrewPath !== 'string' || !path.isAbsolute(command.customHomebrewPath) ||
-             command.customHomebrewPath.length > 4096 || /[\x00\r\n]/.test(command.customHomebrewPath))) {
-          safeEmit('action-rejected', {message:'Choose a valid local custom homebrew folder.'}); return;
-        }
         if (command.action === 'launch-ouncecake' && !net.isIPv4(command.consoleAddress)) {
           safeEmit('action-rejected', {message:'Enter the Switch’s IPv4 address for OunceCake.'}); return;
         }
@@ -934,75 +913,13 @@ async function main({root, address, emit, lines, verifiedResult, input = process
             !['webdav','ftp'].includes(command.mode)) {
           safeEmit('action-rejected', {action:command.action,message:'Choose OunceCake WebDAV or FTP.'}); return;
         }
-        let sdRomFolder;
-        if (command.action === 'launch-native-hblauncher') {
-          try {sdRomFolder = require('../integrations/mintbrew-native/sd-roms.cjs')
-            .validSDRomFolder(command.sdRomFolder);}
-          catch (error) {safeEmit('action-rejected', {action:command.action,message:error.message}); return;}
-        }
-        if (!rpcHeldConfirmed || homebrewAttempted || helper || statusBusy || preflightBusy || dumpBusy) {
+        if (!rpcHeldConfirmed || homebrewAttempted || helper || statusBusy || dumpBusy) {
           safeEmit('action-rejected', {message: 'Homebrew requires this session’s held RPC and can be launched only once.'}); return;
-        }
-        if (command.action === 'launch-custom-homebrew') {
-          preflightBusy = true;
-          preflightTask = (async () => {
-            let prepared;
-            try {
-              const homebrewModule=require('./gui-homebrew.cjs');
-              prepared = await (preflightCustomApp || homebrewModule.preflightCustomHomebrew ||
-                homebrewModule.preflightCustomApp)(root,command.customHomebrewPath);
-              if (finishing || closed) return;
-              if (prepared.kind === 'rpc-app' && prepared.adapter === 'ouncecake' && !net.isIPv4(command.consoleAddress))
-                throw Error('Enter the Switch’s IPv4 address for OunceCake-compatible WebDAV.');
-              const target = prepared.kind === 'native-app' ? 'native-hblauncher' : 'custom-homebrew';
-              if (!availableHomebrew(root, target))
-                throw Error('The selected homebrew runtime is unavailable in this build.');
-              if (target === 'native-hblauncher') {
-                const report = privateJSON(path.join(directory, 'result.json'));
-                const {profiles} = require('./host-profiles.cjs');
-                const nativeProfiles = profiles.filter(profile => profile.supportsNativeHBLauncher);
-                if (!nativeProfiles.some(profile => report.sourceSha256 === profile.sourceSha256)) {
-                  const run = await require('./gui-homebrew.cjs').validateRun(root, directory,
-                    require('./gui-dump.cjs').verifiedSession);
-                  if (!nativeProfiles.some(profile => run.trustedSource?.profileId === profile.id &&
-                      run.trustedSource.sourceSha256 === report.sourceSha256))
-                    throw Error('Native HBLauncher apps require a supported held RPC session.');
-                }
-              }
-              const staged = prepared;
-              const config = target === 'native-hblauncher' ? {nativeAppFolder:staged.packageFolder,
-                  sdRomFolder:require('../integrations/mintbrew-native/sd-roms.cjs').DEFAULT_SD_ROM_FOLDER} : {
-                  customHomebrewPath:staged.kind==='launcher'?staged.launcherFolder:
-                    staged.kind==='rpc-app'?staged.packageFolder:staged.appFolder,
-                  customHomebrewKind:staged.kind||'gpu-app',adapter:staged.adapter,
-                  ...(staged.adapter==='ouncecake'?{consoleAddress:command.consoleAddress,port:2121}:{})};
-              homebrewAttempted = true;
-              safeEmit('homebrew-accepted', {action:'launch-custom-homebrew',
-                customHomebrewKind:staged.kind||'gpu-app',adapter:staged.adapter,
-                message:target==='native-hblauncher' ?
-                  'Validated '+staged.app.name+'. Select it in HBLauncher on your Switch.' :
-                  'Validated '+staged.app.name+'. Opening the selected app.'});
-              prepared = null;
-              homebrewTask = homebrew(target,config).catch(error => {
-                fail(error.message);safeEmit('homebrew-failed', {path:directory,
-                  message:error.message+' Finish RPC and restart the console. This launch was not retried.',cleanupBlocked});
-              }).finally(async () => {await staged.cleanup();});
-            } catch(error) {
-              if (!finishing && !closed) safeEmit('action-rejected', {action:'launch-custom-homebrew',
-                message:'Custom homebrew validation failed: '+error.message});
-            } finally {
-              if (prepared) await prepared.cleanup().catch(()=>{});
-              preflightBusy = false;preflightTask = undefined;
-            }
-          })();
-          return;
         }
         homebrewAttempted = true;
         const application = command.action.slice('launch-'.length);
-        homebrewTask = homebrew(application, application === 'ouncecake' ? {consoleAddress:command.consoleAddress,
-          port:2121,...(command.mode === 'ftp' ? {mode:'ftp'} : {})} :
-          {...(application === 'native-hblauncher' ? {sdRomFolder} : {}),
-            ...(command.action === 'launch-custom-homebrew' ? {customHomebrewPath:command.customHomebrewPath} : {})}).catch(error => {
+        homebrewTask = homebrew(application, {consoleAddress:command.consoleAddress,
+          port:2121,...(command.mode === 'ftp' ? {mode:'ftp'} : {})}).catch(error => {
           if (nativeCleanupApps.has(application)) cleanupBlocked = true;
           fail(error.message); safeEmit('homebrew-failed', {path: directory,
             message: error.message + ' Finish RPC and restart the console. This launch was not retried.',cleanupBlocked});
@@ -1010,7 +927,7 @@ async function main({root, address, emit, lines, verifiedResult, input = process
         return;
       }
       if (command.action === 'rpc-status') {
-        if (statusBusy || helper || homebrewAttempted || preflightBusy || dumpBusy  || savekitBusy || toolBusy) {
+        if (statusBusy || helper || homebrewAttempted || dumpBusy  || savekitBusy || toolBusy) {
           safeEmit('action-rejected', {message: 'Wait for the current operation to finish.'}); return;
         }
         statusBusy = true; safeEmit('rpc-status-started', {message: 'Checking the held RPC connection.'});
@@ -1036,7 +953,6 @@ async function main({root, address, emit, lines, verifiedResult, input = process
     input.once('end', inputEnd); input.resume();
     const outcome = await runnerDone;
     closed = true; clearTimeout(finishTimer);
-    await preflightTask?.catch(()=>{});
     if (homebrewChild) {
       fail('The original RPC session ended while homebrew was active. Restart the console.');
       // when the original connection disappears, no further native cleanup is

@@ -29,19 +29,7 @@ required = {
     'mac2jb/scripts/gui-discover-rpc.cjs',
     'mac2jb/scripts/rpc-attachment.cjs',
     'mac2jb/scripts/homebrew-reentry.cjs',
-    'mac2jb/vendor/HBLauncher/homebrew-launcher/launcher.cjs',
-    'mac2jb/vendor/GPUBrewLauncher/homebrew-launcher/launcher.cjs',
-    'mac2jb/vendor/GPUBrewLauncher/CREDITS',
-    'mac2jb/vendor/GPUBrewLauncher/REFERENCE.md',
-    'mac2jb/scripts/gui-gpubrewlauncher.cjs',
-    'mac2jb/scripts/gui-hblauncher.cjs',
-    'mac2jb/integrations/mintbrew-native/host.cjs',
-    'mac2jb/scripts/gui-custom-homebrew.cjs',
-    'mac2jb/scripts/custom-rpc-package.cjs',
-    'mac2jb/packaging/GPUBrewLauncher-provenance.json',
-    'mac2jb/packaging/GPUBrewLauncher-SHA256SUMS',
     'mac2jb/scripts/gui-homebrew.cjs',
-    'mac2jb/scripts/gui-native-hblauncher.cjs',
     'mac2jb/scripts/gui-savekit-tools.cjs',
     'mac2jb/gui/ArtemisHTTPView.swift',
     'mac2jb/integrations/kaihen/provenance.json',
@@ -88,8 +76,6 @@ required = {
     'mac2jb/vendor/OunceCake-Civ7/engine/oz-code/native-civ7.bin',
     'mac2jb/packaging/OunceCake-Civ7-provenance.json',
     'mac2jb/packaging/OunceCake-Civ7-SHA256SUMS',
-    'mac2jb/packaging/homebrew-runtime.lock.json',
-    'mac2jb/packaging/HBLauncher-v0.2.0-SHA256SUMS',
     'mac2jb/packaging/ftpd-sb-v0.1.0-SHA256SUMS',
     'mac2jb/packaging/ftpd-sb-v0.1.0-release-SHA256SUMS',
     'mac2jb/packaging/ftpd-sb-v0.1.0-provenance.json',
@@ -127,7 +113,15 @@ with zipfile.ZipFile(archive) as z:
         'integrations/blitbun', 'integrations/vacootube', 'integrations/izdoom',
         'integrations/mintbrew-iz-exchange', 'integrations/super-file-bros',
         'integrations/civswitch/izlauncher-save',
-        'vendor/MintBrew/apps', 'vendor/MintBrew/sdk', 'vendor/MintBrew/manifest.json',
+        'vendor/MintBrew', 'vendor/HBLauncher', 'vendor/GPUBrewLauncher',
+        'integrations/mintbrew-native',
+        'scripts/gui-native-hblauncher.cjs', 'scripts/gui-custom-homebrew.cjs',
+        'scripts/gui-hblauncher.cjs', 'scripts/gui-gpubrewlauncher.cjs',
+        'scripts/custom-rpc-package.cjs', 'scripts/check-custom-launcher-bundle.cjs',
+        'scripts/check-homebrew-runtime.cjs', 'scripts/prepare-homebrew-runtime.py',
+        'packaging/GPUBrewLauncher-provenance.json', 'packaging/GPUBrewLauncher-SHA256SUMS',
+        'packaging/HBLauncher-v0.2.0-SHA256SUMS', 'packaging/homebrew-runtime.lock.json',
+        'packaging/homebrew', 'packaging/licenses/python-3.13.17',
         'integrations/mintbrew-file-explorer', 'integrations/mintnes',
         'scripts/gui-mintbrew.cjs', 'scripts/prepare-mintbrew.cjs',
         'scripts/gui-izlauncher.cjs', 'scripts/gui-civswitch-izlauncher.cjs',
@@ -206,10 +200,8 @@ with zipfile.ZipFile(archive) as z:
         if path.startswith('/') or '..' in p.parts or '\\' in path:
             violations.append('unsafe archive path: ' + path)
         if ('.git' in p.parts or '__MACOSX' in p.parts or
-                any(name in p.parts for name in ('runs', 'dumps')) and any(vendor in path for vendor in ('vendor/ns2jb/', 'vendor/ns2jb-hosts/', 'vendor/HBLauncher/', 'vendor/GPUBrewLauncher/'))):
+                any(name in p.parts for name in ('runs', 'dumps')) and any(vendor in path for vendor in ('vendor/ns2jb/', 'vendor/ns2jb-hosts/'))):
             violations.append('Git metadata or ns2jb runtime data: ' + path)
-        if p.parts[:2] == ('mac2jb', 'vendor') and len(p.parts)>3 and p.parts[2] in ('HBLauncher', 'GPUBrewLauncher') and p.parts[3] in ('tools', 'dist'):
-            violations.append('generated Homebrew artifact: ' + path)
         approved_driver = path.startswith('mac2jb/drivers/usbgadget.kext/')
         if ('usbgadget.kext' in p.parts and not approved_driver or 'usb_device' in p.parts or
             'xcuserdata' in p.parts or 'project.xcworkspace' in p.parts or p.name.startswith('._') or
@@ -255,7 +247,6 @@ with zipfile.ZipFile(archive) as z:
                         or row['startArgumentCount'] != arity or row.get('startPort', 39380) != port
                         or row.get('saveName', 'NS2') != save_name or row['supportsHeldRPC'] != held
                         or row['supportsDemo'] != demo or bool(row.get('supportsSaveKit')) != savekit
-                        or bool(row.get('supportsNativeHBLauncher')) != savekit
                         or bool(row.get('supportsModloader')) != modloader
                         or not row.get('licenseStatus')):
                     raise ValueError('changed host provenance or capabilities')
@@ -349,29 +340,6 @@ with zipfile.ZipFile(archive) as z:
                 violations.append('missing OunceCake Civ7 GPL license text')
         except (KeyError, ValueError, UnicodeError):
             violations.append('missing or malformed OunceCake Civ7 source/provenance')
-    gpu_manifest = 'mac2jb/packaging/GPUBrewLauncher-SHA256SUMS'
-    gpu_prefix = 'mac2jb/vendor/GPUBrewLauncher/'
-    if gpu_manifest in names:
-        try:
-            expected = {}
-            for line in z.read(gpu_manifest).decode().splitlines():
-                digest, relative = line.split('  ', 1)
-                if (len(digest) != 64 or any(c not in '0123456789abcdef' for c in digest)
-                        or relative.startswith('/') or '..' in PurePosixPath(relative).parts
-                        or '\\' in relative or gpu_prefix + relative in expected):
-                    raise ValueError('invalid GPUBrewLauncher manifest')
-                expected[gpu_prefix + relative] = digest
-            actual = {name for name in names if name.startswith(gpu_prefix) and not name.endswith('/')}
-            if not expected or actual != set(expected):
-                violations.append('incomplete or unexpected GPUBrewLauncher source distribution')
-            for name, digest in expected.items():
-                if name not in names or hashlib.sha256(z.read(name)).hexdigest() != digest:
-                    violations.append('missing or changed GPUBrewLauncher source: ' + name)
-            provenance = json.loads(z.read('mac2jb/packaging/GPUBrewLauncher-provenance.json'))
-            if provenance.get('commit') != 'f35ff64ea4b9b42cf2a75095d24662fe250f03e4':
-                violations.append('changed GPUBrewLauncher upstream provenance')
-        except (KeyError, ValueError, UnicodeError):
-            violations.append('missing or malformed GPUBrewLauncher source/provenance')
     # The app overlay must be the exact published package, independently of
     # the frozen GPUBrewLauncher tree and its unchanged integrity manifest.
     ftpd_manifest = 'mac2jb/packaging/ftpd-sb-v0.1.0-SHA256SUMS'
