@@ -7,6 +7,7 @@
  *             the selected IOKit service instead of fixed usb-drd2.
  * 2026-10-23: Expanded controller validation to usb-drd0 through
  *             usb-drd15 for manual controller selection.
+ * 2026-12-04: Accepted the unnumbered usb-drd controller.
  *
  * Based on: https://github.com/shinyquagsire23/libusbd
  * Original upstream copyright and license terms are preserved.
@@ -45,8 +46,9 @@ static const char* mac2jb_selected_controller(void)
 static int mac2jb_controller_is_valid(const char *value)
 {
     // Controllers are numbered differently on different Macs.
-    // Accept usb-drd0 through usb-drd15 for manual selection; existence
+    // Accept usb-drd and usb-drd0 through usb-drd15 for manual selection; existence
     // and device-mode support are checked by the IOKit service lookup.
+    if (strcmp(value, "usb-drd") == 0) return 1;
     if (strncmp(value, "usb-drd", 7) != 0 || !value[7]) return 0;
     char *end = NULL;
     long number = strtol(value + 7, &end, 10);
@@ -602,7 +604,7 @@ int libusbd_impl_init(libusbd_ctx_t* pCtx)
 {
     const char *selected = mac2jb_selected_controller();
     if (!mac2jb_controller_is_valid(selected)) {
-        fprintf(stderr, "libusbd macos: invalid MAC2JB_CONTROLLER '%s' (expected usb-drd0 through usb-drd15)\n", selected);
+        fprintf(stderr, "libusbd macos: invalid MAC2JB_CONTROLLER '%s' (expected usb-drd or usb-drd0 through usb-drd15)\n", selected);
         return LIBUSBD_INVALID_ARGUMENT;
     }
     printf("libusbd macos: Selected controller: %s\n", selected);

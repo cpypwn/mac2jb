@@ -1639,6 +1639,7 @@ struct ContentView: View {
                     ForEach(0..<16) { index in
                         Button("usb-drd\(index)") { model.controller = "usb-drd\(index)" }
                     }
+                    Button("usb-drd") { model.controller = "usb-drd" }
                 } label: {
                     MintDropdownLabel(title: model.controller == "auto" ? "Automatic" : model.controller)
                 }

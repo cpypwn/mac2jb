@@ -105,7 +105,7 @@ static int number_option(const char *text, int low, int high) {
 }
 
 static bool valid_controller(const char *name) {
-    if (strcmp(name, "auto") == 0) return true;
+    if (strcmp(name, "auto") == 0 || strcmp(name, "usb-drd") == 0) return true;
     if (strncmp(name, "usb-drd", 7) != 0 || !name[7]) return false;
     if (name[7] == '0' && name[8]) return false;
     for (const char *p = name + 7; *p; p++) if (*p < '0' || *p > '9') return false;
@@ -396,7 +396,7 @@ static void stop_worker(pid_t child) {
 }
 
 static int try_auto(char **argv, int enumeration_seconds) {
-    const char *choices[] = {"usb-drd0", "usb-drd1", "usb-drd2", "usb-drd3"};
+    const char *choices[] = {"usb-drd0", "usb-drd1", "usb-drd2", "usb-drd3", "usb-drd"};
     for (size_t i = 0; i < sizeof(choices) / sizeof(choices[0]) && !interrupted; i++) {
         int fds[2];
         if (pipe(fds) != 0) break;
@@ -450,7 +450,7 @@ static int try_auto(char **argv, int enumeration_seconds) {
 }
 
 static void usage(void) {
-    fputs("usage: mac2jb-civswitch-hid --payload FILE [--controller auto|usb-drdN] [--enumeration-timeout-seconds N] [--dry-run]\n", stderr);
+    fputs("usage: mac2jb-civswitch-hid --payload FILE [--controller auto|usb-drd|usb-drdN] [--enumeration-timeout-seconds N] [--dry-run]\n", stderr);
 }
 
 int main(int argc, char **argv) {

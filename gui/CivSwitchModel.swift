@@ -325,8 +325,7 @@ import Combine
     }
 
     private static func validController(_ value: String) -> Bool {
-        guard value.hasPrefix("usb-drd"), let number = Int(value.dropFirst(7)) else { return false }
-        return (0...15).contains(number) && value == "usb-drd\(number)"
+        value.range(of: "^usb-drd([0-9]|1[0-5])?$", options: .regularExpression) != nil
     }
 
     static func validIPv4(_ value: String) -> Bool {

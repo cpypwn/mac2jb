@@ -40,7 +40,7 @@ function hidSettings(args) {
     }
     const text = values.shift();
     if(option==='--preferred-controller') {
-      if(settings.preferredController!==undefined||!/^usb-drd(?:[0-9]|1[0-5])$/.test(text||''))throw Error('Invalid or duplicate preferred USB controller.');
+      if(settings.preferredController!==undefined||!/^usb-drd(?:[0-9]|1[0-5])?$/.test(text||''))throw Error('Invalid or duplicate preferred USB controller.');
       settings.preferredController=text;continue;
     }
     if (!options[option] || text === undefined || !/^\d+$/.test(text)) throw Error('Invalid HID timing option: ' + option);
@@ -218,7 +218,7 @@ async function host(address, stageTimeoutMinutes = 10) {
 async function hid(kind, controller, settings = timingDefaults, profile = selectedProfile(root)) {
   if (settings.demo && !profile.supportsDemo) throw Error(`${profile.label} does not support the demo in this pinned build.`);
   if (!['bootstrap', 'commands', 'commands-only', 'save-bootstrap'].includes(kind)) throw Error('Invalid transfer kind.');
-  if (controller !== 'auto' && !/^usb-drd(?:[0-9]|1[0-5])$/.test(controller)) throw Error('Choose a controller from 0 to 15.');
+  if (controller !== 'auto' && !/^usb-drd(?:[0-9]|1[0-5])?$/.test(controller)) throw Error('Choose usb-drd or a controller from 0 to 15.');
   if(controller!=='auto'&&settings.preferredController!==undefined)throw Error('A preferred controller is only available in Automatic mode.');
   const {delay, enumerationTimeout, loadWaitMs, runWaitMs, removeWaitMs, loadConfirmWaitMs} = settings;
   const candidates = controller === 'auto' ? autoControllers(settings.preferredController) : [controller];

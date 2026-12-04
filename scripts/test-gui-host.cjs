@@ -72,11 +72,20 @@ test('IORegistry discovery selects attached USB gadget controllers in numeric or
   assert.deepEqual(autoControllers(undefined, () => ['usb-drd0', 'usb-drd2']), ['usb-drd0', 'usb-drd2']);
 });
 test('IORegistry failure or missing gadget includes usb-drd2 before usb-drd3', () => {
-  assert.deepEqual(fallbackControllers, ['usb-drd0', 'usb-drd1', 'usb-drd2', 'usb-drd3']);
+  assert.deepEqual(fallbackControllers, ['usb-drd0', 'usb-drd1', 'usb-drd2', 'usb-drd3', 'usb-drd']);
   assert.deepEqual(gadgetControllers(() => '+-o usb-drd2@1280000\n  +-o AppleUSBXHCI'), fallbackControllers);
   assert.deepEqual(gadgetControllers(() => { throw Error('ioreg unavailable'); }), fallbackControllers);
   assert.deepEqual(autoControllers('usb-drd2', () => gadgetControllers(() => '')),
-    ['usb-drd2', 'usb-drd0', 'usb-drd1', 'usb-drd3']);
+    ['usb-drd2', 'usb-drd0', 'usb-drd1', 'usb-drd3', 'usb-drd']);
+});
+test('IORegistry discovery finds an unnumbered usb-drd gadget controller', () => {
+  const registry = [
+    '+-o usb-drd@A280000  <class AppleARMIODevice>',
+    '  +-o AppleT8140USBXDCI  <class AppleT8140USBXDCI>',
+    '    +-o gay_bowser_usbgadget  <class gay_bowser_usbgadget>'
+  ].join('\n');
+  assert.deepEqual(parseGadgetControllers(registry), ['usb-drd']);
+  assert.deepEqual(autoControllers('usb-drd', () => gadgetControllers(() => registry)), ['usb-drd']);
 });
 test('automatic HID transfer reaches an attached usb-drd2 controller', async t => {
   const root = fixture(t, `
@@ -407,6 +416,7 @@ test('commands-only never probes another controller after selected command input
 test('preferred HID controller parsing is bounded and optional',()=>{
   for(let index=0;index<=15;index++)assert.equal(hidSettings(['--preferred-controller','usb-drd'+index]).preferredController,'usb-drd'+index);
   assert.equal(commandsOnlySettings(['--commands','run','--preferred-controller','usb-drd15']).preferredController,'usb-drd15');
+  assert.equal(hidSettings(['--preferred-controller','usb-drd']).preferredController,'usb-drd');
   for(const args of [['--preferred-controller'],['--preferred-controller','auto'],['--preferred-controller','usb-drd16'],
     ['--preferred-controller','usb-drd01'],['--preferred-controller','usb-drd3','--preferred-controller','usb-drd3'],['--preferred-controller=usb-drd3']])
     assert.throws(()=>hidSettings(args));

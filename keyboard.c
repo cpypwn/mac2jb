@@ -56,9 +56,9 @@ int main(int argc,char **argv) {
     signal(SIGINT,on_interrupt); signal(SIGTERM,on_interrupt); signal(SIGPIPE,SIG_IGN);
     if (validate) return keyboard_stream(NULL,0,0,true);
     const char *controller=getenv("MAC2JB_CONTROLLER");
-    if (!controller || strncmp(controller,"usb-drd",7) || !controller[7] ||
+    if (!controller || (strcmp(controller,"usb-drd") && (strncmp(controller,"usb-drd",7) || !controller[7] ||
         strlen(controller+7)>2 || (controller[7]=='0' && controller[8]) ||
-        strspn(controller+7,"0123456789")!=strlen(controller+7) || atoi(controller+7)>15) {
+        strspn(controller+7,"0123456789")!=strlen(controller+7) || atoi(controller+7)>15))) {
         fputs("Choose a controller through the app before opening the keyboard.\n",stderr); return 2;
     }
     int timeout=4;

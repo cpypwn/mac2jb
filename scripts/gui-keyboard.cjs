@@ -74,11 +74,11 @@ async function main(args=process.argv.slice(2),options={}) {
   let preferredController;
   while(remaining.length) {
     const option=remaining.shift(),value=remaining.shift();
-    if(option!=='--preferred-controller'||preferredController!==undefined||!/^usb-drd(?:[0-9]|1[0-5])$/.test(value||''))throw Error('Invalid keyboard settings.');
+    if(option!=='--preferred-controller'||preferredController!==undefined||!/^usb-drd(?:[0-9]|1[0-5])?$/.test(value||''))throw Error('Invalid keyboard settings.');
     preferredController=value;
   }
   if(args.length<2||mode!=='live'||
-    !(controller==='auto'||/^usb-drd(?:[0-9]|1[0-5])$/.test(controller))||!/^\d+$/.test(text)||
+    !(controller==='auto'||/^usb-drd(?:[0-9]|1[0-5])?$/.test(controller))||!/^\d+$/.test(text)||
     !Number.isInteger(timeout)||timeout<1||timeout>120||(preferredController!==undefined&&controller!=='auto'))throw Error('Invalid keyboard settings.');
   const candidates=controller==='auto'?autoControllers(preferredController):[controller];
   let safeFailures=0,initFailures=0;

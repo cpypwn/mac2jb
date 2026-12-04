@@ -1334,8 +1334,7 @@ private struct GUIEvent: Decodable {
     }
 
     private func rememberSuccessfulController(_ value: String?) {
-        guard let value, value.hasPrefix("usb-drd"), let number = Int(value.dropFirst(7)),
-              (0...15).contains(number), value == "usb-drd\(number)",
+        guard let value, value.range(of: "^usb-drd([0-9]|1[0-5])?$", options: .regularExpression) != nil,
               controller == "auto" || controller == value else { return }
         if lastSuccessfulController != value {
             lastSuccessfulController = value

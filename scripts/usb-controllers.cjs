@@ -1,7 +1,7 @@
 'use strict';
 const {execFileSync} = require('node:child_process');
 
-const fallbackControllers = Object.freeze(['usb-drd0', 'usb-drd1', 'usb-drd2', 'usb-drd3']);
+const fallbackControllers = Object.freeze(['usb-drd0', 'usb-drd1', 'usb-drd2', 'usb-drd3', 'usb-drd']);
 
 function parseGadgetControllers(text) {
   const found = new Set();
@@ -10,7 +10,7 @@ function parseGadgetControllers(text) {
     const node = /^([ |]*)\+-o (\S+)/.exec(line);
     if (!node) continue;
     if (!node[1]) {
-      current = /^(usb-drd(?:[0-9]|1[0-5]))@/.exec(node[2])?.[1];
+      current = /^(usb-drd(?:[0-9]|1[0-5])?)@/.exec(node[2])?.[1];
     } else if (current && node[2] === 'gay_bowser_usbgadget') {
       found.add(current);
     }
