@@ -7,8 +7,9 @@
   },
   "testedConfiguration": "Upstream: Civ VII 1.0.0, Switch 2 firmware 23.0.1, kaiHEN 20261201",
   "kaihenRelease": "https://github.com/s8n/CivSwitchFS-kaiHEN/releases/tag/20261201",
-  "kaihenUpstreamRelease": "https://github.com/ouncebrew/kaihen/releases/tag/20261201",
-  "chainSha256": "05119e70c89c67b51b5ae575a3f6dadab0abde2329707f97d0e086a39cee41d6",
-  "persistBootstrapSha256": "b26891521f8631d3595164cc6805ec9105d285c636bdf88ad837f95898fb2dae",
+  "kaihenUpstreamRelease": "https://github.com/ouncebrew/kaihen/releases/tag/20261201.1",
+  "localChanges": "SD manifest sizes for kaiHEN 20261201.1: /kaihen/bin/hen/main 224355, /kaihen/system.json 1367",
+  "chainSha256": "00d0d73843b3e9f17a875d6d667d769c8bb5ee6f365f945d1c54e7aa18ac1a1d",
+  "persistBootstrapSha256": "b474eb553d8cd49160929d423d588c6f50eb4a03423a9ed4f74390721c687f39",
   "saveTemplateSha256": "32fa8a0d6dd0a480d8e541e63ea44c4619bc6f7be4282cfc3cb6a4f6d305dfae"
 }

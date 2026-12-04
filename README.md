@@ -78,10 +78,11 @@ for the HEN PID and completion message before leaving the game.
 the **Semi-untethered · experimental** option in the Civilization VII setup
 window installs a persistent kaiHEN trigger. later **Load Game** launches can
 run without the Mac host. it reads kaiHEN from the SD card and accepts only
-the files from the [CivSwitchFS-kaiHEN 20261201 release](https://github.com/s8n/CivSwitchFS-kaiHEN/releases/tag/20261201):
-copy that release's `sdcard/` folder to the card's root first. the standard
-jailbreaks replace those files with the release they install, so copy them
-again after using one.
+the files from the [kaiHEN 20261201.1 release](https://github.com/ouncebrew/kaihen/releases/tag/20261201.1):
+copy that release's `sdcard/` folder to the card's root, then copy its
+`bootstrap.bin` to `/kaihen/bin/bootstrap.bin` on the card. the standard
+jailbreaks install the same release with **Pinned (reviewed)**; with **Latest
+release** they can install a newer one, so copy the files again after using one.
 
 ### Seedsow Lullaby
 
