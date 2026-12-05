@@ -60,12 +60,12 @@ bash scripts/test-ouncecake-session.sh
 bash scripts/test-post-run-state.sh
 bash scripts/test-session-recovery.sh
 bash scripts/test-session-run-mode.sh
+MACOSX_DEPLOYMENT_TARGET=14.0 make vendor/libusbd/libusbd.dylib
 bash scripts/test-smilebasic-edition.sh
 bash scripts/test-updater.sh
 bash scripts/test-usb-controller-ownership.sh
 bash scripts/test-workflow-progress.sh
 "$NODE_BINARY" integrations/civswitch/verify.cjs --source
-MACOSX_DEPLOYMENT_TARGET=14.0 make vendor/libusbd/libusbd.dylib
 civswitch_tests=(integrations/civswitch/probe.test.cjs integrations/civswitch/install-persistent.test.cjs scripts/test-civswitch-hid.cjs)
 "$NODE_BINARY" --test "${civswitch_tests[@]}"
 "$NODE_BINARY" --test integrations/kaihen/launch.test.cjs integrations/kaihen/ns2jb-launch.test.cjs integrations/kaihen/channel.test.cjs
