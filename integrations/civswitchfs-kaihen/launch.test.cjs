@@ -5,6 +5,7 @@ const test = require('node:test');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const net = require('node:net');
 const bridge = require('./launch.cjs');
 
 const runtimeRoot = path.resolve(__dirname, '../..');
@@ -48,5 +49,20 @@ test('verified backup precedes persistent trigger transfer', async () => {
     assert.ok(calls.at(-1).includes('installFromTemplate'));
   } finally {
     fs.rmSync(root, {recursive: true, force: true});
+  }
+});
+
+test('the loader sender passes each response line to the backup receiver', async () => {
+  const server = net.createServer({allowHalfOpen: true}, socket => {
+    socket.resume();
+    socket.on('end', () => socket.end('first\nsecond\n'));
+  });
+  await new Promise(resolve => server.listen(9026, '127.0.0.1', resolve));
+  try {
+    const lines = [];
+    assert.equal(await bridge.send('127.0.0.1', 'code', 5000, line => lines.push(line)), 'first\nsecond\n');
+    assert.deepEqual(lines, ['first', 'second']);
+  } finally {
+    server.close();
   }
 });

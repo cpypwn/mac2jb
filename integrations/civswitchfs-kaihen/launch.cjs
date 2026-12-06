@@ -55,7 +55,7 @@ function assertActive() {
   if (cancelled) throw Error('Operation cancelled');
 }
 
-function send(host, code, timeoutMs = 300000) {
+function send(host, code, timeoutMs = 300000, onLine = () => {}) {
   if (Buffer.byteLength(code) >= 500000) throw Error('Remote JS loader payload exceeds 500 KB');
   assertActive();
   return new Promise((resolve, reject) => {
@@ -85,6 +85,8 @@ function send(host, code, timeoutMs = 300000) {
         const at = pending.indexOf('\n');
         const line = pending.slice(0, at).replace(/\r$/, '');
         pending = pending.slice(at + 1);
+        try { onLine(line); }
+        catch (error) { finish(error); return; }
         response = (response + line + '\n').slice(-32768);
       }
     });
@@ -178,4 +180,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = {paths, verifyAssets, backup, install, main};
+module.exports = {paths, verifyAssets, send, backup, install, main};
