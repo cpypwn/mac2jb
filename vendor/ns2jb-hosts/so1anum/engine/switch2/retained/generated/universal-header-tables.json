@@ -1,0 +1,21 @@
+{
+  "version": 1,
+  "generatedBy": "engine/switch2/tools/generate-universal-header-tables.cjs",
+  "utf8": {
+    "file": "universal-header-utf8.bin",
+    "bytes": 18432,
+    "sha256": "5e102063cdf62e7e926159dff951e05693a76759eadaf57358c86d158927c56f"
+  },
+  "table": {
+    "file": "universal-header.bin",
+    "bytes": 32352,
+    "sha256": "60fe2052eeb6b9e7db3a18e3f5aa99776cdcf05f5e4fb0a4b9d031237a18b9f3",
+    "templates": 674,
+    "plannerMemoEntries": 36061,
+    "cycle": 163840,
+    "storageSizes": [
+      144827272,
+      144960616
+    ]
+  }
+}

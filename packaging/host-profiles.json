@@ -45,6 +45,26 @@
       "supportsModloader": true
     },
     {
+      "id": "so1anum",
+      "label": "so1anum",
+      "revision": "462ef1d279a23a7707f6a09dcaff3eff5e3259aa",
+      "upstream": "https://gitlab.com/so1anum/ns2jb",
+      "sourceDirectory": "vendor/ns2jb-hosts/so1anum",
+      "sourceSha256": "691ba828cc8b9c05f32b80af69ce49d66fde53cb6adc9e0a6b145f7bb5e7ff87",
+      "bootstrap": "assets/hosts/so1anum/bootstrap.bas",
+      "bootstrapSha256": "36bb765e53bb7b761b7e5ff6256283a019e34e96381ccb17685dd99aa64e8140",
+      "startArgumentCount": 5,
+      "supportsHeldRPC": false,
+      "supportsDemo": true,
+      "licenseStatus": "No license file supplied by this pinned upstream; README and original source notices are retained.",
+      "distributionManifest": "vendor/ns2jb-hosts/so1anum/SHA256SUMS",
+      "upstreamManifest": "packaging/ns2jb-so1anum-462ef1d-SHA256SUMS.upstream",
+      "supportedSmileBASIC": [
+        "4.4.9 full",
+        "4.4.6 demo"
+      ]
+    },
+    {
       "id": "BermTheSequel",
       "label": "BermTheSequel",
       "revision": "54b5952a761df24e39ec8552ac7a8b71eb979967",

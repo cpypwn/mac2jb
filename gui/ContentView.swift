@@ -459,10 +459,10 @@ struct ContentView: View {
                     Divider().overlay(.white.opacity(0.04))
                     VStack(alignment: .leading, spacing: 10) {
                         Text("SmileBASIC 4").font(.system(size: 16, weight: .semibold))
-                        Text("Use the saved Kurumuz bootstrap to run kaiHEN")
+                        Text("Use the saved ns2jb bootstrap to run kaiHEN")
                             .font(.system(size: 12)).foregroundStyle(Mac2jbTheme.muted)
                         Button("Jailbreak with ns2jb") {
-                            model.selectHost(.kurumuz)
+                            if !HostProfile.kaiHENHosts.contains(model.selectedHost) { model.selectHost(.kurumuz) }
                             showNS2JBSetup = true
                         }
                         .buttonStyle(PrimaryActionStyle(large: true))
@@ -820,13 +820,14 @@ struct ContentView: View {
                     note("Choose this Mac’s network connection on the main screen before starting the jailbreak.",
                          icon: "network", color: .orange)
                 }
-                if model.selectedHost == .kurumuz {
+                if HostProfile.kaiHENHosts.contains(model.selectedHost) {
                     VStack(alignment: .leading, spacing: 12) {
                         Text("Keep an SD card inserted. mac2jb transfers kaiHEN files during the jailbreak and types the Direct mode commands.")
                             .font(.system(size: 12)).foregroundStyle(Mac2jbTheme.muted)
                             .fixedSize(horizontal: false, vertical: true)
                         Button("Jailbreak with ns2jb") {
                             kaiHEN.startNs2jb(macAddress: model.selectedAddress,
+                                               host: model.selectedHost,
                                                runtimeRoot: model.runtime?.root,
                                                stageTimeoutMinutes: model.hostStageTimeoutMinutes,
                                                typing: KaiHENModel.TypingSettings(
@@ -867,7 +868,7 @@ struct ContentView: View {
                     Text("Already saved a compatible bootstrap?")
                         .font(.system(size: 12, weight: .semibold))
                     Text("9 arguments: pepsipu uses its own saved NS2 program.")
-                    Text("5 arguments: Kurumuz uses NS2. BermTheSequel has an extra check, so use its own saved copy.")
+                    Text("5 arguments: Kurumuz uses NS2. so1anum and BermTheSequel use their own saved copies.")
                     Text("If the matching program is already saved as \(model.selectedHost.saveName), you can skip both typing and saving.")
                     Button("Use saved \(model.selectedHost.saveName) bootstrap") {
                         showBootstrapSetup = false
@@ -1407,7 +1408,7 @@ struct ContentView: View {
                     Text("After changing hosts, type and save the selected host’s bootstrap before running ns2jb.")
                         .font(.system(size: 11)).foregroundStyle(Mac2jbTheme.muted)
                     if !model.selectedHost.supportsHeldRPC {
-                        Text("pepsipu closes RPC after verification. Choose Kurumuz or BermTheSequel for held RPC.")
+                        Text("\(model.selectedHost.label) closes RPC after verification. Choose kurumuz or BermTheSequel for held RPC.")
                             .font(.system(size: 11)).foregroundStyle(Mac2jbTheme.muted)
                     }
                     if !model.selectedHost.supportsDemo {

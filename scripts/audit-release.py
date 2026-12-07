@@ -19,6 +19,7 @@ required = {
     'mac2jb/vendor/macos_usb_gadget_poc/LICENSE-APSL-2.0.txt',
     'mac2jb/vendor/macos_usb_gadget_poc/usbgadget/LICENSE',
     'mac2jb/vendor/ns2jb/run.cjs',
+    'mac2jb/vendor/ns2jb-hosts/so1anum/run.cjs',
     'mac2jb/vendor/ns2jb-hosts/pepsipu/run.cjs',
     'mac2jb/vendor/ns2jb-hosts/kurumuz/run.cjs',
     'mac2jb/gui/HostProfile.swift',
@@ -224,20 +225,21 @@ with zipfile.ZipFile(archive) as z:
         try:
             registry = json.loads(z.read(host_profiles))
             pins = {
+                'so1anum': '462ef1d279a23a7707f6a09dcaff3eff5e3259aa',
                 'pepsipu': '95f5525089273c5fce0b95047f3600f8442e96ae',
                 'kurumuz': '2da1fda3e96fca854ad8eabc38c0ce00ca00b8b6',
                 'BermTheSequel': '54b5952a761df24e39ec8552ac7a8b71eb979967',
             }
             profiles = registry['profiles']
             if (registry.get('format') != 'mac2jb-host-profiles-v1' or registry.get('default') != 'kurumuz'
-                    or len(profiles) != 3 or {row['id'] for row in profiles} != set(pins)):
+                    or len(profiles) != 4 or {row['id'] for row in profiles} != set(pins)):
                 raise ValueError('invalid host profile registry')
             for row in profiles:
                 host = row['id']
                 folder = 'vendor/ns2jb' if host == 'BermTheSequel' else 'vendor/ns2jb-hosts/' + host
                 label = host
-                held = host != 'pepsipu'
-                demo = host in ('kurumuz', 'BermTheSequel')
+                held = host in ('kurumuz', 'BermTheSequel')
+                demo = host != 'pepsipu'
                 savekit = host == 'kurumuz'
                 modloader = host == 'kurumuz'
                 arity = 9 if host == 'pepsipu' else 5
@@ -266,7 +268,7 @@ with zipfile.ZipFile(archive) as z:
                     name = prefix + relative
                     if name not in names or hashlib.sha256(z.read(name)).hexdigest() != digest:
                         violations.append('missing or changed host source: ' + name)
-                source_names = ['run.cjs', 'bootstrap.bas'] + (['rpc.cjs', 'dump-firmware.cjs'] if row['supportsHeldRPC'] else [])
+                source_names = ['run.cjs', 'bootstrap.bas'] + [name for name in ('rpc.cjs', 'dump-firmware.cjs') if name in expected]
                 source_names += [name for name in expected if name.startswith('engine/')]
                 entries = [[name, hashlib.sha256(z.read(prefix + name)).hexdigest()] for name in sorted(source_names)]
                 source_digest = hashlib.sha256(json.dumps(entries, separators=(',', ':')).encode()).hexdigest()

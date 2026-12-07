@@ -78,6 +78,7 @@ import Combine
     private var attempt = UUID()
     private var stopRequested = false
     private var installed = false
+    private var ns2jbHost: HostProfile = .kurumuz
 
     func start(consoleAddress: String, runtimeRoot: URL?) {
         guard CivSwitchModel.validIPv4(consoleAddress) else { return }
@@ -85,9 +86,11 @@ import Combine
                stageTimeoutMinutes: nil, typing: nil)
     }
 
-    func startNs2jb(macAddress: String, runtimeRoot: URL?, stageTimeoutMinutes: Int,
+    func startNs2jb(macAddress: String, host: HostProfile, runtimeRoot: URL?, stageTimeoutMinutes: Int,
                     typing: TypingSettings) {
-        guard CivSwitchModel.validIPv4(macAddress), (1...60).contains(stageTimeoutMinutes) else { return }
+        guard CivSwitchModel.validIPv4(macAddress), (1...60).contains(stageTimeoutMinutes),
+              HostProfile.kaiHENHosts.contains(host) else { return }
+        ns2jbHost = host
         launch(path: .ns2jb, address: macAddress, runtimeRoot: runtimeRoot,
                stageTimeoutMinutes: stageTimeoutMinutes, typing: typing)
     }
@@ -110,7 +113,7 @@ import Combine
         let output = Pipe()
         task.executableURL = node
         task.arguments = [script.path, address, runtimeRoot.path] +
-            (stageTimeoutMinutes.map { [String($0)] } ?? [])
+            (stageTimeoutMinutes.map { [String($0), ns2jbHost.rawValue] } ?? [])
         task.currentDirectoryURL = runtimeRoot
         task.environment = KaiHENChannel.launchEnvironment()
         task.standardInput = FileHandle.nullDevice
@@ -203,7 +206,7 @@ import Combine
         case "running", "host-ready":
             phase = .running
             if type == "host-ready", let command = event["startCommand"] as? String {
-                guard PostBootstrapCommandSelection.validStartCommand(command, host: .kurumuz),
+                guard PostBootstrapCommandSelection.validStartCommand(command, host: ns2jbHost),
                       command.dropFirst(8).dropLast().split(separator: ",").dropFirst()
                         .joined(separator: ".") == macAddress else {
                     typingStatus = "The host START command is invalid. Enter commands manually after checking the host log."

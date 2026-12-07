@@ -1,0 +1,3 @@
+const RESIDENT_FRAME_OFFSET = 0x2100000;
+
+module.exports = {RESIDENT_FRAME_OFFSET};

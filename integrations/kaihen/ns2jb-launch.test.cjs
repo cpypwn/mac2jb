@@ -180,6 +180,13 @@ test('stops the acquisition host after native HEN startup fails', async t => {
   assert.equal(events.some(item => item.type === 'installed'), false);
 });
 
+test('accepts only the kurumuz and so1anum hosts', () => {
+  assert.equal(launcher.hostId(undefined), 'kurumuz');
+  assert.equal(launcher.hostId('so1anum'), 'so1anum');
+  assert.throws(() => launcher.hostId('pepsipu'), /kurumuz or so1anum/);
+  assert.throws(() => launcher.hostId('../kurumuz'), /kurumuz or so1anum/);
+});
+
 test('rejects invalid stage timeout before launching', async t => {
   const f = await fixture(t);
   await assert.rejects(launcher.launch({macIp: '10.0.0.205', runtimeRoot: f.root,

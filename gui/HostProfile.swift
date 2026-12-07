@@ -1,14 +1,15 @@
 import Foundation
 
 enum HostProfile: String, CaseIterable, Identifiable, Codable {
-    case pepsipu, kurumuz
+    case pepsipu, kurumuz, so1anum
     case bermTheSequel = "BermTheSequel"
 
-    static let availableHosts: [Self] = [.kurumuz, .pepsipu, .bermTheSequel]
+    static let availableHosts: [Self] = [.kurumuz, .so1anum, .pepsipu, .bermTheSequel]
+    static let kaiHENHosts: [Self] = [.kurumuz, .so1anum]
 
     var id: String { rawValue }
     var label: String { rawValue }
-    var supportsHeldRPC: Bool { self != .pepsipu }
+    var supportsHeldRPC: Bool { self == .kurumuz || self == .bermTheSequel }
     var supportsSaveKit: Bool { self == .kurumuz }
     var supportsModloader: Bool { self == .kurumuz }
     var supportsDemo: Bool { self != .pepsipu }

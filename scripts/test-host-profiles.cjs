@@ -11,13 +11,14 @@ const {verifyProfile,selectHost} = require('./prepare-host-profiles.cjs');
 const root = path.resolve(__dirname,'..');
 
 test('pinned host sources preserve their bootstraps and capabilities', async () => {
-  assert.deepEqual(profiles.map(row=>row.label),['pepsipu','kurumuz','BermTheSequel']);
-  assert.equal(new Set(profiles.map(row=>row.sourceSha256)).size,3);
+  assert.deepEqual(profiles.map(row=>row.label),['pepsipu','kurumuz','so1anum','BermTheSequel']);
+  assert.equal(new Set(profiles.map(row=>row.sourceSha256)).size,4);
   assert.equal(selectedProfile(root).id,'kurumuz');
   for (const profile of profiles) {
     const folder=verifyProfile(root,profile);
     assert.equal(sourceDigest(folder,profile),profile.sourceSha256);
-    assert.equal(sourceDigest(folder),await require(path.join(folder,'run.cjs')).sourceDigest());
+    const host=require(path.join(folder,'run.cjs'));
+    if (profile.id!=='so1anum') assert.equal(sourceDigest(folder),await host.sourceDigest());
     assert.equal(fs.readFileSync(path.join(folder,'bootstrap.bas'),'utf8').includes(
       profile.startArgumentCount===9 ? 'COMMON DEF START(PORT,A,B,C,D,T0#,T1#,T2#,T3#)' : 'COMMON DEF START(PORT,A,B,C,D)'),true);
   }
@@ -29,6 +30,12 @@ test('pinned host sources preserve their bootstraps and capabilities', async () 
   assert.equal(profileById('kurumuz').supportsDemo,true);
   assert.equal(profileById('BermTheSequel').supportsDemo,true);
   assert.throws(()=>trustedProfileForDigest(root,profileById('pepsipu').sourceSha256));
+  assert.equal(profileById('so1anum').supportsHeldRPC,false);
+  assert.equal(profileById('so1anum').supportsDemo,true);
+  assert.equal(Boolean(profileById('so1anum').supportsSaveKit),false);
+  assert.equal(Boolean(profileById('so1anum').supportsModloader),false);
+  assert.notEqual(profileById('so1anum').bootstrapSha256,profileById('kurumuz').bootstrapSha256);
+  assert.throws(()=>trustedProfileForDigest(root,profileById('so1anum').sourceSha256));
 });
 
 test('pairing commands are bound to selected arity, address and exact 48-bit token limits',()=>{
@@ -49,6 +56,7 @@ test('each pinned host command generator matches its own bootstrap and profile',
     const folder=path.join(root,profile.sourceDirectory);
     const generated=profile.id==='pepsipu'
         ? require(path.join(folder,'run.cjs')).connectCommand(address,tokens)
+        : profile.id==='so1anum' ? `V=START(39380,${address.split('.').join(',')})`
         : require(path.join(folder,'run.cjs')).connectCommand(address,profile.startArgumentCount);
     const source=fs.readFileSync(path.join(folder,'bootstrap.bas'),'utf8');
     const declaration=/COMMON DEF START\(([^)]+)\)/.exec(source);

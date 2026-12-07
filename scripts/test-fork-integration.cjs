@@ -114,7 +114,7 @@ test('CLI host settings override inherited modes while preserving explicit --rpc
     {arity: '5', rpc: '0', args: ['--rpc', '127.0.0.1']});
 });
 
-for(const id of ['pepsipu','kurumuz','BermTheSequel']) test(`GUI pairs with the actual pinned ${id} host and its unchanged bootstrap protocol`,
+for(const id of ['so1anum','pepsipu','kurumuz','BermTheSequel']) test(`GUI pairs with the actual pinned ${id} host and its unchanged bootstrap protocol`,
   {timeout:10000},async t=>{
     const {profileById,validStartCommand}=require('./host-profiles.cjs');
     const profile=profileById(id),source=fixture(t,false);
@@ -126,6 +126,7 @@ for(const id of ['pepsipu','kurumuz','BermTheSequel']) test(`GUI pairs with the 
     runner.recordHost(Number(record[0]));
     assert.equal(validStartCommand(record[1],profile,'127.0.0.1'),true);
     const hello=greeting();
+    if(id==='so1anum')hello.writeBigUInt64LE(2n,8);
     if(profile.startArgumentCount===9) {
       const fields=record[1].slice(8,-1).split(',');
       assert.equal(fields.length,9);

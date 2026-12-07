@@ -257,7 +257,7 @@ private struct GUIEvent: Decodable {
         self.runtime = runtime
         selectedHost = runtime?.host ?? .defaultHost
         activeHost = selectedHost
-        if !selectedHost.supportsHeldRPC { runMode = .exploitOnly }
+        if !selectedHost.supportsHeldRPC { runMode = .exploitOnly; activeRunMode = .exploitOnly }
         if let edition { activeEdition = edition; selectedEdition = edition }
         workflowProgress.selectMode(fullInstall: false)
         restoreTimingPreferences()

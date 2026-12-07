@@ -31,6 +31,12 @@ function requireAbsoluteDirectory(value, label) {
   return value;
 }
 
+function hostId(value) {
+  const id = value === undefined ? 'kurumuz' : value;
+  if (!['kurumuz', 'so1anum'].includes(id)) throw Error('kaiHEN host must be kurumuz or so1anum');
+  return id;
+}
+
 function stageTimeout(value) {
   const minutes = value === undefined ? 10 : Number(value);
   if (!Number.isSafeInteger(minutes) || minutes < 1 || minutes > 60)
@@ -156,15 +162,15 @@ async function launch(options) {
   const supportRoot = requireAbsoluteDirectory(options.supportRoot ||
     path.join(os.homedir(), 'Library', 'Application Support', 'mac2jb', 'KaiHEN'), 'kaiHEN support root');
   const hostRoot = requireAbsoluteDirectory(options.hostRoot ||
-    path.join(runtimeRoot, 'vendor/ns2jb-hosts/kurumuz'), 'Kurumuz host root');
+    path.join(runtimeRoot, 'vendor/ns2jb-hosts', hostId(options.host)), 'ns2jb host root');
   const node = options.node || path.join(runtimeRoot, 'node');
   const minutes = stageTimeout(options.stageTimeoutMinutes);
   const emit = options.emit || emitLine;
   const spec = options.spec || kaihen.ARCHIVES.kaihen;
   const archivePin = {...spec};
   if (!options.spawnProcess) await fs.access(node, constants.X_OK);
-  await regularFile(path.join(hostRoot, 'hen.cjs'), 'Kurumuz hen.cjs');
-  await regularFile(path.join(hostRoot, 'run.cjs'), 'Kurumuz run.cjs');
+  await regularFile(path.join(hostRoot, 'hen.cjs'), 'ns2jb hen.cjs');
+  await regularFile(path.join(hostRoot, 'run.cjs'), 'ns2jb run.cjs');
   await privateDirectory(supportRoot);
   emit(event('preparing', 'Preparing kaiHEN for SmileBASIC'));
   const chosen = options.spec ? archivePin : await channel.resolveSpec(archivePin,
@@ -226,15 +232,15 @@ async function launch(options) {
 }
 
 async function main(args = process.argv.slice(2)) {
-  if (args.length < 2 || args.length > 3)
-    throw Error('usage: node integrations/kaihen/ns2jb-launch.cjs MAC_IPV4 RUNTIME_ROOT [STAGE_TIMEOUT_MINUTES]');
+  if (args.length < 2 || args.length > 4)
+    throw Error('usage: node integrations/kaihen/ns2jb-launch.cjs MAC_IPV4 RUNTIME_ROOT [STAGE_TIMEOUT_MINUTES [HOST]]');
   const controller = new AbortController();
   const stop = () => controller.abort();
   process.on('SIGINT', stop);
   process.on('SIGTERM', stop);
   try {
     return await launch({macIp: args[0], runtimeRoot: args[1],
-      stageTimeoutMinutes: args[2], abortSignal: controller.signal,
+      stageTimeoutMinutes: args[2], host: args[3], abortSignal: controller.signal,
       kaihenChannel: process.env[channel.CHANNEL_ENV]});
   } finally {
     process.removeListener('SIGINT', stop);
@@ -247,5 +253,5 @@ if (require.main === module) main().catch(error => {
   process.exitCode = 1;
 });
 
-module.exports = {PREFIX, PACKAGE_FILES, stageTimeout, stagePackage, startCommand,
+module.exports = {PREFIX, PACKAGE_FILES, hostId, stageTimeout, stagePackage, startCommand,
   observe, launch, main};

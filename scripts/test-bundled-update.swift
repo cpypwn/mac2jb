@@ -8,7 +8,7 @@ import Foundation
         let ids = sources.map(\.id)
         precondition(ids.count == Set(ids).count)
         precondition(ids.count >= 9)
-        for id in ["host-kurumuz", "host-pepsipu", "host-BermTheSequel", "kaihen", "civswitch", "savekit",
+        for id in ["host-so1anum", "host-kurumuz", "host-pepsipu", "host-BermTheSequel", "kaihen", "civswitch", "savekit",
                    "ouncecake", "libusbd", "usb-gadget"] {
             precondition(ids.contains(id), "Missing bundled source \(id)")
         }

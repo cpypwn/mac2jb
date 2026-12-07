@@ -101,9 +101,9 @@ uploading its scripts does not verify FS escalation.
 ### SmileBASIC 4
 
 the [kurumuz ns2jb host](https://gitlab.com/kurumuz/ns2jb) starts kaiHEN
-from SmileBASIC. select **Jailbreak with ns2jb** under SmileBASIC 4 and leave an SD card in
-the Switch; the host transfers kaiHEN files after FS succeeds. use **Open first-time setup** if the matching
-Kurumuz bootstrap is not already saved. open SmileBASIC in Direct mode and
+from SmileBASIC. to use the [so1anum host](https://gitlab.com/so1anum/ns2jb) instead, choose it in developer options. select **Jailbreak with ns2jb** under SmileBASIC 4 and leave an SD card in
+the Switch; the host transfers kaiHEN files after FS succeeds. use **Open first-time setup** if the
+selected host's bootstrap is not already saved. open SmileBASIC in Direct mode and
 confirm the USB power direction. with the USB driver loaded, mac2jb types
 `LOAD`, `RUN`, `REMOVE`, and the five-argument `V=START(...)` command. without
 the driver, enter these commands manually. wait for the HEN PID and completion
@@ -177,7 +177,7 @@ is now supplying power to the Mac.
 ## type and save the ns2jb bootstrap
 
 a matching saved bootstrap can be reused. pepsipu uses a nine-argument
-program. kurumuz and BermTheSequel use their own five-argument programs, so keep each host's saved copy separate. if the matching program is already saved under the selected host's name,
+program. kurumuz, so1anum and BermTheSequel use their own five-argument programs, so keep each host's saved copy separate. held RPC, save tools, homebrew, the mod loader and the system-code dump run on kurumuz. if the matching program is already saved under the selected host's name,
 use the normal jailbreak setup. otherwise, choose the host in developer options
 and follow these steps.
 
@@ -253,7 +253,7 @@ for support, join the [StonedCold Discord server](https://discord.gg/Sy6QUkR5t).
 
 - [ouncebrew](https://github.com/ouncebrew/kaihen) — kaiHEN.
 - [Gezine](https://github.com/Gezine/CivSwitch) and s8n's [Civ7 host](https://github.com/s8n/civ7-fs-kaihen) and [CivSwitchFS-kaiHEN](https://github.com/s8n/CivSwitchFS-kaiHEN) — the Civilization VII entry point and kaiHEN paths.
-- [pepsipu](https://gitlab.com/pepsipu/ns2jb), [kurumuz](https://gitlab.com/kurumuz/ns2jb), and [BermTheSequel](https://gitlab.com/BermTheSequel/ns2jb2) — the SmileBASIC hosts.
+- [pepsipu](https://gitlab.com/pepsipu/ns2jb), [kurumuz](https://gitlab.com/kurumuz/ns2jb), [so1anum](https://gitlab.com/so1anum/ns2jb), and [BermTheSequel](https://gitlab.com/BermTheSequel/ns2jb2) — the SmileBASIC hosts.
 - [Malev0](https://github.com/Malev0/seedsow-fs-kaihen) — the Seedsow kaiHEN path.
 - [shinyquagsire](https://github.com/shinyquagsire23/libusbd) — macOS USB gadget support.
 - [dougchansan](https://github.com/dougchansan/ns2-savekit) — SaveKit.
