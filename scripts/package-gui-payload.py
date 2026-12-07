@@ -15,6 +15,12 @@ RUNTIME_MANIFEST = 'packaging/runtime-files.json'
 RESEARCH_ONLY_FOLDERS = (
     'integrations/gravcirc-fs',
     'integrations/balatro-fs',
+    'integrations/lovera1n.cjs',
+    'integrations/lovera1n.test.cjs',
+    'integrations/lovera1n-NOTICE.txt',
+    'integrations/civswitch/fs-kit',
+    'scripts/package-lovera1n.cjs',
+    'scripts/test-package-lovera1n.cjs',
 )
 EXCLUDED_PACKAGE_FOLDERS = (
     'integrations/kaihen-stremio',

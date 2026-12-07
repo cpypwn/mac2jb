@@ -159,9 +159,18 @@ with zipfile.ZipFile(archive) as z:
     except (KeyError, ValueError, TypeError):
         test_build = False
     if not test_build:
+        research_only = (
+            'integrations/gravcirc-fs', 'integrations/balatro-fs',
+            'integrations/lovera1n.cjs', 'integrations/lovera1n.test.cjs',
+            'integrations/lovera1n-NOTICE.txt', 'integrations/civswitch/fs-kit',
+            'scripts/package-lovera1n.cjs', 'scripts/test-package-lovera1n.cjs',
+        )
         for name in names:
             if ('cpypwn' in name.lower() or 'showcase' in name.lower()) and name.startswith('mac2jb/integrations/'):
                 violations.append('personal showcase in public source: ' + name)
+            relative = name.removeprefix('mac2jb/').rstrip('/')
+            if any(relative == path or relative.startswith(path + '/') for path in research_only):
+                violations.append('research-only file in public source: ' + name)
     def audit_inventory(label, manifest, prefix, manifest_sha256, count, exact=True):
         try:
             data = z.read(manifest)
