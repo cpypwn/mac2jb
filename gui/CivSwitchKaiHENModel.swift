@@ -1,6 +1,20 @@
 import Foundation
 import Combine
 
+enum CivSemiUntetheredSource: String, CaseIterable, Identifiable {
+    case s8n, civAutoloader
+
+    static let defaultsKey = "civSemiUntetheredSource"
+
+    var id: String { rawValue }
+    var label: String { self == .s8n ? "s8n" : "Civ-Autoloader" }
+    var name: String { self == .s8n ? "CivSwitchFS kaiHEN" : "Civ-Autoloader" }
+    var script: String {
+        self == .s8n ? "integrations/civswitchfs-kaihen/launch.cjs" : "integrations/civ-autoloader/launch.cjs"
+    }
+    var logName: String { self == .s8n ? "civswitchfs-kaihen.log" : "civ-autoloader.log" }
+}
+
 @MainActor final class CivSwitchKaiHENModel: ObservableObject {
     enum Phase: Equatable { case idle, preparing, backup, transfer, running, stopping, complete, failed }
 
@@ -17,13 +31,16 @@ import Combine
     private var attempt = UUID()
     private var stopRequested = false
     private var completed = false
+    private var source = CivSemiUntetheredSource.s8n
 
-    func startInstall(consoleAddress: String, runtimeRoot: URL?) {
+    func startInstall(consoleAddress: String, runtimeRoot: URL?, source: CivSemiUntetheredSource) {
+        guard !isRunning else { return }
+        self.source = source
         launch(consoleAddress: consoleAddress, runtimeRoot: runtimeRoot)
     }
 
     private func launch(consoleAddress: String?, runtimeRoot: URL?) {
-        guard !isRunning else { return }
+        let name = source.name
         diagnosticLogURL = nil
         guard consoleAddress.map(CivSwitchModel.validIPv4) == true else {
             fail("Enter a valid Switch IPv4 address")
@@ -34,14 +51,14 @@ import Combine
             return
         }
         let node = runtimeRoot.appendingPathComponent("node")
-        let script = runtimeRoot.appendingPathComponent("integrations/civswitchfs-kaihen/launch.cjs")
+        let script = runtimeRoot.appendingPathComponent(source.script)
         guard FileManager.default.isExecutableFile(atPath: node.path),
               FileManager.default.fileExists(atPath: script.path) else {
-            fail("The CivSwitchFS kaiHEN launcher is missing from this app")
+            fail("The \(name) launcher is missing from this app")
             return
         }
-        guard let diagnostic = Self.makeDiagnosticLog() else {
-            fail("Could not create a private CivSwitchFS kaiHEN session log")
+        guard let diagnostic = Self.makeDiagnosticLog(named: source.logName) else {
+            fail("Could not create a private \(name) session log")
             return
         }
 
@@ -55,7 +72,7 @@ import Combine
         task.standardError = output
 
         phase = .preparing
-        status = "Preparing CivSwitchFS kaiHEN install"
+        status = "Preparing \(name) install"
         log = ""
         errorMessage = nil
         progressStep = 0
@@ -68,7 +85,7 @@ import Combine
         do { try task.run() }
         catch {
             process = nil
-            fail("Could not start CivSwitchFS kaiHEN: \(error.localizedDescription)")
+            fail("Could not start \(name): \(error.localizedDescription)")
             return
         }
 
@@ -95,7 +112,7 @@ import Combine
         guard let process, !stopRequested else { return }
         stopRequested = true
         phase = .stopping
-        status = "Stopping CivSwitchFS kaiHEN"
+        status = "Stopping \(source.name)"
         process.terminate()
     }
 
@@ -134,7 +151,7 @@ import Combine
             completed = true
             progressStep = 1
         case "failed":
-            errorMessage = message ?? "CivSwitchFS kaiHEN did not complete"
+            errorMessage = message ?? "\(source.name) did not complete"
         default: break
         }
     }
@@ -144,14 +161,14 @@ import Combine
         process = nil
         if stopRequested {
             phase = .idle
-            status = "CivSwitchFS kaiHEN stopped"
+            status = "\(source.name) stopped"
         } else if code == 0 && completed && errorMessage == nil {
             phase = .complete
             if status.isEmpty {
-                status = "CivSwitchFS kaiHEN trigger installed"
+                status = "\(source.name) trigger installed"
             }
         } else {
-            let failure = errorMessage ?? "CivSwitchFS kaiHEN stopped before installation completed. See session details."
+            let failure = errorMessage ?? "\(source.name) stopped before installation completed. See session details."
             fail(failure)
         }
     }
@@ -178,14 +195,14 @@ import Combine
         } catch { }
     }
 
-    private static func makeDiagnosticLog() -> URL? {
+    private static func makeDiagnosticLog(named name: String) -> URL? {
         guard let support = FileManager.default.urls(for: .applicationSupportDirectory,
                                                      in: .userDomainMask).first else { return nil }
         let directory = support.appendingPathComponent("mac2jb/Sessions/\(UUID().uuidString)", isDirectory: true)
         do {
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true,
                                                     attributes: [.posixPermissions: 0o700])
-            let file = directory.appendingPathComponent("civswitchfs-kaihen.log")
+            let file = directory.appendingPathComponent(name)
             guard FileManager.default.createFile(atPath: file.path, contents: nil,
                                                  attributes: [.posixPermissions: 0o600]) else { return nil }
             return file

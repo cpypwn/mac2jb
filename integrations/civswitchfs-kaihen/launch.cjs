@@ -132,7 +132,7 @@ async function backup(host, files, transport = send, backupRoot = path.join(appl
 }
 
 async function install(host, runtimeRoot, transport = send, options = {}) {
-  const files = verifyAssets(runtimeRoot);
+  const files = options.files || verifyAssets(runtimeRoot);
   const backupFolder = await backup(host, files, transport, options.backupRoot);
   assertActive();
   const bootstrap = fs.readFileSync(files.bootstrap, 'ascii');
@@ -171,13 +171,20 @@ async function main(args = process.argv.slice(2)) {
   throw Error('usage: launch.cjs install SWITCH_IPV4 RUNTIME_ROOT');
 }
 
-if (require.main === module) {
-  process.on('SIGINT', () => { cancelled = true; activeSocket?.destroy(Error('Operation cancelled')); });
-  process.on('SIGTERM', () => { cancelled = true; activeSocket?.destroy(Error('Operation cancelled')); });
-  main().catch(error => {
+function cancel() {
+  cancelled = true;
+  activeSocket?.destroy(Error('Operation cancelled'));
+}
+
+function run(entry) {
+  process.on('SIGINT', cancel);
+  process.on('SIGTERM', cancel);
+  entry().catch(error => {
     emit('failed', activePhase, error.message);
     process.exitCode = 1;
   });
 }
 
-module.exports = {paths, verifyAssets, send, backup, install, main};
+if (require.main === module) run(main);
+
+module.exports = {paths, verifyAssets, send, backup, install, main, emit, run};

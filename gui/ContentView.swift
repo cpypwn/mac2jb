@@ -34,6 +34,7 @@ struct ContentView: View {
     @StateObject private var bundledUpdates = BundledUpdateChecker()
     @AppStorage(KaiHENChannel.defaultsKey) private var kaiHENChannel: KaiHENChannel = .pinned
     @AppStorage(CivSwitchHost.defaultsKey) private var civSwitchHost: CivSwitchHost = .s8n
+    @AppStorage(CivSemiUntetheredSource.defaultsKey) private var civSemiSource: CivSemiUntetheredSource = .s8n
     @State private var smilePowerConfirmed = false
     @State private var smileDirectModeConfirmed = false
     @State private var civLoaderConfirmed = false
@@ -1399,13 +1400,22 @@ struct ContentView: View {
             Button("Semi-untethered · experimental") {
                 civKaiHEN.startInstall(
                     consoleAddress: civSwitchConsoleAddress.trimmingCharacters(in: .whitespacesAndNewlines),
-                    runtimeRoot: model.runtime?.root)
+                    runtimeRoot: model.runtime?.root, source: civSemiSource)
                 if civKaiHEN.phase != .idle { showCivSwitchSetup = false }
             }
             .buttonStyle(.bordered)
             .disabled(!civLoaderConfirmed || !civSwitchAddressValid || model.runtime == nil ||
                       configurationLocked || updater.blocksNewSession)
+            if civSemiSource == .civAutoloader {
+                Text(civAutoloaderNote)
+                    .font(.system(size: 11)).foregroundStyle(Mac2jbTheme.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
         }
+    }
+
+    private var civAutoloaderNote: String {
+        "Installs SeanHeuc’s Civ-Autoloader 1.5 save. Load Game then runs CivSwitchFS and boots kaiHEN without the Mac. Copy kaiHEN 20261127.1 or newer to the SD card first, with bootstrap.bin in /kaihen. mac2jb backs up your saves first."
     }
 
     private var civSwitchSetup: some View {
@@ -1613,6 +1623,38 @@ struct ContentView: View {
                         Text("Keep an SD card inserted. The host transfers kaiHEN files after FS succeeds.")
                             .font(.system(size: 11)).foregroundStyle(Mac2jbTheme.muted)
                     }
+                    Divider()
+                    HStack(spacing: 8) {
+                        Text("Semi-untethered").font(.system(size: 11, weight: .medium))
+                        Menu {
+                            ForEach(CivSemiUntetheredSource.allCases) { source in
+                                Button(source.label) { civSemiSource = source }
+                            }
+                        } label: {
+                            MintDropdownLabel(title: civSemiSource.label)
+                        }
+                        .menuStyle(.button).menuIndicator(.hidden)
+                        .buttonStyle(.plain)
+                        .disabled(configurationLocked || updater.blocksNewSession)
+                    }
+                    HStack(spacing: 16) {
+                        Button("Install semi-untethered save") {
+                            civKaiHEN.startInstall(
+                                consoleAddress: civSwitchConsoleAddress.trimmingCharacters(in: .whitespacesAndNewlines),
+                                runtimeRoot: model.runtime?.root, source: civSemiSource)
+                        }
+                        .disabled(!civLoaderConfirmed || !civSwitchAddressValid || model.runtime == nil ||
+                                  configurationLocked || updater.blocksNewSession)
+                        if civKaiHEN.isRunning {
+                            Button(civKaiHEN.phase == .stopping ? "Stopping…" : "Stop", role: .destructive) { civKaiHEN.stop() }
+                                .disabled(civKaiHEN.phase == .stopping)
+                        }
+                    }
+                    Text(civSemiSource == .civAutoloader
+                         ? civAutoloaderNote
+                         : "Installs s8n’s kaiHEN trigger save. Load Game then runs kaiHEN. mac2jb backs up your saves first.")
+                        .font(.system(size: 11)).foregroundStyle(Mac2jbTheme.muted)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
             }
             panel { keyboardControls }.id("keyboard-controls")

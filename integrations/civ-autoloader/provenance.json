@@ -1,0 +1,21 @@
+{
+  "source": "https://github.com/SeanHeuc/Civ-Autoloader",
+  "commit": "92e5a2d55f2ef3d6d5749eebe0a0aaa248bdc94e",
+  "civSwitchFS": {
+    "source": "https://github.com/SeanHeuc/CivSwitchFS",
+    "commit": "f97458f80aaf21e74fc84144ad1065d73f6a2041"
+  },
+  "release": "https://github.com/SeanHeuc/Civ-Autoloader/releases/tag/v1.5",
+  "releaseAsset": "civ-autoloader-esp32-1.5.zip",
+  "releaseAssetSha256": "f11eb9f20de5f5daed84b1998ec5a92c78af7c31cff54b4d1769607613349dee",
+  "bootstrapSource": "blob_apply.bin in the release asset, base64-decoded",
+  "rebuild": "CIV_BUILD_UTC=2026-12-01T14:27:17Z node tools/persist-build.mjs in upstream/third_party/CivSwitchFS with esbuild 0.28.2 and vendor/CivSwitch/installer-creator/save_template.bin as persist/save_template.bin reproduces the release stage byte for byte",
+  "builder": "esbuild 0.28.2",
+  "persistBootstrapSha256": "8dfd0ec4e90acb4dc3586f8e185e3b43d2117017d45f7e725d69dd22e0f3b714",
+  "stageSha256": "2bf65a24d39ef810242e86263783a3e8b1cbc64a3e0461a4ea602ca64881c77f",
+  "saveTemplateSha256": "32fa8a0d6dd0a480d8e541e63ea44c4619bc6f7be4282cfc3cb6a4f6d305dfae",
+  "kaihen": {
+    "minimumRelease": "20261127.1",
+    "sdFiles": ["/hbmenu.nro", "/kaihen/bootstrap.bin", "/kaihen/bin/hen/main", "/kaihen/bin/ro/main", "/kaihen/bin/game/main"]
+  }
+}

@@ -89,6 +89,12 @@ copy that release's `sdcard/` folder to the card's root, then copy its
 jailbreaks install the same release with **Pinned (reviewed)**; with **Latest
 release** they can install a newer one, so copy the files again after using one.
 
+to use [SeanHeuc's Civ-Autoloader](https://github.com/SeanHeuc/Civ-Autoloader) 1.5 instead, choose it
+under **Semi-untethered** in developer options. it installs Civ-Autoloader's save through the same
+loader, and **Load Game** then runs CivSwitchFS and boots kaiHEN on its own. it needs kaiHEN
+20261127.1 or newer on the card: copy the release's `sdcard/` folder to the card's root, then copy
+its `bootstrap.bin` to `/kaihen/bootstrap.bin`.
+
 ### Seedsow Lullaby
 
 select **Jailbreak with Seedsow FS** under Seedsow Lullaby. open your existing Artemis launcher save
@@ -259,6 +265,7 @@ for support, join the [StonedCold Discord server](https://discord.gg/Sy6QUkR5t).
 - [ouncebrew](https://github.com/ouncebrew/kaihen) — kaiHEN.
 - [Gezine](https://github.com/Gezine/CivSwitch) and s8n's [Civ7 host](https://github.com/s8n/civ7-fs-kaihen) and [CivSwitchFS-kaiHEN](https://github.com/s8n/CivSwitchFS-kaiHEN) — the Civilization VII entry point and kaiHEN paths.
 - [Nerisma](https://github.com/ItsNerisma/CivSwitchFS) — CivSwitchFS.
+- [SeanHeuc](https://github.com/SeanHeuc/Civ-Autoloader) — Civ-Autoloader.
 - [pepsipu](https://gitlab.com/pepsipu/ns2jb), [kurumuz](https://gitlab.com/kurumuz/ns2jb), [so1anum](https://gitlab.com/so1anum/ns2jb), and [BermTheSequel](https://gitlab.com/BermTheSequel/ns2jb2) — the SmileBASIC hosts.
 - [Malev0](https://github.com/Malev0/seedsow-fs-kaihen) — the Seedsow kaiHEN path.
 - [shinyquagsire](https://github.com/shinyquagsire23/libusbd) — macOS USB gadget support.
