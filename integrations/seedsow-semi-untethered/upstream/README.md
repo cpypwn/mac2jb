@@ -1,6 +1,6 @@
 # seedsow-semi-untethered — Standalone On-Console `fsp-srv` + `kaiHEN` for *Seedsow Lullaby* (Switch 2)
 
-[![Download v1.0.0 (.zip)](https://img.shields.io/badge/Download_Release-v1.0.0_(.zip)-2ea44f?style=for-the-badge&logo=gitlab)](https://gitlab.com/rushinz/seedsow-semi-untethered/-/releases/v1.0.0/downloads/seedsow-semi-untethered-v1.0.0.zip)
+[![Download v1.0.2 (.zip)](https://img.shields.io/badge/Download_Release-v1.0.2_(.zip)-2ea44f?style=for-the-badge&logo=gitlab)](https://gitlab.com/rushinz/seedsow-semi-untethered/-/releases/v1.0.2/downloads/seedsow-semi-untethered-v1.0.2.zip)
 [![Releases Page](https://img.shields.io/badge/GitLab-Releases_Page-fc6d26?style=for-the-badge&logo=gitlab)](https://gitlab.com/rushinz/seedsow-semi-untethered/-/releases)
 
 A **100% standalone, semi-untethered on-console Lua 5.1 port** of the `fsp-srv` + `kaiHEN` exploit chain for *Seedsow Lullaby* (**Trial/Demo `010075901ad6b000`** and **Retail Full Game `010075801ad6a000`**) on Nintendo Switch 2 (Ounce).
@@ -27,7 +27,7 @@ Once uploaded to `save:/` a single time, the entire chain runs **directly inside
 ## 1. One-Time Setup & Installation
 
 ### Step A — MicroSD Card Layout
-Download the latest `kaiHEN` release zip from [`ouncebrew/kaihen/releases`](https://github.com/ouncebrew/kaihen/releases) and extract it to your microSD card (directly to the SD root `/`, into `/kaihen/` or a `/kaihen-.../` subfolder, or by copying `sdcard/*` to the SD root and `bootstrap.bin` to `/kaihen/bin/bootstrap.bin` — on first run, `s2_kaihen.lua` automatically locates and organizes extracted `kaiHEN` release files into the structure below):
+Download the latest `kaiHEN` release zip from [`ouncebrew/kaihen/releases`](https://github.com/ouncebrew/kaihen/releases). Copy the **contents** of its `sdcard/` folder to the root of your microSD card (`sdmc:/`) and place `bootstrap.bin` at `/kaihen/bin/bootstrap.bin` (or extract the zip directly to `/`, into `/kaihen/`, or into a `/kaihen-.../` subfolder — on first run, `s2_kaihen.lua` automatically locates and merges `sdcard/` trees and `bootstrap.bin` into the structure below):
 
 ```text
 sdmc:/
@@ -40,8 +40,10 @@ sdmc:/
 │   │   │   └── main
 │   │   ├── hen/
 │   │   │   └── main
-│   │   └── game/
-│   │       └── main
+│   │   ├── game/
+│   │   │   └── main
+│   │   └── attach/
+│   │       └── subsdk           # kaiHEN 20261201+ plugin attach module
 │   └── lib/
 │       ├── libounce.so.1
 │       └── ... (shared libraries from sdcard/kaihen/lib/)

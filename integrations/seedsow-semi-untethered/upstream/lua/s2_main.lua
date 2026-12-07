@@ -383,33 +383,71 @@ function M.start_frame_runner()
 
     -- Per-attempt state across sub-stage frames
     local tracker, config, setup, campaign_state, alias_res, rel_res = nil, nil, nil, nil, nil, nil
-    local promoted_ok, safe_to_retry = false, false
+    local promoted_ok, safe_to_retry, user_stopped = false, false, false
+    local cleanup_finished, cleanup_ok = false, false
+    local stage_c_done, stage_c_ok = false, false
     local t_attempt0, t_r0, t_p0 = 0, 0, 0
+    local next_phase
+    local sd_log_written = false
+
+    -- A live worker means a wave may still be talking to fsp-srv; cleanup must not issue
+    -- retirement waves or /hole filesystem IPC against an unknown state.
+    local function any_workers_live()
+        local workers = setup and setup.waveData and setup.waveData.workers
+        if not workers then return false end
+        for i = 1, #workers do
+            local w = workers[i]
+            if w and w.thread and w.thread ~= 0 and not w.joined then return true end
+        end
+        return false
+    end
+
+    -- Sub-stages get this instead of is_stop_pressed(); once latched it stays true.
+    local function should_stop()
+        if user_stopped or is_stop_pressed() then
+            user_stopped = true
+            return true
+        end
+        return false
+    end
 
     if _G.n2h_clear then _G.n2h_clear() end
     buf_log("=== Seedsow Semi-Untethered fsp-srv + kaiHEN (No PC / No RPC) ===")
     flush_new_lines()
 
     local function finish_run()
-        flush_new_lines()
-        append_sd_log(rt, fs, log_lines)
-        _G.e:setEventHandler{ onEnterFrame = "n2h_launcher_idle" }
+        -- Mark done first: a display or handler error must not leave this machine re-enterable.
         phase = "done"
+        flush_new_lines()
+        if not sd_log_written then
+            sd_log_written = true
+            append_sd_log(rt, fs, log_lines)
+        end
+        _G.e:setEventHandler{ onEnterFrame = "n2h_launcher_idle" }
     end
 
     function _G.s2_step_frame()
         if phase == "done" then return end
         local ok_step, err_step = xpcall(function()
-            if is_stop_pressed() and phase ~= "cleanup" and phase ~= "kaihen" then
+            if phase ~= "cleanup" and phase ~= "kaihen" and should_stop() then
                 buf_log("STOP: aborted by user button")
                 if setup and setup.ok then
                     phase = "cleanup"
                 else
+                    -- Nothing was opened for this attempt; drop the previous verdict so a
+                    -- throw inside finish_run() cannot describe it as already retired.
+                    cleanup_finished, cleanup_ok, safe_to_retry = false, false, false
                     return finish_run()
                 end
             end
 
             if phase == "setup" then
+                -- Drop the previous attempt's state first: anything that throws in this
+                -- phase must not leave the FATAL cleanup looking at a stale setup table
+                -- whose handles were already closed.
+                tracker, setup, campaign_state, alias_res, rel_res = nil, nil, nil, nil, nil
+                promoted_ok, safe_to_retry = false, false
+                cleanup_finished, cleanup_ok = false, false
                 if attempt > 1 and _G.n2h_clear then
                     _G.n2h_clear()
                     screen_lines = 0
@@ -429,8 +467,6 @@ function M.start_frame_runner()
                         guardDelays = carried_schedule.baselineGuardDelays or {unpack(config.guardDelays)},
                     }
                 end
-                setup, campaign_state, alias_res = nil, nil, nil
-                promoted_ok, safe_to_retry = false, false
                 t_attempt0 = rt.now_ms()
                 prep_ms, race_ms, promote_ms = 0, 0, 0
 
@@ -440,39 +476,44 @@ function M.start_frame_runner()
                 if not setup.ok then
                     buf_log("SETUP FAIL: " .. tostring(setup.failureReason))
                     RACE.log_attempt_summary(config, false, rt.now_ms() - t_attempt0, buf_log)
-                    phase = "cleanup"
+                    next_phase = "cleanup"
                 else
-                    phase = "campaign"
+                    next_phase = "campaign"
                 end
+                -- Flush before the transition: if the display layer throws, FATAL still sees
+                -- the phase that owns these handles and can run the real cleanup.
                 flush_new_lines()
+                phase = next_phase
 
             elseif phase == "campaign" then
                 t_r0 = rt.now_ms()
-                campaign_state = RACE.run_control_wave_loop(rt, fs, setup, config, buf_log, is_stop_pressed)
+                campaign_state = RACE.run_control_wave_loop(rt, fs, setup, config, buf_log, should_stop)
                 if not campaign_state.canaryQualified then
                     race_ms = math.floor((rt.now_ms() - t_r0) + 0.5)
                     buf_log("CAMPAIGN: canary did not flip in this attempt")
                     RACE.log_attempt_summary(config, false, rt.now_ms() - t_attempt0, buf_log)
-                    phase = "cleanup"
+                    next_phase = "cleanup"
                 else
                     buf_log("CAMPAIGN: qualified canary flip! Installing cache alias...")
-                    phase = "alias"
+                    next_phase = "alias"
                 end
                 flush_new_lines()
+                phase = next_phase
 
             elseif phase == "alias" then
-                alias_res = RACE.prepare_and_install_alias(rt, fs, setup, config, campaign_state, buf_log, is_stop_pressed)
+                alias_res = RACE.prepare_and_install_alias(rt, fs, setup, config, campaign_state, buf_log, should_stop)
                 race_ms = math.floor((rt.now_ms() - t_r0) + 0.5)
                 RACE.log_attempt_summary(config, alias_res.aliasInstalled, rt.now_ms() - t_attempt0, buf_log)
                 if not alias_res.aliasInstalled then
                     buf_log("ALIAS FAIL: " .. tostring(alias_res.failureReason or "copy steps incomplete"))
-                    phase = "cleanup"
+                    next_phase = "cleanup"
                 else
                     M.last_alias = alias_res
                     buf_log("ALIAS OK! Discovering pointers & promoting fsp-srv...")
-                    phase = "discover"
+                    next_phase = "discover"
                 end
                 flush_new_lines()
+                phase = next_phase
 
             elseif phase == "discover" then
                 t_p0 = rt.now_ms()
@@ -481,40 +522,53 @@ function M.start_frame_runner()
                 if not rel_res.ok or #rel_res.pointerCandidates == 0 then
                     promote_ms = math.floor((rt.now_ms() - t_p0) + 0.5)
                     buf_log("DISCOVERY FAIL: no pointer candidates")
-                    phase = "cleanup"
+                    next_phase = "cleanup"
                 else
-                    phase = "promote"
+                    next_phase = "promote"
                 end
                 flush_new_lines()
+                phase = next_phase
 
             elseif phase == "promote" then
                 local prom = PROMOTE.qualify_and_promote(rt, fs, setup, config, campaign_state,
-                    alias_res, rel_res.pointerCandidates, buf_log, is_stop_pressed)
+                    alias_res, rel_res.pointerCandidates, buf_log, should_stop)
                 promote_ms = math.floor((rt.now_ms() - t_p0) + 0.5)
                 if prom.ok and prom.promotionRetained then
                     promoted_ok = true
                 else
                     buf_log("PROMOTE FAIL: " .. tostring(prom.failureReason))
                 end
-                phase = "cleanup"
                 flush_new_lines()
+                phase = "cleanup"
 
             elseif phase == "cleanup" then
                 if setup and setup.ok then
                     local clean_ok, clean_res = pcall(PROMOTE.retire_and_cleanup_attempt,
                         rt, fs, setup, config, campaign_state, alias_res, promoted_ok, buf_log)
+                    -- clean_ok/clean_res are block-scoped here; record the verdict inside.
+                    cleanup_ok = clean_ok and clean_res ~= nil
                     if clean_ok and clean_res then
                         safe_to_retry = clean_res.safeToRetry
+                    elseif not clean_ok then
+                        -- Fail closed: an error inside cleanup leaves the state unverified.
+                        buf_log("CLEANUP ERROR: " .. tostring(clean_res))
+                        if promoted_ok then
+                            buf_log("WARN: continuing to Stage C; the retained endpoint is kept by design")
+                        end
                     end
                 else
                     safe_to_retry = true
+                    cleanup_ok = true      -- no setup, so nothing was opened or retired
                 end
+                cleanup_finished = true
                 rt.end_alloc_tracking(tracker)
                 local workers_quiesced = (not campaign_state) or (campaign_state.workerStateSafe == true)
                 local retained_active  = (alias_res and alias_res.retainedEndpointActive == true)
                 if not promoted_ok and not retained_active and workers_quiesced then
                     rt.free_tracked_allocs(tracker)
                 end
+                -- Settled: drop the state so a later throw cannot retire these handles twice.
+                setup, campaign_state, alias_res = nil, nil, nil
                 -- Keep proven Seedsow roleDelays fixed across attempts (probe-reserved-gap-seedsow.cjs:541)
                 carried_schedule = nil
                 local total_attempt_ms = math.floor((rt.now_ms() - t_attempt0) + 0.5)
@@ -536,6 +590,11 @@ function M.start_frame_runner()
                     buf_log("STOP: retry unsafe! DO NOT close game; hold Power 15s to power off")
                     return finish_run()
                 end
+                if user_stopped then
+                    -- MINUS was pressed for this attempt: stop even though cleanup verified.
+                    buf_log("STOP: user stop honoured; cleanup verified safe to restart")
+                    return finish_run()
+                end
                 if attempt < max_attempts then
                     attempt = attempt + 1
                     rt.wait_ms(RETRY_PAUSE_MS)
@@ -550,6 +609,7 @@ function M.start_frame_runner()
                 local t_ro0 = rt.now_ms()
                 local kaihen_mod = load_kaihen_module(rt, fs, buf_log)
                 local ok_kh, startup_or_err = pcall(kaihen_mod.run_kaihen, rt, fs, buf_log)
+                stage_c_done, stage_c_ok = true, ok_kh
                 local ro_ms = math.floor((rt.now_ms() - t_ro0) + 0.5)
                 local total_ms = math.floor((rt.now_ms() - t_run0) + 0.5)
                 buf_log(string.format("SUMMARY: Prep=%dms Race=%dms Promote=%dms ro_takeover=%dms | Total=%dms",
@@ -562,10 +622,60 @@ function M.start_frame_runner()
         end, function(er) return tostring(er) end)
         if not ok_step then
             buf_log("FATAL: " .. tostring(err_step))
+            user_stopped = true
+            if promoted_ok and not stage_c_done then
+                -- Promotion succeeded but Stage C never completed: the endpoint is dirty.
+                buf_log("STOP: promoted but Stage C did not complete! DO NOT close game; hold Power 15s to power off")
+            elseif setup and setup.ok and phase ~= "cleanup" and phase ~= "kaihen" then
+                if any_workers_live() then
+                    campaign_state = campaign_state or {}
+                    campaign_state.workerStateSafe = false
+                    buf_log("FATAL: worker threads still live; skipping filesystem cleanup")
+                end
+                buf_log("CLEANUP: running after fatal error")
+                local clean_ok, clean_res = pcall(PROMOTE.retire_and_cleanup_attempt,
+                    rt, fs, setup, config, campaign_state, alias_res, promoted_ok, buf_log)
+                -- Detach before logging: a throwing __tostring or an OOM here must not
+                -- leave the machine re-enterable with this attempt's setup still set.
+                setup, campaign_state, alias_res = nil, nil, nil
+                phase = "done"
+                if not clean_ok then
+                    buf_log("CLEANUP ERROR: " .. tostring(clean_res))
+                    buf_log("STOP: cleanup failed! DO NOT close game; hold Power 15s to power off")
+                elseif not clean_res or not clean_res.safeToRetry then
+                    buf_log("STOP: retry unsafe! DO NOT close game; hold Power 15s to power off")
+                else
+                    buf_log("CLEANUP: verified safe after fatal error")
+                end
+            elseif stage_c_done then
+                if stage_c_ok then
+                    buf_log("WARN: post-Stage-C error; the handoff had already completed")
+                else
+                    buf_log("STOP: Stage C failed! DO NOT close game; hold Power 15s to power off")
+                end
+            elseif cleanup_finished then
+                if cleanup_ok and safe_to_retry then
+                    buf_log("WARN: post-cleanup error; attempt already retired and safe to restart")
+                else
+                    buf_log("STOP: retry unsafe! DO NOT close game; hold Power 15s to power off")
+                end
+            elseif phase == "cleanup" or phase == "kaihen" then
+                -- Entered cleanup or Stage C but never produced a verdict: handles may still
+                -- be open, so this is never a silent skip.
+                buf_log("STOP: state unverified! DO NOT close game; hold Power 15s to power off")
+            else
+                buf_log("CLEANUP: skipped (phase=" .. tostring(phase) .. ", no verified setup)")
+            end
+            -- Mark done before the remaining calls: if a flush or handler swap throws, a
+            -- later frame tick must not re-enter this machine and retire these handles again.
+            setup, campaign_state, alias_res = nil, nil, nil
+            phase = "done"
             if tracker then
                 rt.end_alloc_tracking(tracker)
+                tracker = nil
             end
             finish_run()
+            return
         end
     end
 

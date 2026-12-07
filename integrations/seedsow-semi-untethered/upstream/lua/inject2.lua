@@ -144,7 +144,7 @@ local function launch(mode)
 
 	e:setEventHandler{ onEnterFrame = "n2h_launcher_idle" }
 	n2h_clear()
-	if payload == "save:/http2.lua" then print = _G.n2h_orig_print end
+	if payload == "save:/http2.lua" or payload == "save:/ax_http2.lua" then print = _G.n2h_orig_print end
 	e:include(core_path)
 	e:include(payload)
 end

@@ -36,9 +36,9 @@ function M.create_config(attempt_idx)
         SLOT_SIZE                  = 0x800,
         attemptIndex               = attempt_idx or 1,
         WAVE_READ_SIZE             = 0x180000,
-        DIRTY_FILE_SIZE            = 0x800000,  -- 8 MiB dirty write
+        DIRTY_FILE_SIZE            = 0x700000,  -- 7 MiB dirty write (1 MiB under the BC save cap)
         MAX_CONTROL_WAVES          = 13,
-        MAX_COPY_ATTEMPTS          = 20,
+        MAX_COPY_ATTEMPTS          = 10,
         COPY_BATCHES               = 1,
         MAX_ADDRESS_CANDIDATES     = 5,
         MAX_POOL_REFINEMENT_READS  = 16,
@@ -240,6 +240,13 @@ function M.setup_attempt(rt, fs, config, log_fn)
     end
     if fs.ipc_create_file(temporary_handle, marker_path, 1) ~= 0 then
         return fail_setup("span-marker-create-failed", true)
+    end
+
+    -- Commit the scratch tree before any wave: its metadata must not still be dirty when a
+    -- wave writes DIRTY_FILE_SIZE bytes, or both together can pass the ~8 MiB save cap.
+    local tree_commit, tree_tx = fs.ipc_commit(saved_handle)
+    if tree_commit ~= 0 or tree_tx ~= 0 then
+        return fail_setup("scratch-tree-commit-failed", true)
     end
 
     -- Open primary IStorage + clones

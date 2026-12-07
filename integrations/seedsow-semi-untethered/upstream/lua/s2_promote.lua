@@ -435,6 +435,9 @@ function M.qualify_and_promote(rt, fs, setup, config, campaign_state, alias_res,
     local verified_root = nil
     local active_plan   = nil
 
+    -- Read-only scans get a wall-clock budget on top of the MINUS check (writes do not).
+    local scan_should_stop = M.make_scan_stop(rt, should_stop)
+
     for ai = 1, #candidate_plans do
         if should_stop and should_stop() then break end
         local plan = candidate_plans[ai].plan
@@ -458,7 +461,8 @@ function M.qualify_and_promote(rt, fs, setup, config, campaign_state, alias_res,
         local non_poison = (ra.error == 0 and rt.has_byte_different_fast(buf_a, config.CONTROL_SIZE, 0xA5))
 
         if stable and differs and non_poison then
-            local md = M.discover_metadata_anchors(rt, fs, config, plan, candidate_handle, capture_buf, log_fn)
+            local md = M.discover_metadata_anchors(rt, fs, config, plan, candidate_handle, capture_buf, log_fn, scan_should_stop)
+            if md.aborted then return {ok = false, failureReason = "scan-aborted"} end
             for mi = 1, #(md.anchors or {}) do
                 local anchor = md.anchors[mi]
                 local page   = anchor.window.address
@@ -480,7 +484,8 @@ function M.qualify_and_promote(rt, fs, setup, config, campaign_state, alias_res,
                         if P.u64(pa.str, aoff) == anchor.nodeAddress and
                            P.u64(pa.str, aoff + 8) == anchor.nodeAddress and
                            P.u64(pb.str, aoff) == anchor.nodeAddress then
-                            local id_res = M.inspect_fsp_identity_targets(rt, fs, config, mplan, candidate_handle, capture_buf, log_fn)
+                            local id_res = M.inspect_fsp_identity_targets(rt, fs, config, mplan, candidate_handle, capture_buf, log_fn, scan_should_stop)
+                            if id_res.aborted then return {ok = false, failureReason = "scan-aborted"} end
                             if id_res.ok then
                                 local wc = candidate_plans[ai].candidate
                                 local wh = (wc.changedHeader and wc.changedHeader > 0)

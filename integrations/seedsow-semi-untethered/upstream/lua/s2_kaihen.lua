@@ -5,10 +5,8 @@ local P = require("s2_prim")
 
 local M = {}
 
-local math_floor = math.floor
 local math_ceil  = math.ceil
 local math_min   = math.min
-local math_max   = math.max
 local str_byte   = string.byte
 local str_char   = string.char
 local str_sub    = string.sub
@@ -286,6 +284,20 @@ function M.run_kaihen(rt, fs, log_fn)
             end
         end
 
+        -- Primary path first; the legacy /kaihen/bootstrap.bin satisfies it only when absent.
+        local function resolve_bootstrap()
+            M.SD_MANIFEST.bootstrap.path = (not has_entry("/kaihen/bin/bootstrap.bin", 1)
+                and has_entry("/kaihen/bootstrap.bin", 1)) and "/kaihen/bootstrap.bin" or "/kaihen/bin/bootstrap.bin"
+        end
+
+        -- Fast path: a complete layout must never enter the relocator below.
+        resolve_bootstrap()
+        local pre_missing = 0
+        for _, item in pairs(M.SD_MANIFEST) do
+            if not item.optional and not has_entry(item.path) then pre_missing = pre_missing + 1 end
+        end
+        if pre_missing == 0 then kh_log("SD manifest verified"); return end
+
         local rel_sources = {
             bootstrap = "bootstrap.bin",
             ro = "ro",
@@ -295,16 +307,18 @@ function M.run_kaihen(rt, fs, log_fn)
             programs = "programs/ounceshell.nro",
             lib = "lib",
         }
-        local cand_roots = {""}
+        local cand_roots = {}
         local root_list = fs.ipc_list_directory(sdh, "/", 3)
         for _, entry in ipairs(root_list.entries or {}) do
             if entry.type == 0 and entry.name:lower():sub(1, 6) == "kaihen" and entry.name:lower() ~= "kaihen" then
                 cand_roots[#cand_roots + 1] = "/" .. entry.name
             end
         end
+        cand_roots[#cand_roots + 1] = ""
         cand_roots[#cand_roots + 1] = "/kaihen"
+        local moved = false
         for _, cand_root in ipairs(cand_roots) do
-            if has_entry(cand_root .. "/bootstrap.bin", 1) then
+            if has_entry(cand_root .. "/bootstrap.bin", 1) or has_entry(cand_root .. "/sdcard", 0) then
                 for _, d in ipairs({"/kaihen", "/kaihen/bin", "/switch", "/switch/ounceshell"}) do fs.ipc_create_directory(sdh, d) end
                 local leg = cand_root .. "/sdcard/switch/ounceshell.nro"
                 if has_entry(leg, 1) then
@@ -325,19 +339,20 @@ function M.run_kaihen(rt, fs, log_fn)
                                 merge_tree(from_p, d)
                                 fs.ipc_delete_directory_recursively(sdh, from_p)
                             end
-                        elseif from_p ~= dst and not (mname == "bootstrap" and from_p == "/kaihen/bootstrap.bin") then
-                            fs.ipc_delete_file(sdh, dst)
+                        elseif from_p ~= dst and not has_entry(dst, 1) and
+                               not (mname == "bootstrap" and from_p == "/kaihen/bootstrap.bin") then
+                            -- No pre-delete: if the rename cannot land, the existing file stays.
                             fs.ipc_rename_file(sdh, from_p, dst, 0x301, 0x301)
                         end
                     end
                 end
                 if has_entry("/switch/ounceshell/ounceshell.nro", 1) then fs.ipc_delete_file(sdh, "/switch/ounceshell.nro") end
-                fs.ipc_commit(sdh)
-                break
+                moved = true
             end
         end
+        if moved then fs.ipc_commit(sdh) end
 
-        M.SD_MANIFEST.bootstrap.path = (not has_entry("/kaihen/bin/bootstrap.bin", 1) and has_entry("/kaihen/bootstrap.bin", 1)) and "/kaihen/bootstrap.bin" or "/kaihen/bin/bootstrap.bin"
+        resolve_bootstrap()
 
         local req_missing = {}
         for _, item in pairs(M.SD_MANIFEST) do
