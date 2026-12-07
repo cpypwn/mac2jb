@@ -152,6 +152,7 @@ private struct GUIEvent: Decodable {
     @Published var selectedDiscoveredRPCPath = ""
     @Published private(set) var rpcDiscoveryMessage = ""
     @Published private(set) var sessionCleanupRunning = false
+    @Published private(set) var runtimePruneRunning = false
     @Published private(set) var sessionCleanupMessage = ""
     private var attachedRunDirectory: URL?
     @Published private(set) var activeEdition: SmileBASICEdition = .full
@@ -390,7 +391,7 @@ private struct GUIEvent: Decodable {
 
     var hasLiveWorkers: Bool { hostProcess != nil || hidProcess != nil }
     var canClearPastSessionData: Bool {
-        runtime != nil && !preparing && !sessionCleanupRunning && !hasLiveWorkers &&
+        runtime != nil && !preparing && !sessionCleanupRunning && !runtimePruneRunning && !hasLiveWorkers &&
         [.ready, .failed, .cancelled].contains(phase)
     }
 
@@ -402,12 +403,13 @@ private struct GUIEvent: Decodable {
             defer { sessionCleanupRunning = false }
             do {
                 let result = try await Task.detached(priority: .utility) {
-                    try SessionDataCleanup.clearPastSessions(in: root.deletingLastPathComponent(),
-                                                             keeping: root)
+                    let sessions = root.deletingLastPathComponent()
+                    return try SessionDataCleanup.clearPastSessions(in: sessions, keeping: root,
+                        live: SessionDataCleanup.liveSessions(in: sessions))
                 }.value
                 sessionCleanupMessage = result.sessions == 0
                     ? "No past session data needed clearing"
-                    : "Cleared data from \(result.sessions) past session\(result.sessions == 1 ? "" : "s"). Save exports, dumps and source snapshots were kept"
+                    : "Cleared data from \(result.sessions) past session\(result.sessions == 1 ? "" : "s"). Save exports and dumps were kept"
             } catch {
                 sessionCleanupMessage = error.localizedDescription
             }
@@ -537,6 +539,7 @@ private struct GUIEvent: Decodable {
                 runtime = prepared
                 openSessionLog(in: prepared.root)
                 append("\(host.label) offline runtime prepared. Session files are private to your account.")
+                pruneEarlierRuntimes(keeping: prepared.root)
                 // Keep a successfully prepared runtime available for retry,
                 // but never undo a cancellation while extraction was running.
                 guard phase == .preparing else { return }
@@ -547,6 +550,21 @@ private struct GUIEvent: Decodable {
                 let message = "Could not prepare the bundled runtime: \(error.localizedDescription)"
                 if phase == .preparing { fail(message) }
                 else { append(message) }
+            }
+        }
+    }
+
+    private func pruneEarlierRuntimes(keeping root: URL) {
+        runtimePruneRunning = true
+        Task {
+            defer { runtimePruneRunning = false }
+            let result = await Task.detached(priority: .utility) {
+                let sessions = root.deletingLastPathComponent()
+                return try? SessionDataCleanup.pruneEarlierSessions(in: sessions, keeping: root,
+                    live: SessionDataCleanup.liveSessions(in: sessions))
+            }.value
+            if let result, result.sessions > 0 {
+                append("Removed runtime copies and empty files from \(result.sessions) earlier session\(result.sessions == 1 ? "" : "s"). Logs from the last \(SessionDataCleanup.retainedLogSessions) sessions were kept.")
             }
         }
     }

@@ -141,6 +141,41 @@ enum UpdateInstaller {
         }
     }
 
+    static func removeFinishedUpdates(in parent: URL, installedApp: URL, manager: FileManager = .default) {
+        let folders = (try? manager.contentsOfDirectory(at: parent,
+            includingPropertiesForKeys: [.isDirectoryKey, .isSymbolicLinkKey], options: [])) ?? []
+        for folder in folders where UUID(uuidString: folder.lastPathComponent)?.uuidString == folder.lastPathComponent &&
+            isDirectory(folder) {
+            guard let log = try? String(contentsOf: folder.appendingPathComponent("update.log"), encoding: .utf8),
+                  log.split(separator: "\n").contains(where: {
+                      $0.hasPrefix("Installed ") && $0.contains(". Previous app preserved at: ")
+                  }) else { continue }
+            try? manager.removeItem(at: folder)
+        }
+        let apps = installedApp.deletingLastPathComponent()
+        let backups = ((try? manager.contentsOfDirectory(at: apps,
+            includingPropertiesForKeys: [.isDirectoryKey, .isSymbolicLinkKey], options: [])) ?? []).compactMap { app -> (URL, Int)? in
+            let name = app.lastPathComponent
+            guard name.hasPrefix("mac2jb-backup-"), name.hasSuffix(".app"),
+                  let id = UUID(uuidString: String(name.dropFirst(14).dropLast(4))),
+                  name == "mac2jb-backup-" + id.uuidString + ".app", isDirectory(app),
+                  let data = try? Data(contentsOf: app.appendingPathComponent("Contents/Info.plist")),
+                  let info = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any],
+                  info["CFBundleIdentifier"] as? String == UpdatePackage.bundleID,
+                  let build = try? UpdateBuild.parse(info["CFBundleVersion"] as? String ?? "") else { return nil }
+            return (app, build)
+        }
+        for (app, _) in backups.sorted(by: { $0.1 > $1.1 }).dropFirst()
+            where app.standardizedFileURL.path != installedApp.standardizedFileURL.path {
+            try? manager.removeItem(at: app)
+        }
+    }
+
+    private static func isDirectory(_ url: URL) -> Bool {
+        guard let values = try? url.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey]) else { return false }
+        return values.isDirectory == true && values.isSymbolicLink != true
+    }
+
     private static func showFailure(_ message: String, log: URL?) {
         let alert = NSAlert()
         alert.messageText = "mac2jb update needs attention"

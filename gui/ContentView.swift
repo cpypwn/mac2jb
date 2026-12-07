@@ -306,7 +306,7 @@ struct ContentView: View {
         .confirmationDialog("Clear past session data?", isPresented: $confirmClearPastSessions) {
             Button("Clear past session data", role: .destructive) { model.clearPastSessionData() }
         } message: {
-            Text("This keeps the current session, save exports, dumps and source snapshots.")
+            Text("This removes their logs too. It keeps the current session, sessions still in use, save exports and dumps.")
         }
         .confirmationDialog("Restart and update mac2jb?", isPresented: $confirmUpdate) {
             Button("Restart & update") {
@@ -1487,7 +1487,7 @@ struct ContentView: View {
                     Button("Clear past session data…") { confirmClearPastSessions = true }
                         .disabled(!model.canClearPastSessionData)
                     Text(model.sessionCleanupMessage.isEmpty
-                         ? "Keeps this session, save exports, dumps and source snapshots"
+                         ? "Keeps this session, sessions still in use, save exports and dumps"
                          : model.sessionCleanupMessage)
                         .font(.system(size: 10)).foregroundStyle(Mac2jbTheme.muted)
                 }

@@ -211,6 +211,49 @@ import AppKit
                    "active session restart guard never interrupts to install required update")
     }
 
+    static func finishedUpdateFixtures(_ root: URL, fixture: URL) throws {
+        let updates = root.appendingPathComponent("sweep-updates"), apps = root.appendingPathComponent("sweep-apps")
+        try manager.createDirectory(at: updates, withIntermediateDirectories: false)
+        try manager.createDirectory(at: apps, withIntermediateDirectories: false)
+        func staging(_ log: String) throws -> URL {
+            let folder = updates.appendingPathComponent(UUID().uuidString)
+            try manager.createDirectory(at: folder, withIntermediateDirectories: false)
+            try Data(log.utf8).write(to: folder.appendingPathComponent("update.log"))
+            try Data("zip".utf8).write(to: folder.appendingPathComponent("update.zip"))
+            return folder
+        }
+        let finished = try staging("Waiting for mac2jb to close before updating to 1.1.0.\nInstalled 1.1.0. Previous app preserved at: /Applications/x.app\nUpdate completed; mac2jb reopened.\n")
+        let unopened = try staging("Installed 1.1.0. Previous app preserved at: /Applications/x.app\nThe update was installed but could not reopen automatically: failed\n")
+        let failed = try staging("Update failed: The staged update changed. Download it again.\n")
+        let checkOnly = try staging("2026-12-07T00:00:00Z Checking for updates\n")
+        let installed = apps.appendingPathComponent("mac2jb.app")
+        try app(installed, version: "1.2.0", build: 9, fixture: fixture)
+        let older = apps.appendingPathComponent("mac2jb-backup-\(UUID().uuidString).app")
+        let newest = apps.appendingPathComponent("mac2jb-backup-\(UUID().uuidString).app")
+        let unnamed = apps.appendingPathComponent("mac2jb-backup-manual.app")
+        try app(older, version: "1.0.0", build: 5, fixture: fixture)
+        try app(newest, version: "1.1.0", build: 7, fixture: fixture)
+        try app(unnamed, version: "0.9.0", build: 3, fixture: fixture)
+        let foreign = apps.appendingPathComponent("mac2jb-backup-\(UUID().uuidString).app")
+        try manager.createDirectory(at: foreign.appendingPathComponent("Contents"), withIntermediateDirectories: true)
+        try PropertyListSerialization.data(fromPropertyList: ["CFBundleIdentifier": "com.example.other", "CFBundleVersion": "1"],
+                                           format: .xml, options: 0).write(to: foreign.appendingPathComponent("Contents/Info.plist"))
+        UpdateInstaller.removeFinishedUpdates(in: updates, installedApp: installed)
+        try expect(!manager.fileExists(atPath: finished.path) && !manager.fileExists(atPath: unopened.path),
+                   "installed update staging folders are removed on the next launch")
+        try expect(manager.fileExists(atPath: failed.path) && manager.fileExists(atPath: checkOnly.path),
+                   "failed updates and update checks keep their logs")
+        try expect(!manager.fileExists(atPath: older.path) && manager.fileExists(atPath: newest.path),
+                   "only the newest backup app is kept")
+        try expect(manager.fileExists(atPath: unnamed.path) && manager.fileExists(atPath: foreign.path) &&
+                   manager.fileExists(atPath: installed.path), "unrelated apps beside mac2jb are never removed")
+        let running = apps.appendingPathComponent("mac2jb-backup-\(UUID().uuidString).app")
+        try app(running, version: "1.0.5", build: 6, fixture: fixture)
+        UpdateInstaller.removeFinishedUpdates(in: updates, installedApp: running)
+        try expect(manager.fileExists(atPath: running.path) && manager.fileExists(atPath: newest.path),
+                   "a backup app that is running is never removed")
+    }
+
     static func main() async throws {
         setbuf(stdout, nil)
         let root = manager.temporaryDirectory.resolvingSymlinksInPath().appendingPathComponent("mac2jb-offline-updater-" + UUID().uuidString)
@@ -321,6 +364,7 @@ import AppKit
         try UpdateInstaller.waitForExit(sleeper.processIdentifier, timeout: 0.01)
         passed += 1; print("PASS helper proceeds only after parent exits")
         try await policyFixtures(root, fixture: fixture)
+        try finishedUpdateFixtures(root, fixture: fixture)
         print("\(passed) offline updater checks passed; no installed app, driver, or session changed.")
     }
 }

@@ -88,6 +88,10 @@ private final class UpdateDownloadGuard: NSObject, URLSessionDownloadDelegate {
     func start() {
         guard !started else { return }; started = true
         guard updatesEnabled else { return }
+        let parent = stagingParent ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("mac2jb/Updates", isDirectory: true)
+        let app = (installedApp ?? Bundle.main.bundleURL).resolvingSymlinksInPath()
+        Task.detached(priority: .utility) { UpdateInstaller.removeFinishedUpdates(in: parent, installedApp: app) }
         // Required policy is checked even if optional automatic updates are off.
         check(manual: false, policyCheck: true)
         periodicCheck = Task { [weak self] in
