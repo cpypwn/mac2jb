@@ -75,6 +75,11 @@ in the Switch; the host transfers kaiHEN files after FS succeeds. confirm that
 the loader is open, and choose **Jailbreak with CivSwitch**. wait
 for the HEN PID and completion message before leaving the game.
 
+to use [Nerisma's CivSwitchFS](https://github.com/ItsNerisma/CivSwitchFS) instead, choose it as the
+CivSwitch host in developer options. **Jailbreak with CivSwitch** and **Run CivSwitchFS** then run
+CivSwitchFS on its own. when it succeeds, **Install kaiHEN** is optional: it copies the kaiHEN
+20261201.1 files to the inserted SD card and starts kaiHEN.
+
 the **Semi-untethered · experimental** option in the Civilization VII setup
 window installs a persistent kaiHEN trigger. later **Load Game** launches can
 run without the Mac host. it reads kaiHEN from the SD card and accepts only
@@ -253,6 +258,7 @@ for support, join the [StonedCold Discord server](https://discord.gg/Sy6QUkR5t).
 
 - [ouncebrew](https://github.com/ouncebrew/kaihen) — kaiHEN.
 - [Gezine](https://github.com/Gezine/CivSwitch) and s8n's [Civ7 host](https://github.com/s8n/civ7-fs-kaihen) and [CivSwitchFS-kaiHEN](https://github.com/s8n/CivSwitchFS-kaiHEN) — the Civilization VII entry point and kaiHEN paths.
+- [Nerisma](https://github.com/ItsNerisma/CivSwitchFS) — CivSwitchFS.
 - [pepsipu](https://gitlab.com/pepsipu/ns2jb), [kurumuz](https://gitlab.com/kurumuz/ns2jb), [so1anum](https://gitlab.com/so1anum/ns2jb), and [BermTheSequel](https://gitlab.com/BermTheSequel/ns2jb2) — the SmileBASIC hosts.
 - [Malev0](https://github.com/Malev0/seedsow-fs-kaihen) — the Seedsow kaiHEN path.
 - [shinyquagsire](https://github.com/shinyquagsire23/libusbd) — macOS USB gadget support.

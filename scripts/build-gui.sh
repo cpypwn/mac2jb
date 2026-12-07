@@ -72,6 +72,7 @@ civswitch_tests=(integrations/civswitch/probe.test.cjs integrations/civswitch/in
 "$NODE_BINARY" --test integrations/seedsow-kaihen/launch.test.cjs
 "$NODE_BINARY" integrations/seedsow-semi-untethered/upload.cjs --check
 "$NODE_BINARY" --test integrations/civswitchfs-kaihen/launch.test.cjs
+"$NODE_BINARY" --test integrations/civswitchfs-nerisma/launch.test.cjs
 "$NODE_BINARY" --test scripts/test-cli-usb-fallback.cjs
 "$NODE_BINARY" --test scripts/test-gui-discover-rpc.cjs scripts/test-rpc-attachment.cjs
 "$NODE_BINARY" --test scripts/test-gui-host.cjs scripts/test-gui-dump.cjs scripts/test-start-command.cjs scripts/test-fork-integration.cjs
@@ -150,6 +151,8 @@ perl -c "$PAYLOAD/integrations/offline-ethernet/Responder.pl"
 "$NODE_BINARY" --check "$PAYLOAD/integrations/civswitchfs-kaihen/launch.cjs"
 "$NODE_BINARY" -e 'require(process.argv[1]).verifyAssets(process.argv[2])' \
   "$PAYLOAD/integrations/civswitchfs-kaihen/launch.cjs" "$PAYLOAD"
+"$NODE_BINARY" -e 'require(process.argv[1]).payloads(process.argv[2])' \
+  "$PAYLOAD/integrations/civswitchfs-nerisma/launch.cjs" "$PAYLOAD"
 "$PAYLOAD/mac2jb-civswitch-hid" --payload "$PAYLOAD/integrations/civswitch/payload.txt" --dry-run
 "$NODE_BINARY" "$PAYLOAD/scripts/check-savekit-research.cjs" --root "$PAYLOAD" --compare "$ROOT"
 python3 scripts/package-gui-payload.py verify-runtime "$ROOT" "$PAYLOAD"

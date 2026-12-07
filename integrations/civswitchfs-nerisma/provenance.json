@@ -1,0 +1,14 @@
+{
+  "source": "https://github.com/ItsNerisma/CivSwitchFS",
+  "commit": "10878295fa6c04ddefe3d3a23680ff3354d6b0f5",
+  "localChanges": "src/core/steps/promotion.mjs also publishes globalThis.fsKaihen, the session snapshot from s8n/CivSwitchFS-kaiHEN that the kaiHEN payload reads",
+  "kaihenPayload": {
+    "source": "https://github.com/s8n/CivSwitchFS-kaiHEN",
+    "commit": "c493222ec9b7cb7f8b02980140ad68b52ece6ecc",
+    "tree": "integrations/civswitchfs-kaihen/upstream",
+    "entry": "src/kaihen.js"
+  },
+  "builder": "esbuild 0.28.2",
+  "payloadSha256": "fec83c036c708ba39279d3a7b55d46c9cccf7d6c3270f422ee95bd331920eb3c",
+  "kaihenPayloadSha256": "83e0e0222f2fe6ffa3880f6e8bd0e30467acfbfada2679f375e3e87d89599933"
+}

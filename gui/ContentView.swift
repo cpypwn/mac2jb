@@ -27,11 +27,13 @@ struct ContentView: View {
     @StateObject private var civSwitch = CivSwitchModel()
     @StateObject private var kaiHEN = KaiHENModel()
     @StateObject private var civKaiHEN = CivSwitchKaiHENModel()
+    @StateObject private var nerisma = NerismaCivSwitchModel()
     @StateObject private var seedsowKaiHEN = SeedsowKaiHENModel()
     @StateObject private var seedsowSemiUntethered = SeedsowSemiUntetheredModel()
     @StateObject private var offlineEthernet = OfflineEthernetModel()
     @StateObject private var bundledUpdates = BundledUpdateChecker()
     @AppStorage(KaiHENChannel.defaultsKey) private var kaiHENChannel: KaiHENChannel = .pinned
+    @AppStorage(CivSwitchHost.defaultsKey) private var civSwitchHost: CivSwitchHost = .s8n
     @State private var smilePowerConfirmed = false
     @State private var smileDirectModeConfirmed = false
     @State private var civLoaderConfirmed = false
@@ -74,7 +76,7 @@ struct ContentView: View {
     private var configurationLocked: Bool {
         model.hasLiveWorkers || model.driverSetupRunning || model.rpcDiscoveryRunning ||
         model.sessionCleanupRunning || civSwitch.isRunning ||
-        kaiHEN.isRunning || civKaiHEN.isRunning ||
+        kaiHEN.isRunning || civKaiHEN.isRunning || nerisma.isRunning ||
         seedsowKaiHEN.isRunning || seedsowSemiUntethered.isRunning ||
         !canConfigure
     }
@@ -159,6 +161,8 @@ struct ContentView: View {
                                 kaiHENSession
                             } else if canConfigure && civKaiHEN.phase != .idle {
                                 civKaiHENSession
+                            } else if canConfigure && nerisma.phase != .idle {
+                                nerismaSession
                             } else if canConfigure && seedsowKaiHEN.phase != .idle {
                                 seedsowKaiHENSession
                             } else if canConfigure {
@@ -198,6 +202,7 @@ struct ContentView: View {
             civSwitch.cancel()
             kaiHEN.stop()
             civKaiHEN.stop()
+            nerisma.stop()
             seedsowKaiHEN.stop()
             seedsowSemiUntethered.stop()
         }
@@ -215,6 +220,7 @@ struct ContentView: View {
             civSwitch.cancel()
             kaiHEN.stop()
             civKaiHEN.stop()
+            nerisma.stop()
             seedsowKaiHEN.stop()
             seedsowSemiUntethered.stop()
         }
@@ -916,7 +922,7 @@ struct ContentView: View {
             if showCivSwitchFirstTime { civSwitchFirstTimeSetup }
             else { civSwitchSetup }
         }
-        .interactiveDismissDisabled(civSwitch.isRunning || kaiHEN.isRunning || civKaiHEN.isRunning)
+        .interactiveDismissDisabled(civSwitch.isRunning || kaiHEN.isRunning || civKaiHEN.isRunning || nerisma.isRunning)
     }
 
     private var civSwitchAddressField: some View {
@@ -1252,6 +1258,84 @@ struct ContentView: View {
         }
     }
 
+    private var nerismaSession: some View {
+        panel {
+            VStack(alignment: .leading, spacing: 22) {
+                HStack(alignment: .top, spacing: 16) {
+                    Image(systemName: "square.stack.3d.up")
+                        .font(.system(size: 29)).foregroundStyle(teal)
+                        .frame(width: 52, height: 52)
+                        .background(teal.opacity(0.08), in: RoundedRectangle(cornerRadius: 16))
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text(nerisma.phase == .failed ? (nerisma.escalated ? "kaiHEN needs attention" : "CivSwitchFS needs attention") :
+                             nerisma.phase == .escalated ? "File system access ready" :
+                             nerisma.phase == .installing ? "Installing kaiHEN…" :
+                             nerisma.phase == .complete ? "kaiHEN ready" :
+                             nerisma.phase == .stopping ? "Stopping" : "Jailbreaking…")
+                            .font(.system(size: 28, weight: .bold, design: .rounded))
+                            .foregroundStyle(ink)
+                        Text(nerisma.status)
+                            .font(.system(size: 13)).foregroundStyle(Mac2jbTheme.muted)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                if nerisma.isRunning {
+                    if let progress = nerisma.progress {
+                        ProgressView(value: progress).tint(teal)
+                    } else {
+                        ProgressView().progressViewStyle(.linear).tint(teal)
+                    }
+                }
+                if nerisma.canInstallKaiHEN {
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text("Install kaiHEN").font(.system(size: 15, weight: .semibold)).foregroundStyle(ink)
+                        Text("Optional. mac2jb copies the kaiHEN 20261201.1 files to the SD card, then starts kaiHEN. kaiHEN can start once per boot.")
+                            .font(.system(size: 12)).foregroundStyle(Mac2jbTheme.muted)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Button("Install kaiHEN") { nerisma.installKaiHEN() }
+                            .buttonStyle(PrimaryActionStyle())
+                            .disabled(model.runtime == nil || updater.blocksNewSession)
+                    }
+                }
+                DisclosureGroup("Session details") {
+                    ScrollView {
+                        Text(nerisma.log.isEmpty ? "Activity will appear here." : nerisma.log)
+                            .font(.system(size: 11, design: .monospaced))
+                            .foregroundStyle(Mac2jbTheme.muted)
+                            .textSelection(.enabled)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(12)
+                    }
+                    .frame(height: 140)
+                    .background(.black.opacity(0.2), in: RoundedRectangle(cornerRadius: 10))
+                    if let logURL = nerisma.diagnosticLogURL {
+                        Button("Open session log") { NSWorkspace.shared.open(logURL) }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                }
+                .font(.system(size: 11, weight: .medium))
+                HStack {
+                    if nerisma.phase == .complete {
+                        Text("Close Civilization VII normally. Hold R when opening a native game. If the game opens, close it and hold R on the next launch for hbmenu.")
+                            .font(.system(size: 11)).foregroundStyle(Mac2jbTheme.muted)
+                    } else if nerisma.isRunning {
+                        Text("Keep Civilization VII and mac2jb open until the session finishes.")
+                            .font(.system(size: 11)).foregroundStyle(Mac2jbTheme.muted)
+                    }
+                    Spacer()
+                    if nerisma.isRunning {
+                        Button(nerisma.phase == .stopping ? "Stopping session…" : "Stop session", role: .destructive) {
+                            nerisma.stop()
+                        }
+                        .disabled(nerisma.phase == .stopping)
+                    } else {
+                        Button(nerisma.phase == .escalated ? "Done" : "Go back") { nerisma.dismiss() }
+                    }
+                }
+            }
+        }
+    }
+
     private var civSwitchTransferSession: some View {
         panel {
             VStack(alignment: .leading, spacing: 22) {
@@ -1295,13 +1379,20 @@ struct ContentView: View {
 
     private var civSwitchKaiHENSection: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("Keep an SD card inserted. mac2jb transfers the files during the jailbreak. Requires firmware 23.0.1 and a physical Civilization VII v1.0.0 cartridge.")
+            Text(civSwitchHost == .nerisma
+                 ? "Runs Nerisma’s CivSwitchFS first. When it succeeds, you can install kaiHEN with an SD card inserted. Requires firmware 23.0.1 and a physical Civilization VII v1.0.0 cartridge."
+                 : "Keep an SD card inserted. mac2jb transfers the files during the jailbreak. Requires firmware 23.0.1 and a physical Civilization VII v1.0.0 cartridge.")
                 .font(.system(size: 12)).foregroundStyle(Mac2jbTheme.muted)
                 .fixedSize(horizontal: false, vertical: true)
             Button("Jailbreak with CivSwitch") {
-                kaiHEN.start(consoleAddress: civSwitchConsoleAddress.trimmingCharacters(in: .whitespacesAndNewlines),
-                             runtimeRoot: model.runtime?.root)
-                if kaiHEN.phase != .idle { showCivSwitchSetup = false }
+                let address = civSwitchConsoleAddress.trimmingCharacters(in: .whitespacesAndNewlines)
+                if civSwitchHost == .nerisma {
+                    nerisma.start(consoleAddress: address, runtimeRoot: model.runtime?.root)
+                    if nerisma.phase != .idle { showCivSwitchSetup = false }
+                } else {
+                    kaiHEN.start(consoleAddress: address, runtimeRoot: model.runtime?.root)
+                    if kaiHEN.phase != .idle { showCivSwitchSetup = false }
+                }
             }
             .buttonStyle(PrimaryActionStyle())
             .disabled(!civLoaderConfirmed || !civSwitchAddressValid || model.runtime == nil || configurationLocked || updater.blocksNewSession)
@@ -1321,7 +1412,7 @@ struct ContentView: View {
         sheetFrame(title: "Civilization VII", subtitle: "Run kaiHEN through the CivSwitch loader.",
                    compact: true,
                    close: { showCivSwitchSetup = false },
-                   closeDisabled: civSwitch.isRunning || kaiHEN.isRunning || civKaiHEN.isRunning) {
+                   closeDisabled: civSwitch.isRunning || kaiHEN.isRunning || civKaiHEN.isRunning || nerisma.isRunning) {
             VStack(alignment: .leading, spacing: 20) {
                 civSwitchFirstTimeSection
                 VStack(alignment: .leading, spacing: 8) {
@@ -1455,6 +1546,71 @@ struct ContentView: View {
                     }.disabled(startBlocked || !developerReady || !model.canStartCommandsOnly(commands: selectedCommands, startPrefix: commandsToSend.contains(.start)))
                     if commandsToSend.contains(.start) {
                         Text("START types V=START(\(model.selectedHost.startPort), without Enter, then opens keyboard mirroring.")
+                            .font(.system(size: 11)).foregroundStyle(Mac2jbTheme.muted)
+                    }
+                }
+            }
+            panel {
+                VStack(alignment: .leading, spacing: 12) {
+                    Text("CivSwitch host").font(.system(size: 15, weight: .semibold))
+                    HStack(spacing: 8) {
+                        Text("Host").font(.system(size: 11, weight: .medium))
+                        Menu {
+                            ForEach(CivSwitchHost.allCases) { host in
+                                Button(host.label) { civSwitchHost = host }
+                            }
+                        } label: {
+                            MintDropdownLabel(title: civSwitchHost.label)
+                        }
+                        .menuStyle(.button).menuIndicator(.hidden)
+                        .buttonStyle(.plain)
+                        .disabled(configurationLocked || updater.blocksNewSession)
+                    }
+                    Text(civSwitchHost == .nerisma
+                         ? "Nerisma runs CivSwitchFS. kaiHEN is an optional install after it succeeds. Jailbreak with CivSwitch also uses this host."
+                         : "s8n runs kaiHEN through civ7-fs-kaihen. Jailbreak with CivSwitch also uses this host.")
+                        .font(.system(size: 11)).foregroundStyle(Mac2jbTheme.muted)
+                    civSwitchAddressField
+                    Toggle("Load Game opened the CivSwitch JS loader", isOn: $civLoaderConfirmed)
+                        .toggleStyle(.checkbox).font(.system(size: 12)).disabled(configurationLocked)
+                    Divider()
+                    if civSwitchHost == .nerisma {
+                        HStack(spacing: 16) {
+                            Button("Run CivSwitchFS") {
+                                nerisma.start(consoleAddress: civSwitchConsoleAddress.trimmingCharacters(in: .whitespacesAndNewlines),
+                                              runtimeRoot: model.runtime?.root)
+                            }
+                            .disabled(!civLoaderConfirmed || !civSwitchAddressValid || model.runtime == nil ||
+                                      configurationLocked || updater.blocksNewSession)
+                            Button("Install kaiHEN") { nerisma.installKaiHEN() }
+                                .disabled(!nerisma.canInstallKaiHEN || model.runtime == nil || updater.blocksNewSession)
+                            if nerisma.isRunning {
+                                Button(nerisma.phase == .stopping ? "Stopping…" : "Stop", role: .destructive) { nerisma.stop() }
+                                    .disabled(nerisma.phase == .stopping)
+                            }
+                        }
+                        Text("Install kaiHEN unlocks after CivSwitchFS succeeds. It copies the kaiHEN 20261201.1 files to the SD card, then starts kaiHEN. kaiHEN can start once per boot.")
+                            .font(.system(size: 11)).foregroundStyle(Mac2jbTheme.muted)
+                            .fixedSize(horizontal: false, vertical: true)
+                        if nerisma.phase != .idle {
+                            Text(nerisma.status)
+                                .font(.system(size: 11, design: .monospaced)).foregroundStyle(Mac2jbTheme.muted)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    } else {
+                        HStack(spacing: 16) {
+                            Button("Run kaiHEN") {
+                                kaiHEN.start(consoleAddress: civSwitchConsoleAddress.trimmingCharacters(in: .whitespacesAndNewlines),
+                                             runtimeRoot: model.runtime?.root)
+                            }
+                            .disabled(!civLoaderConfirmed || !civSwitchAddressValid || model.runtime == nil ||
+                                      configurationLocked || updater.blocksNewSession)
+                            if kaiHEN.isRunning {
+                                Button(kaiHEN.phase == .stopping ? "Stopping…" : "Stop", role: .destructive) { kaiHEN.stop() }
+                                    .disabled(kaiHEN.phase == .stopping)
+                            }
+                        }
+                        Text("Keep an SD card inserted. The host transfers kaiHEN files after FS succeeds.")
                             .font(.system(size: 11)).foregroundStyle(Mac2jbTheme.muted)
                     }
                 }
