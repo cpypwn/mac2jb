@@ -1,9 +1,9 @@
 <!-- mac2jb-update: {"build":553,"minimumBuild":406} -->
 
-- fix the Civilization VII semi-untethered save backup failing before it starts (#31).
-- add Nerisma's CivSwitchFS as a CivSwitch host option. choose it in developer options, then run it from there or with Jailbreak with CivSwitch. once it succeeds you can install kaiHEN from the same screen. s8n stays the default.
-- add so1anum's ns2jb host as an option for the SmileBASIC kaiHEN jailbreak. choose it in developer options, then type and save its own bootstrap from first-time setup. kurumuz stays the default and still handles held RPC, save tools, homebrew and the mod loader.
-- update Seedsow semi-untethered to 92c888e: kaiHEN files on the SD card are moved into place even when bootstrap.bin is elsewhere, cleanup still runs after errors or a stop, and the race stays under the save size limit.
-- mac2jb now removes the offline runtime copies and empty files left in earlier session folders, finished update downloads and older backup apps. logs from the last 10 sessions are kept until you clear them (#33).
+- make semi-untethered the primary jailbreak for Civilization VII and the Artemis games. Jailbreak with CivSwitch now installs a persistent save, and the Artemis button uploads the semi-untethered save. the tethered FS paths — CivSwitch Run kaiHEN / Run CivSwitchFS and Seedsow Lullaby (FS) — stay in developer options.
+- add SeanHeuc's Civ-Autoloader 1.5 as the default semi-untethered source for the Civilization VII jailbreak. it needs kaiHEN 20261127.1 or newer with bootstrap.bin in /kaihen. s8n's trigger save stays selectable under Semi-untethered in developer options.
+- add the Artemis games under one Jailbreak with Artemis Launcher button with a game picker: Seedsow Lullaby, Hamidashi Creative Demo and Jinki: Resurrection. pick the game, open its Artemis launcher save in HTTP mode, then upload the semi-untethered save.
+- add Minecraft as a kaiHEN entry point. Jailbreak with MCSwitch installs CanadaBry's MCSwitchFS persistence over the bedROP Remote JS Loader, so later launches boot kaiHEN from the Minecraft save with no computer.
+- update so1anum's ns2jb host to 0d460a6.
 
-thanks Nerisma for CivSwitchFS, so1anum for the ns2jb host, rushinz for the Seedsow updates, @cwsdp for reporting #31 and @appleforever11 for reporting #33.
+thanks SeanHeuc for Civ-Autoloader, leanne-purple for the Hamidashi port, CanadaBry for MCSwitchFS and falsidge for bedROP, and so1anum for the ns2jb update.
