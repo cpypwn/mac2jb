@@ -472,7 +472,7 @@ struct ContentView: View {
                             .fixedSize(horizontal: false, vertical: true)
                         Text("Use the Artemis loader’s HTTP mode to run kaiHEN")
                             .font(.system(size: 12)).foregroundStyle(Mac2jbTheme.muted)
-                        Button("Jailbreak with Artemis FS") { showSeedsowKaiHENSetup = true }
+                        Button("Jailbreak with Artemis Launcher") { showSeedsowKaiHENSetup = true }
                             .buttonStyle(PrimaryActionStyle(large: true))
                             .disabled(configurationLocked || updater.blocksNewSession)
                     }
@@ -493,7 +493,7 @@ struct ContentView: View {
                         Text("Minecraft").font(.system(size: 16, weight: .semibold))
                         Text("Use the bedROP Remote JS Loader to run kaiHEN")
                             .font(.system(size: 12)).foregroundStyle(Mac2jbTheme.muted)
-                        Button("Jailbreak with MCSwitchFS") { showMCSwitchKaiHENSetup = true }
+                        Button("Jailbreak with MCSwitch") { showMCSwitchKaiHENSetup = true }
                             .buttonStyle(PrimaryActionStyle(large: true))
                             .disabled(configurationLocked || updater.blocksNewSession)
                     }
@@ -1517,7 +1517,7 @@ struct ContentView: View {
                     .font(.system(size: 12, weight: .medium))
                     .foregroundStyle(ink)
                     .disabled(configurationLocked)
-                Button("Jailbreak with MCSwitchFS") {
+                Button("Jailbreak with MCSwitch") {
                     mcSwitch.start(address: civSwitchConsoleAddress.trimmingCharacters(in: .whitespacesAndNewlines),
                                    runtimeRoot: model.runtime?.root)
                 }

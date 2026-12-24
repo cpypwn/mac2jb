@@ -93,7 +93,7 @@ kaiHEN from the Mac each launch — stays available in developer options under
 
 ### Seedsow Lullaby / Hamidashi Creative Demo / Jinki: Resurrection
 
-select **Jailbreak with Artemis FS** to open the window, then pick the game from
+select **Jailbreak with Artemis Launcher** to open the window, then pick the game from
 the **Game** menu: **Seedsow Lullaby**, **Hamidashi Creative Demo**, or
 **Jinki: Resurrection**. open the game's Artemis launcher save and enter HTTP
 mode (press **Y**; on Jinki: Resurrection, hold **Minus** for recovery mode).
@@ -129,7 +129,7 @@ message before leaving SmileBASIC.
 CivSwitchFS fork ported to Minecraft that chains into kaiHEN. copy the
 MCSwitchFS SD card tree to the console's microSD card, launch Minecraft, and
 start the [bedROP Remote JS Loader](https://github.com/falsidge/bedROP). once it
-is awaiting a payload, select **Jailbreak with MCSwitchFS** under Minecraft,
+is awaiting a payload, select **Jailbreak with MCSwitch** under Minecraft,
 enter the Switch IPv4 address, confirm that the loader is ready, then install.
 mac2jb deploys the persistent payload to the Minecraft save once; after it
 commits, fully close and reopen Minecraft and launch with the kaiHEN
