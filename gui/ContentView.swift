@@ -35,7 +35,7 @@ struct ContentView: View {
     @StateObject private var bundledUpdates = BundledUpdateChecker()
     @AppStorage(KaiHENChannel.defaultsKey) private var kaiHENChannel: KaiHENChannel = .pinned
     @AppStorage(CivSwitchHost.defaultsKey) private var civSwitchHost: CivSwitchHost = .s8n
-    @AppStorage(CivSemiUntetheredSource.defaultsKey) private var civSemiSource: CivSemiUntetheredSource = .s8n
+    @AppStorage(CivSemiUntetheredSource.defaultsKey) private var civSemiSource: CivSemiUntetheredSource = .civAutoloader
     @State private var smilePowerConfirmed = false
     @State private var smileDirectModeConfirmed = false
     @State private var civLoaderConfirmed = false

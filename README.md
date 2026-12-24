@@ -78,13 +78,13 @@ confirm that the loader is open, and choose **Jailbreak with CivSwitch**.
 
 this installs a persistent, semi-untethered kaiHEN trigger: later **Load Game**
 launches boot kaiHEN without the Mac host. it reads kaiHEN from the SD card.
-by default it installs s8n's trigger save and accepts only the files from the
+by default it installs [SeanHeuc's Civ-Autoloader](https://github.com/SeanHeuc/Civ-Autoloader)
+1.5 save, which needs kaiHEN 20261127.1 or newer with `bootstrap.bin` in
+`/kaihen`. to use s8n's trigger save instead, choose it under
+**Semi-untethered** in developer options; it accepts only the files from the
 [kaiHEN 20261201.1 release](https://github.com/ouncebrew/kaihen/releases/tag/20261201.1):
 copy that release's `sdcard/` folder to the card's root, then copy its
-`bootstrap.bin` to `/kaihen/bin/bootstrap.bin` on the card. to use
-[SeanHeuc's Civ-Autoloader](https://github.com/SeanHeuc/Civ-Autoloader) 1.5
-instead, choose it under **Semi-untethered** in developer options; it needs
-kaiHEN 20261127.1 or newer, with `bootstrap.bin` in `/kaihen`.
+`bootstrap.bin` to `/kaihen/bin/bootstrap.bin` on the card.
 
 the tethered FS path — the [Civ7 kaiHEN host](https://github.com/s8n/civ7-fs-kaihen)
 and [Nerisma's CivSwitchFS](https://github.com/ItsNerisma/CivSwitchFS), which run
