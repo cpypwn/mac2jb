@@ -7,7 +7,7 @@ const {build, STATE, HEADER_RECORD_BYTES, HEADER_TEMPLATE_BYTES} =
 const universalHeaders = require('./universal-header-table.cjs');
 const {ALLOCATOR_NODE_OFFSET, FS_HEAP_BYTES, sourceFor} =
   require('../memory/native-pool-proof.cjs');
-const {SDK_TO_HEAP_BASE} = require('./cache-discovery.cjs');
+const {ALLOCATOR_LAYOUTS} = require('./cache-discovery.cjs');
 
 let cachedHeaderTable = null;
 
@@ -195,11 +195,11 @@ async function prepare(context, options) {
     ...(dynamicBootstrap ? {dynamicBootstrap: {
       poolTable: geometry.poolTable,
       poolRecords: pool.records.length,
+      poolProfiles: ALLOCATOR_LAYOUTS,
       templateTable: geometry.headerTable,
       templateRecords: universal.templates,
       utf8Table: geometry.utf8Table,
       utf8Accept: universalHeaders.UTF8_ACCEPT,
-      sdkToHeapBase: SDK_TO_HEAP_BASE,
       pausedFlag2: transaction.paused2,
       continueFlag2: transaction.continue2,
       thirdPayload: transaction.thirdPayload,
@@ -207,10 +207,10 @@ async function prepare(context, options) {
   });
   const native = require('../app/native-worker.cjs');
 
-  await s.rpc.store64(transaction.paused, 0n);
-  await s.rpc.store64(transaction.continue, 0n);
-  await s.rpc.store64(transaction.paused2, 0n);
-  await s.rpc.store64(transaction.continue2, 0n);
+  await s.store64Many([
+    [transaction.paused, 0n], [transaction.continue, 0n],
+    [transaction.paused2, 0n], [transaction.continue2, 0n],
+  ]);
   const [prepared] = await native.prepareVMAll(s, [{
     base: geometry.frameBase, limit: geometry.frameLimit,
     slot: geometry.slot,

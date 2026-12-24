@@ -8,24 +8,69 @@ const stage2Reservation = require('./stage2-reservation-plan.cjs');
 const {OUTCOME_BYTES} = require('./stage2-field-copy-machine.cjs');
 const {safePreCopyOutcomes, captureLastWaveSummary,
   decodeWaveOutcomes,
-  transactionUnchangedAfterPreCopyAbort,
-  classifyReleasedPreCopyTransition,
-  semanticVerificationDelta,
-  transactionReachedSemanticVerification} =
+  transactionUnchangedAfterPreCopyAbort} =
   require('./stage2-wave-evidence.cjs');
-const {classifyBackgroundTransition} =
-  require('./stage2-background-state.cjs');
 const {packet} = require('../../shared/ipc.cjs');
 const {SENTINEL} = require('../../shared/frames.cjs');
 const WORKER_COMPLETION_POLL_LIMIT = 5000;
+
+function terminalReservationFallbackAllowed(series) {
+  const completion = series.completion;
+
+  return series.terminalReadAfterReservationMiss === true &&
+    series.name === 'cache-retained-bootstrap-transaction' &&
+    completion?.kind === 'selection' && completion.attempts === 1 &&
+    series.compoundTriggers === true &&
+    series.consoleTransaction === true &&
+    series.consoleTransactionPhases === 2;
+}
+
+function targetSelectionReservationRecoveryAllowed(series, info) {
+  const memory = info.memoryRestoration;
+  const baseline = info.baseline;
+  const remaining = info.remaining;
+  const decisions = info.lastAbortDecisions;
+  const last = info.lastWave;
+
+  return series.name === 'cache-combined-leak-select-target-0' &&
+    series.preserveReservation === true &&
+    series.compoundTriggers === true &&
+    series.consoleTransaction !== true && !series.completion &&
+    series.terminalReadAfterReservationMiss !== true &&
+    series.payloads?.length === 7 &&
+    info.terminal === 'invalid' && info.accepted === false &&
+    info.invalidReason === 6 &&
+    info.invalidTerminal === 'invalid-reservation-low-water' &&
+    info.reservationMode === 'released' &&
+    info.reservationRebuildMatched === false &&
+    info.terminalReadAfterReservationMiss === false &&
+    info.waves === 1 && info.waveOutcomes?.length === 1 &&
+    info.waveOutcomes[0] === 'qualified' &&
+    remaining?.fields === 0 && remaining.copies === 0 &&
+    remaining.phase === 1 &&
+    decisions?.completed === 0 && decisions.claimAccounting === 0 &&
+    decisions.guardAccounting === 0 &&
+    Number.isSafeInteger(memory?.expected) &&
+    memory.expected === memory.observed &&
+    memory.expected === memory.intervalLowWater &&
+    memory.expected === baseline?.originalBeforeFree &&
+    last?.waveBefore === baseline.originalBeforeFree &&
+    last.waveHeld === baseline.originalHeldFree &&
+    Number.isSafeInteger(info.reservation?.owner) &&
+    info.reservation.owner > 0 &&
+    Number.isSafeInteger(info.reservation?.seed) &&
+    info.reservation.seed > 0 &&
+    Number.isSafeInteger(info.reservation?.rootObject) &&
+    info.reservation.rootObject > 0;
+}
 
 function create(context) {
   const {
     state, runControl, s, live, native, synchronous, affinity, events, code,
     report, save, label, b, workers, plans, workerMasks, fieldCompiler,
-    reserveGroup, closeGroup, savedTrigger, domainContext,
+    closeGroup, savedTrigger, domainContext,
     fieldCopyAttemptFactor, reservationAccountingPollLimit,
-    guardRequest, raceLayout, frequency, releaseSettleDelayNs,
+    singleGuardRequests, guardRequest, raceLayout, frequency,
   } = context;
   const {
     field: fieldMachineGeometry,
@@ -37,9 +82,12 @@ function create(context) {
       triggerInput, compoundTriggerFlag,
       compoundTriggerInputs, compoundTriggerRequests,
       compoundTriggerTemplates,
+      claimAccountingBuffer,
       guardAccountingBuffer,
       guardAccountingResetBuffer},
-    guard: {completedFlag, completedDecision, guardAccountingResultOffset},
+    guard: {completedFlag, completedDecision,
+      resetAccountingResultOffset,
+      claimAccountingResultOffset, guardAccountingResultOffset},
     transaction: {paused: transactionPaused,
       continue: transactionContinue,
       paused2: transactionPaused2,
@@ -55,7 +103,9 @@ function create(context) {
   const captureWaveSummary = () => captureLastWaveSummary({
     s, waveSummaryBase, waveLayout, frequency,
     completedFlag, completedDecision, guardSummaryOffset,
-    guardAccountingResultOffset, memorySummaryOffset,
+    resetAccountingResultOffset,
+    claimAccountingResultOffset, guardAccountingResultOffset,
+    memorySummaryOffset,
     memoryTransportSummaryOffset,
   });
 
@@ -86,13 +136,12 @@ function create(context) {
     const status = Number(finalState.readBigUInt64LE(
       stage2Reservation.STATE.seriesTerminal));
 
-    check(Number.isSafeInteger(status) && status >= 0 && status <= 10,
+    check(Number.isSafeInteger(status) && status >= 0 && status <= 9,
       'Synchronous Stage-2 state machine returned an invalid status');
     const terminal = ['$exhausted', 'accepted', 'invalid',
       'completion-timeout', 'reservation-accounting-poll-exhausted',
       'phase-invalid', 'baseline-not-ready', 'baseline-read-failed',
-      'post-trigger-rejected', 'semantic-verification-required',
-      'pre-copy-background-transition'][status];
+      'post-trigger-rejected', 'pre-copy-interference'][status];
 
     if (status === 2) return {...completed, terminal,
       invalidTerminal: completed.terminal,
@@ -127,6 +176,10 @@ function create(context) {
       rootObject: read32('rootObject'), outerObject: read32('outerObject'),
       beforeFree: read64('beforeFree'), heldFree: read64('heldFree'),
       allocationCheck: read64('allocationCheck'),
+      beforeIntervalLowWater: read64('beforeIntervalLowWater'),
+      heldIntervalLowWater: read64('heldIntervalLowWater'),
+      expectedBeforeIntervalLowWater: read64('expectedBeforeFree'),
+      expectedHeldIntervalLowWater: read64('expectedHeldIntervalLowWater'),
       ownerHandleOutput: ownerOutput.readUInt32LE(),
       transports: Object.fromEntries(Object.entries(stage2Reservation.TRANSPORT)
         .map(([name, offset]) => [name,
@@ -149,19 +202,20 @@ function create(context) {
 
   async function run(series) {
     const profile = series.name;
-    const [firstPhase] = series.phases;
     const completion = series.completion || null;
     const selectionRead = completion?.kind === 'selection' ? completion : null;
-    let group = state.placement.group;
+    const group = state.placement.group;
     let workerPool = state.workerPool;
     const candidateHandle = state.candidateHandle;
 
-    // The durable unsafe-window marker below is the recovery boundary for a
-    // released wave.  Keep the stop boundary in memory here rather than
-    // rewriting the growing report twice before any worker can run.
+    check(group?.reservationReusable !== false,
+      'Field copy cannot reuse an unqualified terminal reservation');
+
+    // Keep the stop boundary in memory here rather than rewriting the growing
+    // report twice before any worker can run.
     runControl.beginRequest(profile);
-    const consoleCopies = firstPhase.copies;
-    const customPayloads = firstPhase.payloads.map(bytes => Buffer.from(bytes));
+    const consoleCopies = 1;
+    const customPayloads = series.payloads.map(bytes => Buffer.from(bytes));
     const compoundTriggers = series.compoundTriggers === true;
     const consoleTransaction = series.consoleTransaction === true;
     const consoleTransactionPhases = series.consoleTransactionPhases || 1;
@@ -204,16 +258,10 @@ function create(context) {
     const triggerHandle = Buffer.alloc(4);
     triggerHandle.writeUInt32LE(savedTrigger);
     await s.write(b + 0x2a04, triggerHandle);
-    // Drain the small central fragments immediately before the control
-    // reservation.  That reservation creates the one-page span directly
-    // below the persistent target span; later reservations must reuse it, not
-    // consume it while preparing placement.
-    if (!group) {
-      await s.measure('reservation:' + profile, reserveGroup);
-      group = state.placement.group;
-    }
+    check(group, 'Field copy requires the qualified reservation');
 
-    const packets = [packet(10), Buffer.from(guardRequest),
+    const packets = [packet(10),
+      ...singleGuardRequests.map(bytes => Buffer.from(bytes)),
       Buffer.from(guardRequest),
       pathPacket(7, Buffer.alloc(0), triggerInput, payload.length)];
     await s.measure('requests:' + profile, async () => {
@@ -223,6 +271,7 @@ function create(context) {
       writes.push(
         {address: guardAccountingResetBuffer,
           bytes: domainContext(packet(1009))},
+        {address: claimAccountingBuffer, bytes: domainContext(packet(1009))},
         {address: guardAccountingBuffer, bytes: domainContext(packet(1009))});
       if (!requestTemplateInitialized) {
         const image = packPages(requests[requestIndex.commit],
@@ -286,36 +335,24 @@ function create(context) {
 
       for (const [field, value] of Object.entries({owner: group.owner,
         seed: state.placement.groupSeed, rootObject: group.rootObject,
-        outerObject: group.outerObject || 0,
         phaseCandidateHandle: selectionRead ? candidateHandle : 0,
-        finalizeMode: selectionRead ? 2 : 0,
-        keepReservationPage: series.keepReservationPage ? 1 : 0}))
+        finalizeMode: selectionRead ? 2 : 0}))
         write32(field, value);
 
       for (const [field, value] of Object.entries({beforeFree: group.beforeFree,
         heldFree: group.heldFree, expectedBeforeFree: group.beforeFree,
-        extendedCommit:
-          consoleTransaction || !series.keepReservationPage ? 1 : 0,
-        releaseSettleDelayNs:
-          series.keepReservationPage ? 0 : releaseSettleDelayNs,
         completionPollLimit: WORKER_COMPLETION_POLL_LIMIT,
         completionPollsMinimum: WORKER_COMPLETION_POLL_LIMIT,
         startGeneration: workerPool.generation,
         acceptedRemaining: consoleCopies, fieldsRemaining: consoleFields,
-        copiesPerField: consoleCopies, payloadPointer: fieldMachineGeometry.payloads,
+        payloadPointer: fieldMachineGeometry.payloads,
         descriptorPointer: fieldMachineGeometry.descriptors, waveRemaining: consoleWaves,
         reservationAccountingPollsRemaining:
           reservationAccountingPollLimit,
+        terminalReadAfterReservationMissAllowed:
+          terminalReservationFallbackAllowed(series) ? 1 : 0,
         phaseRemaining: initialPhaseRemaining,
       })) write64(field, value);
-      const deferredDelta = series.deferRestorationDeltaToSemanticVerification;
-
-      if (Number.isSafeInteger(deferredDelta) && deferredDelta) {
-        write64('deferredRestorationExpectedFree',
-          group.beforeFree + deferredDelta);
-        write64('deferredRestorationHeldFree',
-          group.heldFree + deferredDelta);
-      }
       write64('seriesTerminal', SENTINEL);
       write64('outcomePointer',
         fieldMachineGeometry.waveOutcomes - OUTCOME_BYTES);
@@ -323,14 +360,13 @@ function create(context) {
       const originalBeforeFree = group.beforeFree;
       const originalHeldFree = group.heldFree;
 
-      if (series.armReplayUnsafe) await series.armReplayUnsafe();
       if (consoleTransaction) {
-        await s.rpc.store64(transactionPaused, 0n);
-        await s.rpc.store64(transactionContinue, 0n);
-        if (consoleTransactionPhases > 1) {
-          await s.rpc.store64(transactionPaused2, 0n);
-          await s.rpc.store64(transactionContinue2, 0n);
-        }
+        await s.store64Many([
+          [transactionPaused, 0n], [transactionContinue, 0n],
+          ...(consoleTransactionPhases > 1 ? [
+            [transactionPaused2, 0n], [transactionContinue2, 0n],
+          ] : []),
+        ]);
       }
       const startGeneration = stage2WorkerPool.beginSeries(workerPool);
       let result;
@@ -376,7 +412,6 @@ function create(context) {
         group.owner = owner;
         state.placement.groupSeed = seed;
         group.rootObject = read32('rootObject');
-        group.outerObject = read32('outerObject') || null;
         resultGroupAdopted = true;
       };
 
@@ -390,7 +425,8 @@ function create(context) {
         const resultBank = finalState.subarray(
           stage2Reservation.STATE.completionResults,
           stage2Reservation.STATE.completionResults + poolResultBytes);
-        const requestRoles = ['commit', 'guard0', 'guard1', 'trigger'];
+        const requestRoles = ['commit', 'guard0', 'guard1', 'guard2',
+          'trigger'];
         let timeoutEvidence;
 
         try {
@@ -400,6 +436,7 @@ function create(context) {
             ...requestRoles.map(role => ({
               address: requests[requestIndex[role]], bytes: 128})),
             {address: guardAccountingResetBuffer, bytes: 128},
+            {address: claimAccountingBuffer, bytes: 128},
             {address: guardAccountingBuffer, bytes: 128},
             {address: completedFlag, bytes: 32},
             {address: transactionPaused, bytes: 8},
@@ -414,18 +451,19 @@ function create(context) {
               first128Hex: evidence[index].toString('hex'),
             }]));
           const accounting = evidence.slice(requestRoles.length,
-            requestRoles.length + 2).map(bytes => ({
+            requestRoles.length + 3).map(bytes => ({
             result: bytes.readUInt32LE(24),
             free: bytes.readBigUInt64LE(72).toString(),
             first128Hex: bytes.toString('hex'),
           }));
-          const completed = evidence[requestRoles.length + 2];
-          const transaction = evidence.slice(requestRoles.length + 3);
+          const completed = evidence[requestRoles.length + 3];
+          const transaction = evidence.slice(requestRoles.length + 4);
 
           timeoutEvidence = {
             completionBankHex: completionBank.toString('hex'),
             requests: requestEvidence,
-            accounting: {reset: accounting[0], sample: accounting[1]},
+            accounting: {reset: accounting[0], claim: accounting[1],
+              final: accounting[2]},
             completedFlagsHex: completed.toString('hex'),
             transaction: {
               paused: transaction[0].readBigUInt64LE().toString(),
@@ -454,10 +492,8 @@ function create(context) {
         result.terminal === 'reservation-accounting-poll-exhausted';
       const postTriggerRejected =
         result.terminal === 'post-trigger-rejected';
-      const semanticVerificationRequired =
-        result.terminal === 'semantic-verification-required';
-      const preCopyBackgroundTransition =
-        result.terminal === 'pre-copy-background-transition';
+      const preCopyInterference =
+        result.terminal === 'pre-copy-interference';
       const baselineFailure = ['baseline-not-ready', 'baseline-read-failed']
         .includes(result.terminal);
 
@@ -476,29 +512,29 @@ function create(context) {
         await save();
         throw error;
       }
+      const terminalReadAfterReservationMiss =
+        read64('terminalReadAfterReservationMissUsed') === 1;
+      const reservationRebuildMatched =
+        read64('reservationRebuildMatched') === 1;
+
       seriesInfo = {waves, terminal: result.terminal, accepted,
-        reservationMode: series.keepReservationPage ? 'held' : 'released',
+        reservationMode: terminalReadAfterReservationMiss ?
+          'terminal-read-unqualified' : 'released',
         completionWaitPolls: waves ?
           read64('completionPollLimit') -
             read64('completionPollsMinimum') : 0,
         reservationAccountingPolls: reservationAccountingPollLimit -
           read64('reservationAccountingPollsRemaining'),
-        reservationRebuildMatched:
-          read64('reservationRebuildMatched') === 1,
+        reservationRebuildMatched,
+        terminalReadAfterReservationMiss,
         baseline: {
           samples: read64('baselineSamples'),
+          intervalLowWater: read64('baselinePrevious'),
           originalBeforeFree,
           originalHeldFree,
           beforeFree: read64('beforeFree'),
           heldFree: read64('heldFree'),
         }};
-      if (semanticVerificationRequired || preCopyBackgroundTransition) {
-        seriesInfo.deferredRestoration = {
-          expectedFree: read64('deferredRestorationExpectedFree'),
-          heldFree: read64('deferredRestorationHeldFree'),
-          observed: read64('deferredRestorationObserved') === 1,
-        };
-      }
       // An accepted terminal already proves every required copy and semantic
       // completion check. Preserve the per-wave ledger only when it affects
       // failure classification.
@@ -527,12 +563,14 @@ function create(context) {
           reason: result.terminal,
           expected: expectedFree,
           observed: observedFree,
+          intervalLowWater: read64('baselinePrevious'),
           polls: read64('baselineSamples')};
         report.allocatorInterference = {
           stage: 'field-copy-pre-wave-baseline',
           profile,
           expectedFree,
           observedFree,
+          intervalLowWater: read64('baselinePrevious'),
           delta: observedFree - expectedFree,
           noCopy: true,
           action: 'cleanup-and-restart-stage2',
@@ -558,17 +596,19 @@ function create(context) {
 
         seriesInfo.memoryRestoration = {
           expected, observed, delta: observed - expected, settlePolls,
+          intervalLowWater: read64('baselinePrevious'),
         };
       }
 
       if (!accepted) {
         const decisions = await s.readOwnedMany([
           {address: completedDecision, bytes: 1},
+          {address: waveSummaryBase + claimAccountingResultOffset, bytes: 1},
           {address: waveSummaryBase + guardAccountingResultOffset, bytes: 1},
         ]);
 
         seriesInfo.lastAbortDecisions = Object.fromEntries(
-          ['completed', 'guardAccounting']
+          ['completed', 'claimAccounting', 'guardAccounting']
             .map((name, index) => [name, decisions[index][0]]));
         seriesInfo.remaining = {
           waves: read64('waveRemaining'),
@@ -604,7 +644,7 @@ function create(context) {
         seriesInfo.stateHex = result.stateHex;
         seriesInfo.rowResults = result.rowResults;
         seriesInfo.rowResultSha256 = result.rowResultSha256;
-        if ([4, 5].includes(seriesInfo.invalidReason))
+        if ([4, 5, 6, 7].includes(seriesInfo.invalidReason))
           seriesInfo.reservation = await captureReservationFailure(finalState);
       }
 
@@ -634,53 +674,20 @@ function create(context) {
         seriesInfo.invalidTerminal === 'invalid-memory-restoration' &&
         transactionUnchanged;
 
-      if (preCopyBackgroundTransition) {
-        const restoration = seriesInfo.deferredRestoration;
-        const previousBackground = group.backgroundDelta ?? 0;
-        const {proven, beforeDelta, heldDelta, transition} =
-          classifyReleasedPreCopyTransition(seriesInfo,
-            {fields: consoleFields, copies: consoleCopies,
-              phase: initialPhaseRemaining},
-            {beforeFree: originalBeforeFree, heldFree: originalHeldFree},
-            previousBackground);
-
-        if (!proven) {
-          report.placementUncertain = true;
-          report.fieldCopyPreCopyBackgroundTransitionInvalid = {
-            profile, ...seriesInfo, beforeDelta, heldDelta,
-            previousBackgroundDelta: previousBackground,
-          };
-          await save();
-          throw Error(
-            'Field-copy pre-copy transition terminal lacked a complete safety proof');
-        }
-
-        report.fieldCopySafeAbortBackgroundTransition = {
-          profile, ...seriesInfo,
-        };
+      if (preCopyInterference) {
+        try {seriesInfo.lastWaveSummary = await captureWaveSummary();}
+        catch (error) {seriesInfo.lastWaveSummaryError = error.message;}
+        report.fieldCopySafeAbortInterference = {profile, ...seriesInfo};
         report.allocatorInterference = {
-          stage: 'field-copy-post-safe-abort-known-background-transition',
+          stage: 'field-copy-placement-qualification',
           profile,
           expectedFree: originalBeforeFree,
-          observedFree: restoration.expectedFree,
-          delta: beforeDelta,
           noCopy: true,
-          previousBackgroundDelta: previousBackground,
-          backgroundDelta: transition.backgroundDelta,
-          knownBackgroundTransition: true,
           action: 'cleanup-and-restart-stage2',
         };
-
-        // The released page may now belong to the background client. Keep the
-        // returned handles authoritative for cleanup, but never rebuild beside
-        // the still-live target from this placement attempt.
-        adoptResultGroup();
-        group.beforeFree = restoration.expectedFree;
-        group.heldFree = restoration.heldFree;
-        group.backgroundDelta = transition.backgroundDelta;
         await save();
         const error = Error(
-          'Background allocator state changed after a proven pre-copy abort');
+          'Allocator interference failed a placement check before the malformed copy');
 
         error.stage2PreWaveSafe = true;
         error.stage2PlacementInvalidated = true;
@@ -690,11 +697,6 @@ function create(context) {
       if (safeAbortRestorationMiss) {
         const expected = seriesInfo.memoryRestoration.expected;
         const observed = seriesInfo.memoryRestoration.observed;
-        const previousBackground = group.backgroundDelta ?? 0;
-        const transition = classifyBackgroundTransition(previousBackground,
-          observed - expected);
-        const nextBackground = transition.backgroundDelta;
-        const {knownBackgroundTransition} = transition;
 
         report.fieldCopySafeAbortRestorationMiss = {profile, ...seriesInfo};
         report.allocatorInterference = {
@@ -704,18 +706,11 @@ function create(context) {
           observedFree: observed,
           delta: observed - expected,
           noCopy: true,
-          ...(knownBackgroundTransition ? {
-            previousBackgroundDelta: previousBackground,
-            backgroundDelta: nextBackground,
-            knownBackgroundTransition: true,
-          } : {}),
           action: 'cleanup-and-restart-stage2',
         };
-        // This terminal precedes every malformed copy. Released mode returns
-        // a replacement reservation generation; held mode returns the same
-        // generation. In either case those handles are authoritative for
-        // cleanup, but this series cannot continue across the changed
-        // allocator baseline.
+        // This terminal precedes every malformed copy. The replacement
+        // reservation handles are authoritative for cleanup, but this series
+        // cannot continue across the changed allocator baseline.
         adoptResultGroup();
 
         await save();
@@ -731,7 +726,7 @@ function create(context) {
         const before = read64('beforeFree');
         const held = read64('heldFree');
 
-        seriesInfo.reservationBackgroundTransition = {
+        seriesInfo.reservationAccountingMismatch = {
           before, held,
           adjustedBefore: held + stage2Reservation.RESERVATION_BYTES,
           delta: held + stage2Reservation.RESERVATION_BYTES -
@@ -740,10 +735,7 @@ function create(context) {
       }
 
       if (reservationExhausted && transactionUnchanged) {
-        const transition = seriesInfo.reservationBackgroundTransition;
-        const previousBackground = group.backgroundDelta ?? 0;
-        const classified = classifyBackgroundTransition(previousBackground,
-          transition.delta);
+        const transition = seriesInfo.reservationAccountingMismatch;
 
         report.fieldCopySafeAbortReservationMiss = {profile, ...seriesInfo};
         report.allocatorInterference = {
@@ -753,11 +745,6 @@ function create(context) {
           observedFree: transition.adjustedBefore,
           delta: transition.delta,
           noCopy: true,
-          ...(classified.knownBackgroundTransition ? {
-            previousBackgroundDelta: previousBackground,
-            backgroundDelta: classified.backgroundDelta,
-            knownBackgroundTransition: true,
-          } : {}),
           action: 'cleanup-and-restart-stage2',
         };
         adoptResultGroup();
@@ -770,28 +757,30 @@ function create(context) {
         throw error;
       }
 
-      if (series.auditLastWaveSummary ||
-          completion?.auditLastWaveSummary || !accepted) {
-        try {seriesInfo.lastWaveSummary = await captureWaveSummary();}
-        catch (error) {seriesInfo.lastWaveSummaryError = error.message;}
-      }
+      try {seriesInfo.lastWaveSummary = await captureWaveSummary();}
+      catch (error) {seriesInfo.lastWaveSummaryError = error.message;}
 
-      const deferredVerification = !accepted &&
-        transactionReachedSemanticVerification(series, seriesInfo,
-          customPayloads, compoundTriggerRequests.length);
-
-      if (deferredVerification) {
-        seriesInfo.deferredVerification = deferredVerification === true ? {
-          reason: reservationExhausted ?
-            'persistent-allocator-delta-before-semantic-read' :
-            'persistent-allocator-delta-after-complete-transaction',
-          delta: semanticVerificationDelta(seriesInfo),
-        } : {...deferredVerification};
-        report.placementUncertain = true;
-        report.deferredFieldCopyVerification = {
-          profile, ...seriesInfo.deferredVerification,
+      if (targetSelectionReservationRecoveryAllowed(series, seriesInfo)) {
+        // The copy transaction itself is fully qualified. Preserve the
+        // replacement generation only so the caller can identify and restore
+        // the two owned targets, then retire all of Stage 2. This malformed
+        // reservation must never authorize another copy.
+        adoptResultGroup();
+        group.beforeFree = read64('beforeFree');
+        group.heldFree = read64('heldFree');
+        group.reservationReusable = false;
+        report.targetSelectionReservationRecovery = {
+          profile, status: 'semantic-verification-required',
+          evidence: seriesInfo,
         };
         await save();
+        const error = Error(
+          'Target selection requires semantic verification before cleanup');
+
+        error.stage2TargetSelectionSemanticVerification = {
+          profile, evidence: seriesInfo,
+        };
+        throw error;
       }
 
       // Only a trigger aborted before IPC proves that its wave did not copy.
@@ -807,33 +796,15 @@ function create(context) {
 
       if (noCopyExhaustion) seriesInfo.noCopyExhaustion = true;
 
-      if (accepted || exhausted || reservationExhausted || semanticReadMiss ||
-          semanticVerificationRequired) {
+      if (accepted || exhausted || reservationExhausted || semanticReadMiss) {
         adoptResultGroup();
-        if (semanticVerificationRequired && deferredVerification) {
-          const transition = classifyBackgroundTransition(
-            group.backgroundDelta ?? 0,
-            seriesInfo.deferredVerification.delta);
-
-          check(transition.knownBackgroundTransition,
-            'Deferred restoration produced an unknown background state');
-          group.beforeFree = read64('beforeFree');
-          group.heldFree = read64('heldFree');
-          group.backgroundDelta = transition.backgroundDelta;
-        } else if (reservationExhausted && deferredVerification) {
-          group.beforeFree =
-            seriesInfo.reservationBackgroundTransition.adjustedBefore;
-          group.heldFree = seriesInfo.reservationBackgroundTransition.held;
-          if (!seriesInfo.returnedReservationPreserved)
-            group.backgroundDelta = (group.backgroundDelta || 0) +
-              seriesInfo.reservationBackgroundTransition.delta;
-        } else {
-          group.beforeFree = read64('waveBefore');
-          group.heldFree = read64('waveHeld');
-        }
+        group.beforeFree = read64('waveBefore');
+        group.heldFree = read64('waveHeld');
+        if (accepted)
+          group.reservationReusable = !terminalReadAfterReservationMiss;
       }
 
-      if (reservationExhausted && !deferredVerification) {
+      if (reservationExhausted) {
         report.placementUncertain = true;
         const reservationBefore = read64('beforeFree');
         const reservationHeld = read64('heldFree');
@@ -853,51 +824,44 @@ function create(context) {
       }
 
       if (!accepted) {
-        if (deferredVerification) {
-          // The complete transaction passed its transport, result, and timing
-          // predicates, but external allocator state prevented the generic
-          // restoration equality. Its caller must now prove the exact final
-          // object semantics before clearing placementUncertain.
-        } else {
-          if (postTriggerRejected) {
-            report.placementUncertain = true;
-            report.postTriggerRejected = {profile, ...seriesInfo,
-              stateHex: result.stateHex};
-            await save();
+        if (postTriggerRejected) {
+          report.placementUncertain = true;
+          report.postTriggerRejected = {profile, ...seriesInfo,
+            stateHex: result.stateHex};
+          await save();
 
-            throw Error('A Stage-2 wave was rejected after the trigger ran');
-          }
-
-          if (!exhausted && !semanticReadMiss) {
-            report.placementUncertain = true;
-            report.fieldCopyStateMachineInvalid = seriesInfo;
-            await save();
-          }
-
-          if (exhausted) {
-            if (seriesInfo.waveOutcomes.some(outcome =>
-              !safePreCopyOutcomes.has(outcome)))
-              report.placementUncertain = true;
-            const evidence = {profile, ...seriesInfo,
-              stateHex: result.stateHex};
-
-            if (report.placementUncertain) await save();
-            if (noCopyExhaustion)
-              (report.noCopyExhaustions ||= []).push(evidence);
-            else {
-              report.fieldCopyExhausted = evidence;
-              await closeGroup();
-            }
-
-            await save();
-          }
-
-          if (exhausted && !noCopyExhaustion ||
-              !exhausted && !semanticReadMiss)
-            throw Error(exhausted ?
-              'Field copy did not qualify within its on-device attempt limit' :
-              'Field-copy state machine reached an invalid terminal; resources retained');
+          throw Error('A Stage-2 wave was rejected after the trigger ran');
         }
+
+        if (!exhausted && !semanticReadMiss) {
+          report.placementUncertain = true;
+          report.fieldCopyStateMachineInvalid = seriesInfo;
+          await save();
+        }
+
+        if (exhausted) {
+          if (seriesInfo.waveOutcomes.some(outcome =>
+            !safePreCopyOutcomes.has(outcome)))
+            report.placementUncertain = true;
+          const evidence = {profile, ...seriesInfo,
+            stateHex: result.stateHex};
+
+          if (report.placementUncertain) await save();
+          if (noCopyExhaustion)
+            (report.noCopyExhaustions ||= []).push(evidence);
+          else {
+            report.fieldCopyExhausted = evidence;
+            await closeGroup();
+          }
+
+          await save();
+        }
+
+        if (exhausted && !noCopyExhaustion ||
+            !exhausted && !semanticReadMiss)
+          throw Error(exhausted ?
+            'Field copy did not qualify within its on-device attempt limit' :
+            'Field-copy state machine reached an invalid terminal; resources retained');
       }
     });
     if (!series.preserveReservation) {
@@ -906,17 +870,21 @@ function create(context) {
 
     report.cases.push({profile, waves: seriesInfo.waves,
       reservationMode: seriesInfo.reservationMode,
+      reservationRebuildMatched: seriesInfo.reservationRebuildMatched,
+      ...(seriesInfo.terminalReadAfterReservationMiss ?
+        {terminalReadAfterReservationMiss: true} : {}),
       ...(compoundTriggers ? {compoundTriggers: customPayloads.length} : {}),
       completionWaitPolls: seriesInfo.completionWaitPolls,
       reservationAccountingPolls: seriesInfo.reservationAccountingPolls,
       baseline: seriesInfo.baseline,
+      ...(seriesInfo.memoryRestoration ?
+        {memoryRestoration: seriesInfo.memoryRestoration} : {}),
       ...(seriesInfo.lastWaveSummary ?
         {lastWaveSummary: seriesInfo.lastWaveSummary} : {}),
       ...(seriesInfo.waveOutcomes ?
         {waveOutcomes: seriesInfo.waveOutcomes,
           waveEvidence: seriesInfo.waveEvidence} : {}),
-      ...(seriesInfo.deferredVerification ?
-        {deferredVerification: seriesInfo.deferredVerification} : {})});
+    });
     runControl.endRequest(profile);
 
     return seriesInfo;
@@ -925,4 +893,5 @@ function create(context) {
   return {runSeries: run};
 }
 
-module.exports = {create};
+module.exports = {create, terminalReservationFallbackAllowed,
+  targetSelectionReservationRecoveryAllowed};

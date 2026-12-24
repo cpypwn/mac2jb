@@ -7,23 +7,21 @@ const transport = require('../../shared/rpc.cjs');
 
 function createState() {
   return {
-    targetRoots: [],
+    targetRoot: null,
     groupSeed: null,
     fragmentDrainer: null,
     group: null,
     targets: [],
-    normalizers: [],
-    primers: [],
-    normalization: null,
-    priming: null,
-    primingWarmup: null,
     preparationAccounting: null,
     gapRefill: null,
     gapAccounting: null,
     extentPressure: null,
-    prepared: false,
+    targetFence: null,
   };
 }
+
+const TARGET_FENCE_PAGE_LOW_WATER_BYTES =
+  (2 * stage2Reservation.PAGE_OBJECTS - 2) * 0x20;
 
 function create(context) {
   const {
@@ -31,24 +29,20 @@ function create(context) {
     save, label, b, getRoot,
     memoryRequest, memoryTemplate, requestTemplateBase,
     placementRequestArenaBase, placementRequestArenaLimit,
-    class2ObjectsPerPage, reservationObjectsPerWave,
+    class2ObjectsPerPage,
     memorySettlePolls, memorySettleIntervalMs,
     initialParkingGroups, initialFragmentGroups,
     fragmentObjectsPerSpan, fragmentAnchorObjects, manufacturedGapGroups,
     reservationBlockerObjects, gapBoundaryExtraObjects,
     parkingBatchObjects, parkingObjectCount,
-    parkingBatchBytes, pinAllocationBytes, targetObjectCapacity,
-    targetNormalizationLight, targetPrimerHeavy, targetPrimerReplacements,
-    dataFilesystemAllocationBytes,
-    knownBackgroundAllocationBytes = 0,
+    parkingBatchBytes, pinAllocationBytes,
+    onePathLowWaterCharge,
     reservationReleaseBase,
     reservationReleaseTemplate,
     onAllocatorInterference = async () => {},
   } = context;
   let parking = null;
   let requestTemplate = null;
-  let releaseTemplateInstalled = false;
-  let activeReservationObjects = [];
   const owner = group => ({label: 'Gap reservation group',
     handle: group.owner, root: group.rootObject});
 
@@ -258,8 +252,7 @@ function create(context) {
     for (let index = 0; index < 2; index++) calls.push(
       {fn: live.sdk + 0x586fb0, args: [memoryRequest, memoryTemplate, 4096, 0]},
       {fn: live.sdk + functions.send.offset,
-        args: [memoryRequest, 4096, getRoot(), 0]});
-    calls.push(
+        args: [memoryRequest, 4096, getRoot(), 0]},
       {fn: live.sdk + code.load32.offset,
         args: [memoryRequest + 24, 0, 0, 0]},
       {fn: live.sdk + code.load64.offset,
@@ -268,17 +261,26 @@ function create(context) {
     return calls;
   }
 
-  function checkedMemoryResult(results, first = 0) {
-    check(results[first + 1].result === 0 && results[first + 3].result === 0,
-      'Allocation-counter transport failed');
-    check(results[first + 4].result === 0, 'Allocation counters failed');
-    return results[first + 5].result;
+  function checkedMemoryPair(results, first = 0) {
+    const values = [0, 4].map(offset => {
+      check(results[first + offset + 1].result === 0,
+        'Allocation-counter transport failed');
+      check(results[first + offset + 2].result === 0,
+        'Allocation counters failed');
+      return results[first + offset + 3].result;
+    });
+
+    return {lowWater: values[0], current: values[1]};
+  }
+
+  async function memoryPair() {
+    const results = await s.rpc.batch(memoryCalls());
+
+    return checkedMemoryPair(results);
   }
 
   async function memory() {
-    const results = await s.rpc.batch(memoryCalls());
-
-    return checkedMemoryResult(results);
+    return (await memoryPair()).current;
   }
 
   async function expectedMemorySamples(count, delayFirst,
@@ -293,7 +295,7 @@ function create(context) {
     }
     const results = await s.rpc.batch(calls);
 
-    return starts.map(first => checkedMemoryResult(results, first));
+    return starts.map(first => checkedMemoryPair(results, first).current);
   }
 
   async function settledMemory() {
@@ -328,42 +330,20 @@ function create(context) {
     return {stable: false, free: previous, polls: memorySettlePolls};
   }
 
-  async function settledExpectedStates(expectedValues, options = {}) {
-    const intervalMs = options.intervalMs ?? 1;
-    const durationMs = options.durationMs ??
-      memorySettlePolls * memorySettleIntervalMs / 2;
-    const limit = Math.ceil(durationMs / intervalMs);
-    const expected = new Set(expectedValues);
-    let consecutive = 0, current = null, previous = null;
-    const batch = s.rpc.protocol === 2 ? 4 : 1;
-    const tail = [];
+  async function expectedMemory(expected) {
+    const pair = await memoryPair();
 
-    for (let first = 1; first <= limit; first += batch) {
-      const samples = s.rpc.protocol === 2 ?
-        await expectedMemorySamples(Math.min(batch, limit - first + 1),
-          first !== 1, intervalMs * 1000000) :
-        [await memory()];
-
-      for (const sample of samples) {
-        tail.push(sample);
-        if (tail.length > 16) tail.shift();
-        current = sample;
-        consecutive = expected.has(current) && current === previous ?
-          consecutive + 1 : expected.has(current) ? 1 : 0;
-        previous = current;
-      }
-      if (consecutive >= 2)
-        return {stable: true, free: current,
-          polls: first + samples.length - 1, tail};
-      if (s.rpc.protocol !== 2)
-        await new Promise(resolve => setTimeout(resolve, 1));
-    }
-
-    return {stable: false, free: current, polls: limit, tail};
+    return {stable: pair.lowWater === expected && pair.current === expected,
+      free: pair.current, lowWater: pair.lowWater, current: pair.current,
+      polls: 1, tail: [pair.lowWater, pair.current]};
   }
 
-  async function settledExpectedMemory(expected) {
-    return settledExpectedStates([expected]);
+  async function expectedCurrentMemory(expected) {
+    const pair = await memoryPair();
+
+    return {stable: pair.current === expected,
+      free: pair.current, lowWater: pair.lowWater, current: pair.current,
+      polls: 1, tail: [pair.lowWater, pair.current]};
   }
 
   async function preparePersistentReservationOwner() {
@@ -384,102 +364,12 @@ function create(context) {
     await s.write(ownerHandleOutput, ownerHandleBytes);
 
     state.groupSeed = nextSeed;
-    state.group = {owner: handle, rootObject, outerObject: null,
+    state.group = {owner: handle, rootObject,
       persistentOwner: true, anchors: []};
     return state.group;
   }
 
-  async function installReservationReleaseRequests(objects) {
-    const template = Buffer.alloc(4096);
-
-    domain.wire.closeObject(1).copy(template);
-    if (!releaseTemplateInstalled) {
-      await s.write(reservationReleaseTemplate, template);
-      releaseTemplateInstalled = true;
-    }
-    const calls = [{fn: live.sdk + code.memcpy.offset,
-      args: [reservationReleaseBase, reservationReleaseTemplate, 4096, 0]}];
-    for (let initialized = 1; initialized < objects.length;) {
-      const pages = Math.min(initialized, objects.length - initialized);
-
-      calls.push({fn: live.sdk + code.memcpy.offset,
-        args: [reservationReleaseBase + initialized * 4096,
-          reservationReleaseBase, pages * 4096, 0]});
-      initialized += pages;
-    }
-    stage2Reservation.RELEASE_ORDER.forEach((objectIndex, slot) =>
-      calls.push({fn: live.sdk + code.store32.offset,
-        args: [reservationReleaseBase + slot * 4096 + 20,
-          objects[objectIndex], 0, 0]}));
-    const prepared = await s.rpc.batch(calls);
-
-    prepared.forEach((reply, index) => check(reply.result === Number(
-      BigInt.asUintN(32, BigInt(calls[index].args[0]))),
-    'Synchronized reservation release-page preparation failed'));
-  }
-
-  async function reserveSynchronizedGroup() {
-    const group = await preparePersistentReservationOwner();
-
-    check(group, 'Reservation rebuild has no persistent owner');
-    const baseline = await settledMemory();
-
-    check(baseline.stable,
-      'Synchronized reservation baseline did not become quiescent');
-    const temporaryPrefix = await openDomainObjects(parking, 400,
-      stage2Reservation.SYNCHRONIZER_PERMANENT_INDEX,
-      'Synchronize reservation class-2 prefix');
-    const firstPermanent = await openDomainObjects(owner(group), 400, 1,
-      'Anchor first synchronized reservation span');
-    const temporarySuffix = await openDomainObjects(parking, 400,
-      stage2Reservation.SYNCHRONIZER_OBJECTS -
-        stage2Reservation.SYNCHRONIZER_PERMANENT_INDEX - 1,
-      'Synchronize reservation class-2 suffix');
-    const temporary = [...temporaryPrefix, ...temporarySuffix];
-    const afterTemporary = await settledExpectedMemory(
-      baseline.free - (temporary.length + firstPermanent.length) * 0x20);
-
-    check(afterTemporary.stable,
-      'Temporary class-2 synchronizer charge differs');
-    await closeParkingObjects(temporary);
-    const onePermanent = await settledExpectedMemory(baseline.free - 0x20);
-    const onePermanentDelta = baseline.free - 0x20 - onePermanent.free;
-
-    if (!onePermanent.stable) {
-      await rejectAllocatorInterference('reservation-one-permanent',
-        'Class-2 synchronizer accounting changed during reservation', {
-          expectedFree: baseline.free - 0x20,
-          observedFree: onePermanent.free,
-          persistentDelta: onePermanentDelta,
-          polls: onePermanent.polls,
-        });
-    }
-    const objects = [...firstPermanent,
-      ...await openDomainObjects(owner(group), 400,
-        class2ObjectsPerPage - 1, 'Fill synchronized reservation span')];
-    const held = await settledExpectedMemory(
-      baseline.free - stage2Reservation.RESERVATION_BYTES);
-    const heldDelta = baseline.free -
-      stage2Reservation.RESERVATION_BYTES - held.free;
-
-    if (!held.stable) {
-      await rejectAllocatorInterference('reservation-complete-page',
-        'Class-2 synchronizer accounting changed while filling reservation', {
-          expectedFree: baseline.free -
-            stage2Reservation.RESERVATION_BYTES,
-          observedFree: held.free,
-          persistentDelta: heldDelta,
-          polls: held.polls,
-        });
-    }
-    activeReservationObjects = [...objects];
-    await installReservationReleaseRequests(objects);
-    Object.assign(group, {beforeFree: baseline.free, heldFree: held.free});
-    await save();
-    return {qualified: true};
-  }
-
-  async function reserveSynchronizedGroupConsole() {
+  async function reservePlacementGroup() {
     const group = await preparePersistentReservationOwner();
     const geometry = stage2Reservation.geometry(b);
     const closeTemplate = Buffer.alloc(4096);
@@ -507,11 +397,9 @@ function create(context) {
       await s.write(reservationReleaseTemplate, closeTemplate);
     }
     s.stage2ReservationTemplatesInstalled = true;
-    releaseTemplateInstalled = true;
     const built = initialReservationPlan.build({sdk: live.sdk, code, functions,
       stateBase: geometry.stateBase, rootHandle: getRoot(),
-      addresses: geometry.addresses, closeCurrent: false, reuseCurrent: true,
-      wrapCurrent: false, synchronizeCurrent: true,
+      addresses: geometry.addresses,
       releaseRequestBase: reservationReleaseBase,
       releaseRequestTemplate: reservationReleaseTemplate,
       ownerHandleOutput: geometry.ownerHandleOutput});
@@ -566,96 +454,73 @@ function create(context) {
     return {qualified: true, strategy: 'synchronous-resident-vm'};
   }
 
-  async function reserveGroup() {
-    await reserveSynchronizedGroup();
-  }
-
-  async function reservePlacementGroup() {
-    await reserveSynchronizedGroupConsole();
-  }
-
-  async function protectCandidatePlacement() {
-    if (state.group) return;
-    await s.measure('reservation:protect-candidate', reserveGroup);
-    await save();
-  }
-
   async function pinReservationOwner() {
-    const beforeFree = await memory();
+    const before = await expectedMemory(state.group.heldFree);
+
+    if (!before.stable)
+      await rejectAllocatorInterference('reservation-owner-pin-baseline',
+        'Reservation-owner baseline changed before pinning', {
+          expectedFree: state.group.heldFree,
+          lowWater: before.lowWater, observedFree: before.free,
+          noFurtherCopy: true,
+        });
+    const beforeFree = before.free;
 
     const anchors = await openDomainObjects(owner(state.group), 400,
       class2ObjectsPerPage, 'Pin reservation owner and trailing page');
-    const heldFree = await memory();
+    const after = await expectedCurrentMemory(beforeFree - 0x1000);
+    const heldFree = after.free;
 
-    check(beforeFree - heldFree === 0x1000,
-      'Reservation-owner anchors did not consume exactly one page');
+    if (!after.stable)
+      await rejectAllocatorInterference('reservation-owner-pin',
+        'Reservation-owner anchors did not consume exactly one page', {
+          beforeFree, expectedFree: beforeFree - 0x1000,
+          lowWater: after.lowWater, observedFree: after.free,
+          noFurtherCopy: true,
+        });
     state.group.anchors.push(...anchors);
     // With the anchor page held, the enlarged reservation still accounts for
     // its independently releasable cushion plus target-adjacent page. Use
-    // that state as every field-copy series' release/held baseline.
+    // that state as every field-copy series' release baseline.
     state.group.beforeFree = heldFree +
       stage2Reservation.RESERVATION_BYTES;
     state.group.heldFree = heldFree;
     await save();
 
     return {objects: anchors.length, beforeFree, heldFree,
-      allocated: beforeFree - heldFree};
+      allocated: beforeFree - heldFree,
+      intervalLowWater: after.lowWater};
   }
 
   async function stabilizeReservation(reason, options = {}) {
+    check(state.group?.reservationReusable !== false,
+      'An unqualified terminal reservation cannot be stabilized');
     // The reusable VM now reconstructs the reservation with an ordered-free
     // sequence that is independent of the current sub-page phase. The host no
     // longer moves that phase by accumulating two permanent anchor pages before
     // every series; it only proves that the previous generation is quiescent.
-    const allowed = options.allowedPersistentStates || [];
-    if (state.group.backgroundDelta === undefined &&
-        Number.isSafeInteger(options.initialPersistentState))
-      state.group.backgroundDelta = options.initialPersistentState;
-    const currentState = state.group.backgroundDelta ?? 0;
-    const states = allowed.length ? allowed : [currentState];
-    const expectedStates = new Map(states.map(background => [
-      state.group.heldFree + background - currentState, background,
-    ]));
-    const settled = await settledExpectedStates([...expectedStates.keys()],
-      options.settlement);
-    const nextState = settled.stable ? expectedStates.get(settled.free) : null;
+    const expectedFree = state.group.heldFree;
+    // The preceding semantic/cache operation can legitimately deepen the
+    // interval reported by the first sample.  Its second sample is a fresh
+    // quiet interval and must still return to this attempt's pinned baseline.
+    const settled = await expectedCurrentMemory(expectedFree);
     const attempts = [{attempt: 1,
-      status: !settled.stable ? 'baseline-not-stable' :
-        nextState === currentState ? 'qualified' : 'known-background-transition',
+      status: settled.stable ? 'qualified' : 'baseline-not-stable',
       beforeFree: state.group.beforeFree, heldFree: settled.free,
       allocated: 0, beforePolls: settled.polls,
       postStable: settled.stable, objects: 0,
       ...(settled.stable ? {} : {observedTail: settled.tail})}];
 
-    if (!settled.stable || nextState !== currentState) {
-      const knownTransition = settled.stable && nextState !== undefined;
-      const expectedFree = state.group.heldFree;
+    if (!settled.stable) {
       const delta = settled.free - expectedFree;
-      const error = Error(knownTransition ?
-        'Reservation background state changed before copy' :
-        'Reservation baseline did not become quiescent');
-
-      if (knownTransition) {
-        state.group.beforeFree += delta;
-        state.group.heldFree = settled.free;
-        state.group.backgroundDelta = nextState;
-      }
-
-      if (knownTransition && options.acceptKnownTransition)
-        return {reason, objects: 0, beforeFree: state.group.beforeFree,
-          heldFree: state.group.heldFree, allocated: 0,
-          anchors: state.group.anchors.length, attempts,
-          delta, previousBackgroundDelta: currentState,
-          backgroundDelta: nextState, knownBackgroundTransition: true};
+      const error = Error('Reservation baseline did not become quiescent');
 
       error.reservationStabilization = {reason, attempts};
       error.stage2AllocatorInterference = {stage: 'reservation-stabilization',
         reason, expectedFree,
         observedFree: settled.free, stable: settled.stable,
         ...(!settled.stable ? {observedTail: settled.tail} : {}),
-        ...(knownTransition ? {delta, backgroundDelta: nextState,
-          knownBackgroundTransition: true,
-          cleanupBaselineAdopted: true} : {}),
+        delta,
         action: 'cleanup-quiesce-and-restart-stage2'};
       await onAllocatorInterference(error.stage2AllocatorInterference);
       throw error;
@@ -663,42 +528,22 @@ function create(context) {
 
     return {reason, objects: 0, beforeFree: state.group.beforeFree,
       heldFree: settled.free, allocated: 0,
-      anchors: state.group.anchors.length, attempts,
-      backgroundDelta: state.group.backgroundDelta ??
-        options.initialPersistentState ?? 0};
+      anchors: state.group.anchors.length, attempts};
   }
 
-  async function refillNativeLinkRelease(options = {}) {
+  async function refillNativeLinkRelease() {
     const expectedFree = state.group.heldFree;
-    const observedFree = await memory();
-    const currentBackground = state.group.backgroundDelta ?? 0;
-    const match = classifyNativeLinkRefill(expectedFree, observedFree,
-      currentBackground);
+    const interval = await memoryPair();
+    const observedFree = interval.current;
+    const match = classifyNativeLinkRefill(expectedFree, observedFree);
 
-    if (!match || match.backgroundChange &&
-        options.acceptKnownBackgroundTransition !== true)
+    if (!match)
       await rejectAllocatorInterference('native-link-refill',
         'Native-link discovery changed an unexpected amount of central memory',
-        {expectedFree, observedFree, delta: observedFree - expectedFree,
+        {expectedFree, observedFree, intervalLowWater: interval.lowWater,
+          delta: observedFree - expectedFree,
           noFurtherCopy: true});
-    const {backgroundDelta, backgroundChange, released} = match;
-
-    if (backgroundChange) {
-      state.group.beforeFree += backgroundChange;
-      state.group.heldFree += backgroundChange;
-      state.group.backgroundDelta = backgroundDelta;
-      const backgroundTransition = {
-        previousBackgroundDelta: currentBackground,
-        backgroundDelta,
-        delta: backgroundChange,
-        knownBackgroundTransition: true,
-      };
-
-      await save();
-
-      return {objects: 0, expectedFree, observedFree, released, allocated: 0,
-        refillDeferred: true, backgroundTransition};
-    }
+    const {released} = match;
     if (!released)
       return {objects: 0, expectedFree, observedFree, released, allocated: 0};
 
@@ -713,12 +558,16 @@ function create(context) {
 
       state.group.anchors.push(...anchors);
       objects += anchors.length;
-      heldFree = await memory();
-      if (heldFree < expectedFree ||
+      const expectedHeldFree = heldFree - 0x1000;
+      const after = await expectedCurrentMemory(expectedHeldFree);
+
+      heldFree = after.free;
+      if (!after.stable || heldFree < expectedFree ||
           (observedFree - heldFree) % 0x1000 !== 0)
         await rejectAllocatorInterference('native-link-refill',
           'Native-link refill changed an unexpected amount of central memory',
           {expectedFree, observedFree: heldFree,
+            expectedHeldFree, lowWater: after.lowWater,
             delta: heldFree - expectedFree, noFurtherCopy: true});
     }
 
@@ -729,27 +578,15 @@ function create(context) {
           delta: heldFree - expectedFree, noFurtherCopy: true});
     await save();
 
-    return {objects, expectedFree, observedFree, heldFree, released,
+    return {objects, expectedFree, observedFree,
+      intervalLowWater: interval.lowWater, heldFree, released,
       allocated: observedFree - heldFree};
   }
 
-  async function closeGroupOuterObject() {
-    if (!state.group) return;
-    if (state.group.outerObject !== null) {
-      await domain.closeObject(s, owner(state.group), state.group.outerObject);
-      state.group.outerObject = null;
-    }
-  }
-
-  async function closeGroupOwner() {
+  async function closeGroup() {
     if (!state.group) return;
     if (s.handles.has(state.group.owner)) await s.close(state.group.owner);
     state.group = null;
-  }
-
-  async function closeGroup() {
-    await closeGroupOuterObject();
-    await closeGroupOwner();
   }
 
   async function closeDomainObjects(owner, objects, operation) {
@@ -805,254 +642,194 @@ function create(context) {
 
   async function releaseTargetParking() {
     await releaseParking(parkingBatchObjects);
-  }
+    const fence = state.targetFence;
 
-  async function ensureTargetCapacity(ownerCount) {
-    // Ten content objects fit in one domain. Primers and the eventual target
-    // remain domain objects so no service session is published inside the
-    // protected interval.
-    const requiredRoots = Math.ceil(ownerCount / 10);
-    while (state.targetRoots.length < requiredRoots) {
-      const index = state.targetRoots.length;
-      const root = await domain.openDomain(s, 'Gap target root ' + index);
-      state.targetRoots.push({kind: 'domain', ...root});
-    }
-  }
-
-  function targetRoot(index) {
-    return state.targetRoots[Math.floor(index / 10)];
-  }
-
-  async function openTarget(index) {
-    const root = targetRoot(index);
-    const reply = await domain.send(s,
-      'Open persistent command-200 target ' + index,
-      root.handle, domain.wire.domain(root.root, 200), {domain: true});
-    check(!reply.result && reply.objects.length === 1,
-      'Persistent domain target did not return one object');
-    return {kind: 'domain', owner: root, object: reply.objects[0], index};
-  }
-
-  async function openPersistentTargets(count, opener = openTarget) {
-    const opened = [];
-    for (let item = 0; item < count; item++) {
-      const index = state.targets.length;
-      const beforeTargetPromise = settledMemory();
-      const openerPreparation = typeof opener.prepare === 'function' ?
-        opener.prepare(index, targetRoot(index)) : null;
-      let beforeTarget = await beforeTargetPromise;
-      const prepared = openerPreparation ? await openerPreparation : null;
-      if (!beforeTarget.stable)
-        await rejectAllocatorInterference('persistent-target-baseline',
-          'Persistent target baseline allocation count did not settle',
-          {observedFree: beforeTarget.free, polls: beforeTarget.polls});
-      if (index === 0 && Number.isSafeInteger(state.gapAccounting?.heldFree)) {
-        const expectedFree = state.gapAccounting.heldFree -
-          stage2Reservation.RESERVATION_BYTES;
-
-        if (beforeTarget.free !== expectedFree) {
-          const persistentDelta = expectedFree - beforeTarget.free;
-
-          await rejectAllocatorInterference(
-            'persistent-target-baseline',
-            'Persistent target baseline differs from the manufactured gap',
-            {expectedFree, observedFree: beforeTarget.free, persistentDelta,
-              knownBcatOverlap:
-                persistentDelta === knownBackgroundAllocationBytes,
-              gapHeldFree: state.gapAccounting.heldFree,
-              reservationBytes: stage2Reservation.RESERVATION_BYTES});
-        }
-      }
-      if (!opener.managesParking)
-        await releaseParking(parkingBatchObjects);
-      const target = await opener(index, targetRoot(index), prepared);
-      const additionalTargets = target.additionalTargets || [];
-
-      delete target.additionalTargets;
-      const placedTargets = [target, ...additionalTargets];
-      state.targets.push(...placedTargets);
-      const afterTarget = await settledMemory();
-      if (!afterTarget.stable)
-        await rejectAllocatorInterference('persistent-target-allocation',
-          'Persistent target final allocation count did not settle',
-          {beforeFree: beforeTarget.free, observedFree: afterTarget.free,
-            polls: afterTarget.polls});
-      const observedTargetBytes = beforeTarget.free - afterTarget.free +
-        parkingBatchBytes;
-
-      const expectedTargetBytes = pinAllocationBytes * placedTargets.length;
-
-      if (observedTargetBytes !== expectedTargetBytes)
-        await rejectAllocatorInterference('persistent-target-allocation',
-          'Persistent target allocation cost differs',
-          {beforeFree: beforeTarget.free, afterFree: afterTarget.free,
-            expectedBytes: expectedTargetBytes,
-            observedBytes: observedTargetBytes});
-      target.placementAccounting = {
-        beforeFree: beforeTarget.free,
-        afterFree: afterTarget.free,
-        delta: beforeTarget.free - afterTarget.free,
-        beforePolls: beforeTarget.polls,
-        afterPolls: afterTarget.polls,
-      };
-      state.group.beforeFree -= target.placementAccounting.delta;
-      state.group.heldFree -= target.placementAccounting.delta;
-      opened.push(...placedTargets);
-    }
-    return opened;
-  }
-
-  async function normalizeTargetDependencies() {
-    const before = await memory();
-    const root = state.targetRoots[1];
-    const light = await openDomainObjects(root, 2, targetNormalizationLight,
-      'Normalize target dependencies before gap construction');
-    state.normalizers.push(...light.map(object =>
-      ({kind: 'domain', owner: root, object, command: 2})));
-    const after = await memory();
-    const expected = targetNormalizationLight * dataFilesystemAllocationBytes;
-    if (before - after !== expected)
-      await rejectAllocatorInterference('target-normalizer',
-        'Early target-normalizer allocation cost differs',
-        {beforeFree: before, afterFree: after,
-          expectedBytes: expected, observedBytes: before - after});
-    state.normalization = {light: targetNormalizationLight,
-      allocationBytes: expected};
+    check(fence && !fence.released && fence.pages.length === 9,
+      'One-Path target fence is outside its held boundary');
+    // The reservation constructor leaves one exact page below P. Consume and
+    // retain that page first; pages 2--4 are then E at P+1, while pages 7--8
+    // form Commit's exact two-page decoy in the next eligible extent.
+    await closeParkingObjects(fence.pages.slice(1, 4).flat());
+    await closeParkingObjects(fence.pages.slice(6, 8).flat());
+    fence.released = true;
     await save();
+    return {parkingObjects: parkingBatchObjects,
+      targetPages: 3, decoyPages: 2, retainedCaps: 4,
+      releaseBytes: fence.releaseBytes};
   }
 
-  async function primeTargetDependencies() {
-    const root = targetRoot(0);
-    const warmupBefore = await settledMemory();
+  async function constructTargetFence() {
+    const before = await expectedMemory(state.group.heldFree);
 
-    if (!warmupBefore.stable)
-      await rejectAllocatorInterference('target-primer-warmup-baseline',
-        'Target-primer warm-up baseline did not settle', warmupBefore);
-    const warmup = await openDomainObjects(root, 200, targetPrimerHeavy,
-      'Warm target dependencies');
-
-    state.primers.push(...warmup.map(object =>
-      ({kind: 'domain', owner: root, object, command: 200})));
-    const warmupAfter = await settledMemory();
-    const expectedWarmup = targetPrimerHeavy * pinAllocationBytes;
-    const observedWarmup = warmupBefore.free - warmupAfter.free;
-    const knownBackgroundOverlap = knownBackgroundAllocationBytes > 0 &&
-      warmupAfter.stable &&
-      observedWarmup - expectedWarmup === knownBackgroundAllocationBytes;
-
-    if (!warmupAfter.stable ||
-        observedWarmup !== expectedWarmup && !knownBackgroundOverlap)
-      await rejectAllocatorInterference('target-primer-warmup-allocation',
-        'Target-primer warm-up allocation cost differs', {
-          beforeFree: warmupBefore.free,
-          afterFree: warmupAfter.free,
-          expectedBytes: expectedWarmup,
-          observedBytes: observedWarmup,
-          polls: warmupAfter.polls,
+    if (!before.stable)
+      await rejectAllocatorInterference('target-fence-baseline',
+        'Target-fence baseline differs from the held reservation', {
+          expectedFree: state.group.heldFree,
+          observedFree: before.free, lowWater: before.lowWater,
+          noFurtherCopy: true,
         });
-    if (knownBackgroundOverlap) {
-      const replaced = warmup.slice(0, targetPrimerReplacements);
+    const pages = [];
+    let heldFree = before.free;
 
-      await closeDomainObjects(root, replaced,
-        'Replace BCAT-overlapped heavy target primers');
-      state.primers = state.primers.filter(item =>
-        !replaced.includes(item.object));
-      const light = await openDomainObjects(root, 2,
-        targetPrimerReplacements,
-        'Install BCAT-overlapped light target primers');
+    for (let index = 0; index < 9; index++) {
+      const prefix = await openDomainObjects(state.fragmentDrainer, 400,
+        class2ObjectsPerPage - 1,
+        'Target-fence synchronizer prefix ' + (index + 1));
+      const first = await openDomainObjects(parking, 400, 1,
+        'Target-fence page anchor ' + (index + 1));
+      const suffix = await openDomainObjects(state.fragmentDrainer, 400,
+        class2ObjectsPerPage - 1,
+        'Target-fence synchronizer suffix ' + (index + 1));
 
-      state.primers.push(...light.map(object =>
-        ({kind: 'domain', owner: root, object, command: 2})));
-      const afterReplacement = await settledMemory();
-      const evidence = {
-        beforeFree: warmupBefore.free,
-        warmupFree: warmupAfter.free,
-        afterFree: afterReplacement.free,
-        expectedBytes: expectedWarmup,
-        observedBytes: observedWarmup,
-        backgroundBytes: knownBackgroundAllocationBytes,
-        heavy: targetPrimerHeavy - targetPrimerReplacements,
-        light: targetPrimerReplacements,
-        polls: afterReplacement.polls,
-      };
+      await closeDomainObjects(state.fragmentDrainer, [...prefix, ...suffix],
+        'Retire target-fence synchronizer ' + (index + 1));
+      const rest = await openDomainObjects(parking, 400,
+        class2ObjectsPerPage - 1,
+        'Fill synchronized target-fence page ' + (index + 1));
+      const objects = [...first, ...rest];
+      const expectedFree = heldFree - 0x1000;
+      const expectedLowWater = heldFree -
+        TARGET_FENCE_PAGE_LOW_WATER_BYTES;
+      const after = await expectedCurrentMemory(expectedFree);
 
-      await rejectAllocatorInterference(
-        'target-primer-bcat-retained-replacement',
-        'BCAT overlapped the retained target-primer warm-up', evidence);
-    }
-    await closeDomainObjects(root, warmup, 'Retire target dependency warm-up');
-    state.primers.length = 0;
-    const stabilized = await settledMemory();
-
-    if (!stabilized.stable)
-      await rejectAllocatorInterference('target-primer-warmup-retirement',
-        'Target-primer post-warm-up baseline did not settle', stabilized);
-    state.primingWarmup = {
-      beforeFree: warmupBefore.free,
-      heldFree: warmupAfter.free,
-      afterFree: stabilized.free,
-      allocationBytes: warmupBefore.free - warmupAfter.free,
-      persistentDelta: warmupBefore.free - stabilized.free,
-      heavy: targetPrimerHeavy,
-    };
-    await save();
-    if (state.primingWarmup.persistentDelta)
-      await rejectAllocatorInterference('target-primer-warmup-transition',
-        'Target-primer warm-up changed the persistent allocator baseline',
-        state.primingWarmup);
-    const before = stabilized.free;
-
-    const heavy = await openDomainObjects(root, 200, targetPrimerHeavy,
-      'Prime target dependencies');
-    state.primers.push(...heavy.map(object =>
-      ({kind: 'domain', owner: root, object, command: 200})));
-    const expectedHeavy = targetPrimerHeavy * pinAllocationBytes;
-    const afterHeavy = await settledExpectedMemory(before - expectedHeavy);
-    const observedHeavy = before - afterHeavy.free;
-
-    if (!afterHeavy.stable) {
-      state.primingAttempt = {beforeFree: before,
-        afterHeavyFree: afterHeavy.free,
-        observedBytes: observedHeavy, expectedBytes: expectedHeavy,
-        polls: afterHeavy.polls, heavy: targetPrimerHeavy};
+      if (!after.stable || after.lowWater !== expectedLowWater)
+        await rejectAllocatorInterference('target-fence-page',
+          'Allocator activity crossed target-fence construction', {
+            page: index + 1, beforeFree: heldFree,
+            expectedFree, observedFree: after.free,
+            expectedLowWater, intervalLowWater: after.lowWater,
+            noFurtherCopy: true,
+          });
+      pages.push(objects);
+      heldFree = after.free;
       await save();
     }
-    if (!afterHeavy.stable)
-      await rejectAllocatorInterference('target-primer-heavy',
-        'Heavy target-primer allocation cost differs', state.primingAttempt);
+    const retainedBytes = pages.length * 0x1000;
 
-    const replaced = heavy.slice(0, targetPrimerReplacements);
-    await closeDomainObjects(root, replaced, 'Replace heavy target primers');
-    state.primers = state.primers.filter(item => !replaced.includes(item.object));
-    const light = await openDomainObjects(root, 2, targetPrimerReplacements,
-      'Install light target primers');
-    state.primers.push(...light.map(object =>
-      ({kind: 'domain', owner: root, object, command: 2})));
-    const retainedHeavy = targetPrimerHeavy - targetPrimerReplacements;
-    const expected = retainedHeavy * pinAllocationBytes +
-      targetPrimerReplacements * dataFilesystemAllocationBytes;
-    const after = await settledExpectedMemory(before - expected);
-
-    if (!after.stable)
-      await rejectAllocatorInterference('target-primer-balanced',
-        'Balanced target-primer allocation cost differs',
-        {beforeFree: before, afterFree: after.free,
-          expectedBytes: expected, observedBytes: before - after.free,
-          polls: after.polls});
-    state.priming = {heavy: retainedHeavy,
-      light: targetPrimerReplacements, allocationBytes: expected,
-      heldFree: after.free};
+    state.targetFence = {pages, beforeFree: before.free, heldFree,
+      retainedBytes, releaseBytes: 5 * 0x1000, released: false};
+    state.gapAccounting.heldFree -= retainedBytes;
+    state.group.beforeFree -= retainedBytes;
+    state.group.heldFree -= retainedBytes;
     await save();
+    return {pages: pages.length, beforeFree: before.free, heldFree,
+      retainedBytes, releaseBytes: state.targetFence.releaseBytes};
   }
 
-  function targetSaturationDomains() {
-    const live = [...state.normalizers, ...state.primers, ...state.targets];
+  async function compactFragmentDrainer() {
+    const before = await expectedMemory(state.group.heldFree);
 
-    return state.targetRoots.map(root => ({
-      owner: root,
-      heavyCapacity: 10 - live.filter(item =>
-        item.owner.handle === root.handle && item.command === 200).length,
-    }));
+    if (!before.stable)
+      await rejectAllocatorInterference('fragment-drainer-compaction-baseline',
+        'Fragment-drainer baseline changed before compaction', {
+          expectedFree: state.group.heldFree,
+          observedFree: before.free, lowWater: before.lowWater,
+          noFurtherCopy: true,
+        });
+    const objects = state.fragmentDrainer.objects;
+    const retained = objects.filter((_, index) =>
+      index % 16 === 0 || index === objects.length - 1);
+    const retainedSet = new Set(retained);
+    const retired = objects.filter(object => !retainedSet.has(object));
+    const retiredBytes = retired.length * 0xd0;
+
+    check(objects.length && retained.length && retired.length,
+      'Fragment drainer cannot be compacted');
+    await closeDomainObjects(state.fragmentDrainer, retired,
+      'Retire spent three-page fragment drainer objects');
+    const after = await expectedCurrentMemory(before.free + retiredBytes);
+
+    if (!after.stable)
+      await rejectAllocatorInterference('fragment-drainer-compaction',
+        'Fragment-drainer compaction changed unexpected central memory', {
+          beforeFree: before.free,
+          expectedFree: before.free + retiredBytes,
+          observedFree: after.free, lowWater: after.lowWater,
+          retainedObjects: retained.length,
+          retiredObjects: retired.length,
+          retiredBytes,
+          noFurtherCopy: true,
+        });
+    state.fragmentDrainer.objects = retained;
+    state.gapAccounting.heldFree += retiredBytes;
+    state.group.beforeFree += retiredBytes;
+    state.group.heldFree += retiredBytes;
+    await save();
+    return {beforeFree: before.free, afterFree: after.free,
+      retainedObjects: retained.length, retiredObjects: retired.length,
+      retiredBytes};
+  }
+
+  async function placeOnePathTarget(open) {
+    const expectedFree = state.gapAccounting.heldFree -
+      stage2Reservation.RESERVATION_BYTES;
+    const beforeTarget = await expectedMemory(expectedFree);
+
+    if (!beforeTarget.stable) {
+      const persistentDelta = expectedFree - beforeTarget.free;
+
+      await rejectAllocatorInterference('persistent-target-baseline',
+        'Persistent target baseline differs from the manufactured gap',
+        {expectedFree, observedFree: beforeTarget.free,
+          lowWater: beforeTarget.lowWater, persistentDelta,
+          gapHeldFree: state.gapAccounting.heldFree,
+          reservationBytes: stage2Reservation.RESERVATION_BYTES});
+    }
+
+    const placed = await open(state.targetRoot);
+    const targets = [placed.target, placed.pin];
+
+    check(targets.every((item, index) => item?.kind === 'domain' &&
+      item.owner === state.targetRoot && item.command === 200 &&
+      item.index === index && item.role === (index ? 'pin' : 'target')),
+    'One-Path placement returned invalid target roles');
+    state.targets.push(...targets);
+    const expectedTargetBytes = pinAllocationBytes * targets.length;
+    const fenceReleaseBytes = state.targetFence?.released ?
+      state.targetFence.releaseBytes : 0;
+    const expectedAfterFree = beforeTarget.free + parkingBatchBytes +
+      fenceReleaseBytes - expectedTargetBytes;
+    const afterTarget = await expectedCurrentMemory(expectedAfterFree);
+    const observedTargetBytes = beforeTarget.free - afterTarget.free +
+      parkingBatchBytes + fenceReleaseBytes;
+    const expectedLowWaterCharge = onePathLowWaterCharge - fenceReleaseBytes;
+    const expectedIntervalLowWater = beforeTarget.free -
+      expectedLowWaterCharge;
+
+    if (!afterTarget.stable || observedTargetBytes !== expectedTargetBytes)
+      await rejectAllocatorInterference('persistent-target-allocation',
+        'Persistent target allocation cost differs',
+        {beforeFree: beforeTarget.free, afterFree: afterTarget.free,
+          expectedAfterFree, lowWater: afterTarget.lowWater,
+          expectedBytes: expectedTargetBytes,
+          observedBytes: observedTargetBytes,
+          fenceReleaseBytes});
+    if (afterTarget.lowWater !== expectedIntervalLowWater)
+      await rejectAllocatorInterference('persistent-target-low-water',
+        'Allocator activity crossed one-Path target construction', {
+          beforeFree: beforeTarget.free, afterFree: afterTarget.free,
+          intervalLowWater: afterTarget.lowWater,
+          expectedIntervalLowWater,
+          expectedLowWaterCharge,
+          observedLowWaterCharge: beforeTarget.free - afterTarget.lowWater,
+          fenceReleaseBytes,
+          noFurtherCopy: true,
+        });
+    placed.target.placementAccounting = {
+      beforeFree: beforeTarget.free,
+      afterFree: afterTarget.free,
+      delta: beforeTarget.free - afterTarget.free,
+      beforePolls: beforeTarget.polls,
+      afterPolls: afterTarget.polls,
+      intervalLowWater: afterTarget.lowWater,
+      expectedIntervalLowWater,
+      expectedLowWaterCharge,
+      observedLowWaterCharge: beforeTarget.free - afterTarget.lowWater,
+      fenceReleaseBytes,
+    };
+    state.group.beforeFree -= placed.target.placementAccounting.delta;
+    state.group.heldFree -= placed.target.placementAccounting.delta;
+    return placed;
   }
 
   async function takeTarget(target) {
@@ -1065,7 +842,8 @@ function create(context) {
   }
 
   async function initialize() {
-    await ensureTargetCapacity(targetObjectCapacity);
+    state.targetRoot = {kind: 'domain',
+      ...await domain.openDomain(s, 'Gap target root')};
     state.fragmentDrainer = {...await domain.openDomain(s,
       'Gap three-page fragment drainer'), objects: []};
     parking = await domain.openDomain(s, 'Gap class-2 parking');
@@ -1075,14 +853,16 @@ function create(context) {
       parkingBatchObjects, 'Prime class-2 pin holes');
   }
 
-  async function prepareInitialPlacement() {
-    const before = await settledExpectedMemory(state.priming.heldFree);
+  async function prepareInitialPlacement(expectedFree) {
+    check(Number.isSafeInteger(expectedFree),
+      'Placement population has no pinned setup baseline');
+    const before = await expectedCurrentMemory(expectedFree);
 
     if (!before.stable)
       await rejectAllocatorInterference('placement-population-baseline',
-        'Placement population baseline differs from target priming',
-        {expectedFree: state.priming.heldFree,
-          observedFree: before.free, polls: before.polls});
+        'Placement population baseline differs from owned setup accounting',
+        {expectedFree, observedFree: before.free,
+          intervalLowWater: before.lowWater, polls: before.polls});
     const fragmentObjectCount =
       initialFragmentGroups * fragmentObjectsPerSpan + fragmentAnchorObjects;
     state.fragmentDrainer.objects.push(...await openDomainObjects(
@@ -1101,23 +881,25 @@ function create(context) {
     const fragmentBytes = fragmentObjectCount * 0xd0;
     const parkingBytes = pressureGroups * class2ObjectsPerPage * 0x20;
     const expectedBytes = fragmentBytes + parkingBytes;
-    const after = await settledExpectedMemory(before.free - expectedBytes);
+    const after = await expectedCurrentMemory(before.free - expectedBytes);
 
     if (!after.stable)
       await rejectAllocatorInterference('placement-population',
         'Placement population changed an unexpected amount of central memory',
         {beforeFree: before.free, afterFree: after.free,
+          intervalLowWater: after.lowWater,
           expectedBytes, observedBytes: before.free - after.free,
           polls: after.polls});
     state.preparationAccounting = {beforeFree: before.free,
       heldFree: after.free, fragmentBytes, parkingBytes,
-      allocationBytes: expectedBytes};
-    state.prepared = true;
+      allocationBytes: expectedBytes,
+      setupIntervalLowWater: before.lowWater,
+      intervalLowWater: after.lowWater};
     await save();
   }
 
   async function manufactureInitialGap() {
-    const before = await settledExpectedMemory(
+    const before = await expectedMemory(
       state.preparationAccounting.heldFree);
 
     if (!before.stable)
@@ -1129,25 +911,27 @@ function create(context) {
     check(state.gapRefill.objects.length === gapBoundaryExtraObjects,
       'Manufactured-gap boundary refill is incomplete');
     const expectedBytes = state.gapRefill.objects.length * 0x20;
-    const after = await settledExpectedMemory(before.free - expectedBytes);
+    const after = await expectedCurrentMemory(before.free - expectedBytes);
 
     if (!after.stable)
       await rejectAllocatorInterference('initial-gap-accounting',
         'Manufactured-gap refill changed unexpected central memory', {
           beforeFree: before.free,
           afterFree: after.free,
+          intervalLowWater: after.lowWater,
           expectedFree: before.free - expectedBytes,
           expectedBytes,
           observedBytes: before.free - after.free,
           polls: after.polls,
         });
     state.gapAccounting = {beforeFree: before.free,
-      heldFree: after.free, allocationBytes: expectedBytes};
+      heldFree: after.free, allocationBytes: expectedBytes,
+      intervalLowWater: after.lowWater};
     await save();
   }
 
   async function consumeShortReservationExtent() {
-    const before = await settledExpectedMemory(state.gapAccounting.heldFree);
+    const before = await expectedMemory(state.gapAccounting.heldFree);
 
     if (!before.stable)
       await rejectAllocatorInterference('reservation-extent-baseline',
@@ -1165,13 +949,14 @@ function create(context) {
         Math.min(arenaObjects, objectCount - opened),
         'Consume short reservation extent'));
     const expectedBytes = objectCount * 0x20;
-    const after = await settledExpectedMemory(before.free - expectedBytes);
+    const after = await expectedCurrentMemory(before.free - expectedBytes);
 
     if (!after.stable)
       await rejectAllocatorInterference('reservation-extent-pressure',
         'Reservation-extent pressure changed unexpected central memory', {
           beforeFree: before.free,
           afterFree: after.free,
+          intervalLowWater: after.lowWater,
           expectedFree: before.free - expectedBytes,
           expectedBytes,
           observedBytes: before.free - after.free,
@@ -1185,7 +970,7 @@ function create(context) {
         reservationBlockerObjects,
         'Retain reservation dead-end blockers') : [];
     const blockerBytes = blockers.length * 0x20;
-    const blocked = blockers.length ? await settledExpectedMemory(
+    const blocked = blockers.length ? await expectedCurrentMemory(
       after.free - blockerBytes) : after;
 
     if (!blocked.stable)
@@ -1193,6 +978,7 @@ function create(context) {
         'Reservation blocker population changed unexpected central memory', {
           beforeFree: after.free,
           afterFree: blocked.free,
+          intervalLowWater: blocked.lowWater,
           expectedFree: after.free - blockerBytes,
           expectedBytes: blockerBytes,
           observedBytes: after.free - blocked.free,
@@ -1204,6 +990,8 @@ function create(context) {
       blockerObjects: blockers.length,
       beforeFree: before.free, pressureHeldFree: after.free,
       heldFree: blocked.free,
+      pressureIntervalLowWater: after.lowWater,
+      blockerIntervalLowWater: blocked.lowWater,
       allocationBytes: expectedBytes,
       blockerBytes};
     state.gapAccounting.heldFree = blocked.free;
@@ -1250,36 +1038,26 @@ function create(context) {
       await s.close(state.gapRefill.handle);
     if (state.gapRefill) state.gapRefill.objects.length = 0;
     state.extentPressure = null;
+    state.targetFence = null;
     await closeTargets();
-    while (state.targetRoots.length) {
-      const root = state.targetRoots.pop();
-      if (s.handles.has(root.handle)) await s.close(root.handle);
-    }
-    state.normalizers.length = 0;
-    state.primers.length = 0;
+    if (state.targetRoot && s.handles.has(state.targetRoot.handle))
+      await s.close(state.targetRoot.handle);
+    state.targetRoot = null;
   }
 
   function isClean() {
     return !state.group && !state.groupSeed &&
       !state.fragmentDrainer?.objects.length &&
       !state.gapRefill?.objects.length && !state.targets.length &&
-      !state.normalizers.length &&
-      !state.primers.length &&
-      !state.targetRoots.length;
+      !state.targetRoot && !state.targetFence;
   }
 
-  return {initialize, memory, settledMemory, settledExpectedMemory,
-    reserveGroup, reservePlacementGroup,
-    closeGroup, closeGroupOuterObject, closeGroupOwner,
-    protectCandidatePlacement,
-    stabilizeReservation,
+  return {initialize, settledMemory,
+    reservePlacementGroup, closeGroup, stabilizeReservation,
     refillNativeLinkRelease,
-    targetSaturationDomains,
-    closeTargets,
-    openPersistentTargets, releaseTargetParking, normalizeTargetDependencies,
-    primeTargetDependencies,
+    placeOnePathTarget, releaseTargetParking,
     takeTarget, manufactureInitialGap, consumeShortReservationExtent,
-    pinReservationOwner,
+    pinReservationOwner, compactFragmentDrainer, constructTargetFence,
     prepareInitialPlacement, cleanup, isClean};
 }
 

@@ -121,21 +121,6 @@ async function install(context, state, request) {
     await checkStage(audited ? 'stage-2 workers stopped, joined, and deeply audited' :
       'stage-2 workers stopped and joined');
   }
-  if (state.deferredFieldCopyVerification) {
-    check(context.report.placementUncertain === true &&
-      context.report.deferredFieldCopyVerification?.profile ===
-        'cache-retained-bootstrap-transaction',
-    'Retained promotion lost its deferred Stage-2 verification marker');
-    state.installation.checks.push(
-      'post-wave allocator delta resolved by exact retained-channel promotion');
-    context.report.resolvedFieldCopyVerification = {
-      ...state.deferredFieldCopyVerification,
-      semanticVerification: 'exact-header-owner-read-write-restoration',
-    };
-    delete state.deferredFieldCopyVerification;
-    delete context.report.deferredFieldCopyVerification;
-    delete context.report.placementUncertain;
-  }
   state.installation.finished = new Date().toISOString();
   state.phase = 'retained';
   state.ready = true;
@@ -166,6 +151,26 @@ async function retire(context, state = context.report.retainedMemory) {
   return {retired: true, corruptionCount: state.corruptionCount};
 }
 
+async function retireForHandoff(context, state, handles) {
+  check(Array.isArray(handles) && handles.length > 0 &&
+    handles.every(Number.isSafeInteger),
+  'HEN handoff requires an explicit handle set');
+  const unique = [...new Set(handles)];
+  check(unique.length === handles.length &&
+    unique.every(handle => context.s.handles.has(handle)),
+  'HEN handoff includes a duplicate or unowned handle');
+
+  // Validate and retire the retained descriptor before changing ownership.
+  // If validation fails, ordinary acquisition cleanup still owns every handle.
+  const result = await retire(context, state);
+  state.handoff = {handles: unique, transferred: new Date().toISOString()};
+  context.report.handoff = state.handoff;
+  await context.save();
+  context.transferredHandles = new Set(unique);
+  for (const handle of unique) context.s.handles.delete(handle);
+  return {...result, handles: unique};
+}
+
 function retainedInfo(context, state) {
   return {ready: state.ready, session: context.live.session, report: context.file,
     phase: state.phase, steadyStateReliable: state.ready && state.zeroCountVerified,
@@ -177,4 +182,4 @@ function retainedInfo(context, state) {
 }
 
 
-module.exports = {install, retire, retainedInfo, sealHistory};
+module.exports = {install, retire, retireForHandoff, retainedInfo, sealHistory};

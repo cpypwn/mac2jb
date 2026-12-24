@@ -61,6 +61,16 @@ function install(s, live, bulk, transport = null) {
 
   s.rpcCounters = transport.counterSnapshot;
   s.rpcCounterDelta = transport.counterDelta;
+  s.store64Many = async entries => {
+    const store = require('../app/thread-code.json').functions.store64;
+    const replies = await s.rpc.batch(entries.map(([address, value]) => ({
+      fn: live.sdk + store.offset, args: [address, value, 0, 0],
+    })));
+
+    replies.forEach((reply, index) => check(reply.result === Number(
+      BigInt.asUintN(32, BigInt(entries[index][0]))),
+    'Bulk 64-bit store failed'));
+  };
 
   // The caller must wait until every producer of these ranges is finished.
   s.readOwnedMany = async ranges => {

@@ -115,7 +115,7 @@ its RPC after verification.
 Once `RPC ready` is printed, the runner prints its `runs/switch2-*` folder and
 stays open. In this mode it keeps both the SmileBASIC RPC and the existing FS
 memory endpoint alive; it does not retire the FS endpoint after verification.
-The temporary RO donor files have already been cleaned up. In another
+The temporary RO donor package has already been removed. In another
 terminal, check the connection with:
 
 ```sh

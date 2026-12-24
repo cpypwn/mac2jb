@@ -72,6 +72,7 @@ const STATE = Object.freeze({
   transactionPhase: 0x1b8,
   poolReadLength: 0x1c0,
   spanDescriptorCursor: 0x1c8,
+  poolLinkResidue: 0x1e0,
   list51: 0x200,
   list55: 0x400,
   bytes: 0x800,
@@ -319,8 +320,8 @@ function build(options) {
         'pool-next-low'),
       call('and32', [prior(7, 32), 0xfffff, 0, 0],
         'pool-next-residue'),
-      call('equal64', [prior(8, 32), 0xee978, 0, 0],
-        'pool-next-aligned'),
+      call('store64', [stateBase + STATE.poolLinkResidue,
+        prior(8, 32), 0, 0], 'pool-save-residue'),
       copy(stateBase + STATE.dfaCursor,
         stateBase + STATE.poolNodeCursor, 8, 'pool-high-cursor'),
       call('addMemory64', [stateBase + STATE.dfaCursor, 4, 0, 0],
@@ -330,17 +331,33 @@ function build(options) {
         'pool-next-high-bits'),
       call('equal64', [prior(13, 32), 0, 0, 0], 'pool-next-range'),
     ];
-    const poolMatch = combine(poolChecks, [4, 6, 9, 14], 'pool-node-match');
+    const poolMatch = combine(poolChecks, [4, 6, 14], 'pool-node-match');
 
     branch('pool-node-check', poolChecks, {result: poolMatch},
-      'pool-record-advance', 'pool-node-record', true,
+      'pool-record-advance', 'pool-profile-b', true,
     dynamic.poolRecords);
-    jump('pool-node-record', [
+    branch('pool-profile-b', [], call('memoryEqualValue64',
+      [stateBase + STATE.poolLinkResidue,
+        dynamic.poolProfiles[0].linkResidue, 0, 0], 'pool-profile-b'),
+    'pool-profile-a', 'pool-node-record-b', true);
+    branch('pool-profile-a', [], call('memoryEqualValue64',
+      [stateBase + STATE.poolLinkResidue,
+        dynamic.poolProfiles[1].linkResidue, 0, 0], 'pool-profile-a'),
+    'pool-record-advance', 'pool-node-record-a', true);
+    const recordPool = (name, profile) => jump(name, [
       copy(stateBase + STATE.sdk, state64('poolNodeCursor'), 8,
-        'pool-sdk-pointer'),
+        name + '-sdk-pointer'),
+      call('addMemory64', [stateBase + STATE.sdk,
+        -profile.sdkFromLink, 0, 0], name + '-sdk-base'),
+      copy(stateBase + STATE.heapBase, stateBase + STATE.sdk, 8,
+        name + '-heap-base'),
+      call('addMemory64', [stateBase + STATE.heapBase,
+        -profile.sdkToHeapBase, 0, 0], name + '-heap-relation'),
       call('addMemory64', [stateBase + STATE.poolMatchCount, 1, 0, 0],
-        'pool-match-count'),
+        name + '-match-count'),
     ], 'pool-layout');
+    recordPool('pool-node-record-b', dynamic.poolProfiles[0]);
+    recordPool('pool-node-record-a', dynamic.poolProfiles[1]);
     jump('pool-record-advance', [
       call('addMemory64', [stateBase + STATE.poolRecordCursor, 8, 0, 0],
         'pool-next-record'),
@@ -351,12 +368,6 @@ function build(options) {
       [stateBase + STATE.poolRemaining, 0, 0, 0], 'pool-record-more'),
     'bootstrap-failure', 'pool-read-prepare', true, dynamic.poolRecords);
     jump('pool-layout', [
-      call('addMemory64', [stateBase + STATE.sdk, -0x2978, 0, 0],
-        'pool-sdk-base'),
-      copy(stateBase + STATE.heapBase, stateBase + STATE.sdk, 8,
-        'pool-heap-base'),
-      call('addMemory64', [stateBase + STATE.heapBase,
-        -dynamic.sdkToHeapBase, 0, 0], 'pool-heap-relation'),
       copy(stateBase + STATE.pageAddress, stateBase + STATE.heapBase, 8,
         'pool-page-address'),
       copy(stateBase + STATE.expectedSpanIndex,

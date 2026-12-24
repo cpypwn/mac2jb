@@ -4,21 +4,22 @@ const fs = require('node:fs/promises');
 const path = require('node:path');
 const {connect, check, u64} = require("./session.cjs");
 const {RunControl, StopRequested, reportWriter} = require("./run-control.cjs");
-const {paths, pathPackets, pathBatch} = require("./paths.cjs");
+const {paths, pathPacket, pathPackets, pathBatch} = require("./paths.cjs");
 const stage2WorkerPool = require("./stage2-worker-pool.cjs");
 const stage2WaveSummary = require("./stage2-wave-summary.cjs");
 const stage2Placement = require("./stage2-placement.cjs");
-const stage2TargetSaturation = require('./stage2-target-saturation.cjs');
-const {BCAT_ALLOCATION_BYTES} = require('./stage2-background-state.cjs');
+const stage2OnePathPlacement =
+  require('./stage2-one-path-placement.cjs');
 const stage2Reservation = require("./stage2-reservation-plan.cjs");
-const {entryStatesForTemporaryMount, sampleEntryBaseline} =
-  require('./stage2-entry-baseline.cjs');
+const {sampleEntryBaseline} = require('./stage2-entry-baseline.cjs');
 const {packet} = require("../../shared/ipc.cjs");
 const transport = require("../../shared/rpc.cjs");
 const functions = require("../../shared/sdk-functions.json");
 const scratchOwners = require("../scratch-owners.cjs");
 const fieldCopyMachine = require('./stage2-field-copy-machine.cjs');
 const normalizedPath = require('./normalized-path.cjs');
+const {RESET_ACCOUNTING, CLAIM_ACCOUNTING, FINAL_ACCOUNTING} =
+  require('./stage2-placement-accounting.cjs');
 
 async function main(options = {}) {
   const announce = row => {
@@ -30,25 +31,19 @@ async function main(options = {}) {
   const markerOffset = 0x340;
   const cacheReadSize = 0x100000;
   const normalizationOwnerLimit = 96, normalizationObjectsPerDomain = 10;
-  const releaseSettleDelayNs = 8000000;
   const releaseLeadDelayNs = 2000000;
   const triggerDelayNs = 2000000;
+  const claimAccountingDelayNs = 250000;
   // The wave predicate proves scheduling and allocator restoration, not the
   // write destination. A semantic miss after one accepted header copy is an
   // uncertain terminal. A proven no-copy miss cleans up and restarts Stage 2.
   const class2ObjectsPerPage = stage2Reservation.PAGE_OBJECTS;
-  const reservationObjectsPerWave = stage2Reservation.OBJECT_COUNT;
 
-  const fieldCopies = 1;
-  const maxFieldCopies = fieldCopies;
   const maxFieldSequence = 7;
 
-  const pinAllocationBytes = 13616, parkingBatchObjects = 7;
-  const parkingBatchBytes = parkingBatchObjects * 0x20;
-
-  const targetNormalizationLight = 8;
-  const targetPrimerHeavy = 8, targetPrimerReplacements = 1;
-  const dataFilesystemAllocationBytes = 7584;
+  const pinAllocationBytes = stage2OnePathPlacement.PIN_ALLOCATION_BYTES;
+  const parkingBatchObjects = stage2OnePathPlacement.PARKING_OBJECTS;
+  const parkingBatchBytes = stage2OnePathPlacement.PARKING_RELEASE_BYTES;
 
   // Retain enough early one-page pressure to consume the measured central
   // fragmentation before constructing the gap.
@@ -63,13 +58,6 @@ async function main(options = {}) {
   const capturedMounts = options.mounts || require('../app/mounts.json');
   const temporaryMount = capturedMounts.temporaryMount ||
     (capturedMounts.mounts.some(item => item.name === 'tmp') ? 'tmp' : 'save');
-  const entryAllocatorStates = entryStatesForTemporaryMount(temporaryMount);
-  // After the retained normalizers and primers, 100 qualified clean boots
-  // converged on one exact free-byte value per edition. The only natural
-  // alternate observed at this boundary is the persistent BCAT/news graph at
-  // exactly -0xe040. Unknown clean-entry populations stop before placement.
-  const ordinaryTargetPhaseFree = temporaryMount === 'tmp' ?
-    3381904 : 3410608;
   const initialParkingGroups = 26;
   const initialFragmentGroups = 8, fragmentObjectsPerSpan = 59;
   // Retain one extra class-13 object so Commit's transient allocation reuses
@@ -86,12 +74,6 @@ async function main(options = {}) {
   // allocation.
   const parkingObjectCount = class2ObjectsPerPage *
     (initialParkingGroups - manufacturedGapGroups);
-
-  // Preserve the qualified target-root capacity while the obsolete local
-  // target-phase continuation is removed from the control flow.
-  const initialTargetOwners = 1;
-  const targetObjectCapacity = 3 +
-    targetNormalizationLight + targetPrimerHeavy + 8;
 
   // A wave that aborts before IPC is safe to repeat, while exhausting the
   // series after one or more qualified copies leaves a multi-field update
@@ -130,7 +112,8 @@ async function main(options = {}) {
   const {normal, raw} = paths(s, domain);
 
   const b = s.base, master = b + 0x3000,
-    groupReleased = b + 0x3020;
+    groupReleased = b + 0x3020,
+    remainingGuardsReleased = b + 0x30b0;
   const commitLaunched = b + 0x3040,
     commitRelease = b + 0x3090,
     alternateMaster = b + 0x3070;
@@ -138,7 +121,7 @@ async function main(options = {}) {
   // SignalLightEvent uses an exclusive load/store loop. Keep the independently
   // signaled worker completions out of the same reservation granule.
   const completionEventSpacing = 0x100;
-  const completionGates = Array.from({length: 4}, (_, index) =>
+  const completionGates = Array.from({length: 5}, (_, index) =>
     b + 0x50000 + index * completionEventSpacing);
 
   const poolStopFlag = b + 0x2a28;
@@ -150,7 +133,13 @@ async function main(options = {}) {
   const guardExpectedFree = b + 0x2a40;
   const guardExpectedTransient70 = b + 0x2a48;
   const guardExpectedTransientB0 = b + 0x2a50;
-  const guardAccountingCharge = 0xcc0;
+  const guardExpectedTransientD0 = b + 0x2a78;
+  const resetExpectedFree = b + 0x2a80;
+  const claimExpectedFree = b + 0x2a68;
+  const claimExpectedTransientD0 = b + 0x2a70;
+  const claimAccountingCharge = CLAIM_ACCOUNTING.charge;
+  const guardAccountingCharge = FINAL_ACCOUNTING.charge;
+  const resetAccountingCharge = RESET_ACCOUNTING.charge;
   const guardAccountingDelayNs = triggerDelayNs;
 
   const gates = [], workers = [], created = [], storages = [];
@@ -159,17 +148,21 @@ async function main(options = {}) {
   // Touch distinct 16-KiB save blocks with minimal writes. Direct FS hooks
   // show that this makes Commit hold the save-wide mutex continuously without
   // paying for a large contiguous File.Write.
-  const writeSize = fieldCopyMachine.RETAINED_COMMIT_DIRTY_BLOCKS * 0x4000;
   const commitWrites = Array.from({
     length: fieldCopyMachine.RETAINED_COMMIT_DIRTY_BLOCKS,
   }, (_, index) =>
     ({offset: index * 0x4000, size: 1}));
+
+  check(commitWrites.every(write =>
+    write.offset + write.size <= fieldCopyMachine.COMMIT_FILE_BYTES),
+    'Commit dirty writes exceed their scratch file');
   const writeData = b + 0x1000000, output = b + 0xa00000;
   const requestIndex = Object.freeze({commit: 0, guard0: 1,
-    guard1: 2, trigger: 3});
-  const requests = Array.from({length: 4}, (_, i) => b + 0x10000 + i * 4096);
-  const guardAccountingBuffer = b + 0x1c000,
-    guardAccountingResetBuffer = b + 0x1b000;
+    guard1: 2, guard2: 3, trigger: 4});
+  const requests = Array.from({length: 5}, (_, i) => b + 0x10000 + i * 4096);
+  const guardAccountingResetBuffer = b + 0x1b000,
+    claimAccountingBuffer = b + 0x1c000,
+    guardAccountingBuffer = b + 0x1d000;
   const triggerInput = b + 0x30000;
   const fieldMachineStateBase = b + 0x2000000;
   const compoundTriggerFlag = b + 0x2a58;
@@ -199,7 +192,7 @@ async function main(options = {}) {
   const report = {session: live.session, scratch,
     started: new Date().toISOString(), cases: []};
   let saved, temporary, root, originalRom, scratchOwner, placement;
-  let targetSaturation = null;
+  let onePathPlacement = null;
   const state = {
     placement: stage2Placement.createState(),
     workerPool: null,
@@ -229,7 +222,6 @@ async function main(options = {}) {
       thread: worker.thread, joined: worker.joined,
       controlFlow: worker.controlFlow})),
     released: state.workerPool?.released || false,
-    targetSaturation: targetSaturation?.state || null,
   }}));
   const runControl = new RunControl({id: label, save});
 
@@ -314,7 +306,7 @@ async function main(options = {}) {
     save, label, b, getRoot: () => root,
     persistentWorkersParked, memoryRequest, memoryTemplate, requestTemplateBase,
     placementRequestArenaBase, placementRequestArenaLimit,
-    class2ObjectsPerPage, reservationObjectsPerWave,
+    class2ObjectsPerPage,
     memorySettlePolls, memorySettleIntervalMs,
     initialParkingGroups,
     initialFragmentGroups, fragmentObjectsPerSpan, fragmentAnchorObjects,
@@ -322,26 +314,10 @@ async function main(options = {}) {
     gapBoundaryExtraObjects, reservationBlockerObjects,
     parkingBatchObjects,
     parkingObjectCount, parkingBatchBytes, pinAllocationBytes,
-    targetNormalizationLight, targetPrimerHeavy, targetPrimerReplacements,
-    dataFilesystemAllocationBytes,
-    knownBackgroundAllocationBytes: BCAT_ALLOCATION_BYTES,
-    targetObjectCapacity,
-    persistentReservationOwner: true,
+    onePathLowWaterCharge: stage2OnePathPlacement.LOW_WATER_CHARGE,
     reservationReleaseBase,
     reservationReleaseTemplate,
     onAllocatorInterference: async evidence => {
-      const delta = Number.isFinite(evidence.observedBytes) &&
-          Number.isFinite(evidence.expectedBytes) ?
-        evidence.observedBytes - evidence.expectedBytes :
-        Number.isFinite(evidence.persistentDelta) ?
-          evidence.persistentDelta : null;
-      const knownBcatOverlap = delta === BCAT_ALLOCATION_BYTES;
-
-      if (knownBcatOverlap) {
-        evidence = {...evidence, knownBcatOverlap: true,
-          action: evidence.recovered === true ? evidence.action :
-            'cleanup-and-restart-stage2'};
-      }
       report.allocatorInterference = evidence;
       await save();
     },
@@ -400,7 +376,6 @@ async function main(options = {}) {
     root = await s.openService('fsp-srv');
     check(!(await s.ipc('Initialize gap root', root, 1, u64(0), {pid: true})).result, 'Root initialization failed');
     const initialAllocatorBaseline = await sampleEntryBaseline({
-      entryStates: entryAllocatorStates,
       async sample() {
         const reply = await s.ipc(
           'Sample initial Stage-2 allocator', root, 1009);
@@ -415,7 +390,6 @@ async function main(options = {}) {
     if (!initialAllocatorBaseline.accepted) {
       report.allocatorInterference = {
         stage: 'stage2-entry',
-        expectedStates: entryAllocatorStates,
         observedFree: initialAllocatorBaseline.observedFree,
         stable: initialAllocatorBaseline.samples.length >= 2 &&
           initialAllocatorBaseline.samples.at(-1).free ===
@@ -423,27 +397,9 @@ async function main(options = {}) {
         action: 'cleanup-and-restart-stage2',
       };
       await save();
-      const hex = value => '0x' + value.toString(16);
-
-      throw Error('Unrecognized FS allocator baseline for ' + temporaryMount +
-        ': observed ' + hex(initialAllocatorBaseline.observedFree) +
-        '; expected ordinary ' + hex(entryAllocatorStates.ordinaryFree) +
-        ' or stable BCAT ' + hex(entryAllocatorStates.stableBcatFree) +
-        '. Stage 2 stopped before heap placement; please report this value.');
-    }
-    if (report.initialAllocatorBaseline.profile === 'stable-bcat') {
-      report.allocatorInterference = {
-        stage: 'stage2-entry',
-        expectedFree: entryAllocatorStates.ordinaryFree,
-        observedFree: initialAllocatorBaseline.effectiveFree,
-        delta: initialAllocatorBaseline.effectiveFree -
-          entryAllocatorStates.ordinaryFree,
-        stable: true,
-        stableMs: initialAllocatorBaseline.stableMs,
-        recovered: true,
-        knownBcatTransition: true,
-        action: 'accept-stable-bcat-entry',
-      };
+      throw Error('FS allocator baseline did not remain stable for ' +
+        `${initialAllocatorBaseline.stableWindowMs ?? 100} ms. ` +
+        'Stage 2 stopped before heap placement.');
     }
     await save();
     await placement.initialize();
@@ -454,8 +410,8 @@ async function main(options = {}) {
     originalRom = (await mounted.cloneMountedObjects(s, ['rom'],
       capturedMounts)).rom.handle;
     const spaceRequirements = temporary === saved ?
-      [['save', saved, writeSize + 0x400000 + 0x10000]] :
-      [['save', saved, writeSize + 0x400000]];
+      [['save', saved, fieldCopyMachine.COMMIT_FILE_BYTES + 0x400000 + 0x10000]] :
+      [['save', saved, fieldCopyMachine.COMMIT_FILE_BYTES + 0x400000]];
 
     for (const [name, handle, bytes] of spaceRequirements) {
       const space = await normal(handle, 11, '/');
@@ -476,7 +432,8 @@ async function main(options = {}) {
       ...(temporary === saved ? [] :
         [{label: 'tmp scratch', handle: temporary, command: 2, filename: scratch}]),
       {label: 'commit file', handle: saved, command: 0, filename,
-        input: Buffer.concat([u64(0), u64(writeSize)])},
+        input: Buffer.concat([u64(0),
+          u64(fieldCopyMachine.COMMIT_FILE_BYTES)])},
       {label: 'empty-path control', handle: saved, command: 7, filename: ''},
     ];
 
@@ -520,47 +477,79 @@ async function main(options = {}) {
     }
 
     const clones = await cloneMany([root,
-      saved, saved, saved, saved,
+      saved, saved, saved, saved, saved,
       ...Array(maxFieldSequence - 1).fill(saved)]);
+    const placementDomainRoots = 4;
+    const domainSessionBytes = 0x70;
+    const setupAllocationBytes = 2 * pinAllocationBytes +
+      parkingBatchBytes +
+      (clones.length + placementDomainRoots) * domainSessionBytes;
+    const placementPopulationBaseline =
+      initialAllocatorBaseline.effectiveFree - setupAllocationBytes;
 
     state.placement.groupSeed = clones[0];
-    const clients = [clones[1], clones[2], clones[3],
+    report.placementConfig.setupAccounting = {
+      entryFree: initialAllocatorBaseline.effectiveFree,
+      command200Owners: 2,
+      command200Bytes: 2 * pinAllocationBytes,
+      parkingObjects: parkingBatchObjects,
+      parkingBytes: parkingBatchBytes,
+      domainSessions: clones.length + placementDomainRoots,
+      domainSessionBytes,
+      allocationBytes: setupAllocationBytes,
+      expectedFree: placementPopulationBaseline,
+    };
+    const clients = [clones[1], clones[2], clones[3], clones[4],
       {u32: b + 0x2a04}];
-    const compoundTriggerClients = [clients[3],
-      ...clones.slice(5, 5 + maxFieldSequence - 1)];
-    const savedTrigger = clones[4];
+    const compoundTriggerClients = [clients[4],
+      ...clones.slice(6, 6 + maxFieldSequence - 1)];
+    const savedTrigger = clones[5];
     const phaseGates = [commitLaunched, commitRelease];
 
     gates.push(master, alternateMaster, ...completionGates,
-      groupReleased, ...phaseGates);
+      groupReleased, remainingGuardsReleased, ...phaseGates);
     await events.initializeMany(s, gates);
     // Ordinary waves pass these phase words immediately. A retained
     // conversion qualifier clears them so the trigger worker pauses between
     // compound requests while the already-launched Commit and guards remain
     // pending.
-    await s.rpc.store64(transactionPaused, 0n);
-    await s.rpc.store64(transactionPaused2, 0n);
-    await s.rpc.store64(transactionContinue, 1n);
-    await s.rpc.store64(transactionContinue2, 1n);
+    await s.store64Many([
+      [transactionPaused, 0n], [transactionPaused2, 0n],
+      [transactionContinue, 1n], [transactionContinue2, 1n],
+    ]);
     await s.call('memset', writeData, 0x66,
       Math.max(8, ...commitWrites.map(item => item.size)));
 
-    const guard = normalizedPath(scratch + '/absent', 0x300);
-    for (let i = 0; i < 2; i++) await put(b + 0x42000 + i * 4096,
-      Buffer.from((i ? guard.slice(0, -1) + 'C' : guard) + '\0'));
-    const guardRequest = pathPackets(5, Buffer.alloc(0), [0, 1].map(i =>
-      ({address: b + 0x42000 + i * 4096, size: 0x301})));
+    onePathPlacement = stage2OnePathPlacement.create({
+      s, live, domain, normal, native, events, timing, code,
+      b, saved, filename, writeData,
+      commitWrites,
+      commitClient: clients[0], pathClient: clients[1],
+      placement, report, save, check,
+    });
 
-    for (const bytes of [guardRequest]) check((await domain.send(s,
+    const guard = normalizedPath(scratch + '/absent', 0x300);
+    const guardPathAddresses = Array.from({length: 4},
+      (_, index) => b + 0x42000 + index * 4096);
+    for (const [index, address] of guardPathAddresses.entries())
+      await put(address, Buffer.from((index ?
+        guard.slice(0, -1) + String.fromCharCode(66 + index) : guard) + '\0'));
+    const guardRequest = pathPackets(5, Buffer.alloc(0),
+      guardPathAddresses.slice(2).map(address =>
+        ({address, size: 0x301})));
+    const singleGuardRequests = guardPathAddresses.slice(0, 2)
+      .map(address => pathPacket(7, Buffer.alloc(0), address, 0x301));
+
+    for (const bytes of [...singleGuardRequests, guardRequest]) check((await domain.send(s,
       'Ordinary gap path control', saved, bytes)).canonicalResult === 0x202, 'Path control differs');
     storages.push(domain.oneHandle(await s.ipc(
       'Reserve own gap content', root, 200)));
 
-    const roles = ['commit', 'guard0', 'guard1', 'trigger'];
+    const roles = ['commit', 'guard0', 'guard1', 'guard2', 'trigger'];
     // The field VM establishes the reservation state before launching these
     // workers. The trigger worker performs one synchronous control request
-    // before releasing two interchangeable guard workers.
-    const coreByRole = {commit: 1, guard0: 4, guard1: 4,
+    // before releasing the remaining guard workers.
+    const coreByRole = {commit: 1, guard0: 4, guard1: 4, guard2: 4,
       trigger: 5};
     const workerMasks = roles.map(role => cores[coreByRole[role]]);
 
@@ -572,22 +561,15 @@ async function main(options = {}) {
       tick('releaseStart'),
       send(releaseControlRequest, {u32: b + 0x2a00}, 'release'),
       tick('releaseEnd'),
-      sleep({u64: fieldMachineStateBase +
-        stage2Reservation.STATE.releaseSettleDelayNs}),
       signal(commitRelease),
       wait(commitLaunched),
       sleep(releaseLeadDelayNs),
-      signal(groupReleased),
-      sleep(guardAccountingDelayNs),
-      tick('guardAccountingResetStart'),
-      send(guardAccountingResetBuffer, root, 'guardAccountingReset'),
-      tick('guardAccountingResetEnd'),
-      tick('guardAccountingStart'),
-      send(guardAccountingBuffer, root, 'guardAccounting'),
-      tick('guardAccountingEnd')];
-    const accountingReject = (buffer, label) => {
-      const matches = [guardExpectedFree, guardExpectedTransient70,
-        guardExpectedTransientB0].map((expected, index) =>
+      tick('guardAccountingResetStart')];
+    const resetAccountingTransportIndex = triggerBeforeSend.push(
+      send(guardAccountingResetBuffer, root, 'guardAccountingReset')) - 1;
+    triggerBeforeSend.push(tick('guardAccountingResetEnd'));
+    const accountingReject = (buffer, expectedValues, label) => {
+      const matches = expectedValues.map((expected, index) =>
         triggerBeforeSend.push(call(code.memoryEqual64.offset,
           [buffer + 72, expected, 0, 0],
           'sample' + label + index)) - 1);
@@ -595,29 +577,89 @@ async function main(options = {}) {
         triggerBeforeSend.push(call(code.equal64.offset,
           [{workerResult: match, bits: 32}, 0, 0, 0],
           'reject' + label + index)) - 1);
-      const firstTwoReject = triggerBeforeSend.push(call(code.and32.offset,
-        mismatches.slice(0, 2).map(result =>
-          ({workerResult: result, bits: 32})).concat([0, 0]),
-      'reject' + label + '01')) - 1;
+      let reject = mismatches[0];
 
-      return triggerBeforeSend.push(call(code.and32.offset,
-        [{workerResult: firstTwoReject, bits: 32},
-          {workerResult: mismatches[2], bits: 32}, 0, 0],
-      'reject' + label)) - 1;
+      for (const [index, mismatch] of mismatches.slice(1).entries())
+        reject = triggerBeforeSend.push(call(code.and32.offset,
+          [{workerResult: reject, bits: 32},
+            {workerResult: mismatch, bits: 32}, 0, 0],
+        'reject' + label + (index + 1))) - 1;
+      return reject;
     };
-    const resetReject = accountingReject(
-      guardAccountingResetBuffer, 'GuardAccountingReset');
-    const sampleReject = accountingReject(
-      guardAccountingBuffer, 'GuardAccounting');
+    const resetFreeRejectIndex = accountingReject(
+      guardAccountingResetBuffer, [resetExpectedFree],
+      'ResetAccounting');
+    const resetFreeValid = triggerBeforeSend.push(call(code.equal64.offset,
+      [{workerResult: resetFreeRejectIndex, bits: 32}, 0, 0, 0],
+      'acceptResetFree')) - 1;
+    const resetTransportValid = triggerBeforeSend.push(call(
+      code.equal64.offset,
+      [{workerResult: resetAccountingTransportIndex}, 0, 0, 0],
+      'acceptResetTransport')) - 1;
+    const resetResultValid = triggerBeforeSend.push(call(
+      code.memoryZero32.offset,
+      [guardAccountingResetBuffer + 24, 0, 0, 0],
+      'acceptResetResult')) - 1;
+    const resetTransportAndResultValid = triggerBeforeSend.push(call(
+      code.and32.offset,
+      [{workerResult: resetTransportValid, bits: 32},
+        {workerResult: resetResultValid, bits: 32}, 0, 0],
+      'acceptResetTransportAndResult')) - 1;
+    const resetValidIndex = triggerBeforeSend.push(call(code.and32.offset,
+      [{workerResult: resetFreeValid, bits: 32},
+        {workerResult: resetTransportAndResultValid, bits: 32}, 0, 0],
+      'acceptResetAccounting')) - 1;
+    const resetAccountingRejectIndex = triggerBeforeSend.push(call(
+      code.equal64.offset,
+      [{workerResult: resetValidIndex, bits: 32}, 0, 0, 0],
+      'rejectResetAccounting')) - 1;
+    triggerBeforeSend.push(
+      signal(groupReleased),
+      sleep(claimAccountingDelayNs),
+      tick('claimAccountingStart'),
+      send(claimAccountingBuffer, root, 'claimAccounting'),
+      tick('claimAccountingEnd'));
+    const claimOnlyRejectIndex = accountingReject(
+      claimAccountingBuffer,
+      [claimExpectedFree, claimExpectedTransientD0], 'ClaimAccounting');
     const resetValid = triggerBeforeSend.push(call(code.equal64.offset,
-      [{workerResult: resetReject, bits: 32}, 0, 0, 0],
-      'acceptGuardAccountingReset')) - 1;
-    const sampleValid = triggerBeforeSend.push(call(code.equal64.offset,
-      [{workerResult: sampleReject, bits: 32}, 0, 0, 0],
+      [{workerResult: resetAccountingRejectIndex, bits: 32}, 0, 0, 0],
+      'acceptResetAccounting')) - 1;
+    const claimOnlyValid = triggerBeforeSend.push(call(code.equal64.offset,
+      [{workerResult: claimOnlyRejectIndex, bits: 32}, 0, 0, 0],
+      'acceptClaimOnlyAccounting')) - 1;
+    const resetAndClaimValid = triggerBeforeSend.push(call(code.and32.offset,
+      [{workerResult: resetValid, bits: 32},
+        {workerResult: claimOnlyValid, bits: 32}, 0, 0],
+      'acceptResetAndClaimAccounting')) - 1;
+    const claimAccountingRejectIndex = triggerBeforeSend.push(
+      call(code.equal64.offset,
+        [{workerResult: resetAndClaimValid, bits: 32}, 0, 0, 0],
+        'rejectResetOrClaimAccounting')) - 1;
+    triggerBeforeSend.push(
+      ...guardPathAddresses.slice(1).map((address, index) =>
+        call(0x586fb0,
+          [address, zeroByte,
+            {workerResult: claimAccountingRejectIndex, bits: 32}, 0],
+          'abortRemainingGuard' + index)),
+      signal(remainingGuardsReleased),
+      sleep(guardAccountingDelayNs),
+      tick('guardAccountingStart'),
+      send(guardAccountingBuffer, root, 'guardAccounting'),
+      tick('guardAccountingEnd'));
+    const finalAccountingRejectIndex = accountingReject(
+      guardAccountingBuffer, [guardExpectedFree, guardExpectedTransient70,
+        guardExpectedTransientB0, guardExpectedTransientD0],
+      'GuardAccounting');
+    const claimValid = triggerBeforeSend.push(call(code.equal64.offset,
+      [{workerResult: claimAccountingRejectIndex, bits: 32}, 0, 0, 0],
+      'acceptClaimAccounting')) - 1;
+    const finalValid = triggerBeforeSend.push(call(code.equal64.offset,
+      [{workerResult: finalAccountingRejectIndex, bits: 32}, 0, 0, 0],
       'acceptGuardAccounting')) - 1;
     const bothValid = triggerBeforeSend.push(call(code.and32.offset,
-      [{workerResult: resetValid, bits: 32},
-        {workerResult: sampleValid, bits: 32}, 0, 0],
+      [{workerResult: claimValid, bits: 32},
+        {workerResult: finalValid, bits: 32}, 0, 0],
       'acceptGuardAccountingInterval')) - 1;
     const guardAccountingRejectIndex = triggerBeforeSend.push(
       call(code.equal64.offset,
@@ -646,14 +688,16 @@ async function main(options = {}) {
     const beforeSend = {
       commit: [wait(commitRelease), signal(commitLaunched)],
       guard0: [wait(groupReleased)],
-      guard1: [wait(groupReleased)],
+      guard1: [wait(remainingGuardsReleased)],
+      guard2: [wait(remainingGuardsReleased)],
       // These command-1009 requests check aggregate accounting; they cannot
       // establish guard placement by address.
       trigger: triggerBeforeSend,
     };
 
     const completed = [setByte(completedFlag, 1, 'protectedRequestFinished')];
-    const afterSend = {commit: completed, guard0: completed, guard1: completed};
+    const afterSend = {commit: completed, guard0: completed,
+      guard1: completed, guard2: completed};
 
     const plans = roles.map((role, index) => {
       const request = requests[requestIndex[role]];
@@ -690,6 +734,12 @@ async function main(options = {}) {
     const guardAccountingResultOffset =
       waveLayout.workers[triggerWorker].resultOffset +
       guardAccountingRejectIndex * 8;
+    const resetAccountingResultOffset =
+      waveLayout.workers[triggerWorker].resultOffset +
+      resetAccountingRejectIndex * 8;
+    const claimAccountingResultOffset =
+      waveLayout.workers[triggerWorker].resultOffset +
+      claimAccountingRejectIndex * 8;
     const ipcPlanSteps = waveLayout.ipc;
     const poolResultBytes = waveLayout.resultBytes;
     const replySummaryOffsets = ipcPlanSteps.map(item => item.replyOffset);
@@ -754,14 +804,19 @@ async function main(options = {}) {
         copy: summaryCopy, gather: makeWaveSummaryCalls},
       memory: {request: memoryRequest, template: memoryTemplate},
       guard: {completedFlag, completedDecision,
+        resetExpectedFree, resetAccountingCharge,
+        claimExpectedFree, claimExpectedTransientD0, claimAccountingCharge,
         guardExpectedFree, guardExpectedTransient70,
-        guardExpectedTransientB0, guardAccountingCharge,
-        guardAccountingResultOffset},
+        guardExpectedTransientB0, guardExpectedTransientD0,
+        guardAccountingCharge,
+        resetAccountingResultOffset,
+        claimAccountingResultOffset, guardAccountingResultOffset},
       requests: {addresses: requests, indices: requestIndex,
         triggerInput, compoundTriggerFlag, compoundTriggerRunFlag,
         compoundTriggerInputs, compoundTriggerRequests,
         compoundTriggerTemplates,
         reservationReleaseBase, reservationReleaseTemplate,
+        claimAccountingBuffer,
         guardAccountingBuffer,
         guardAccountingResetBuffer},
       transaction: {paused: transactionPaused,
@@ -772,31 +827,23 @@ async function main(options = {}) {
 
     const fieldCompiler = fieldCopyMachine.create({
       s, live, native, code, events, label, b, root, saved,
-      writeData, filename, plannerCycle, commitWrites,
-      fieldCopyAttemptFactor, maxFieldSequence, maxFieldCopies,
+      writeData, filename, plannerCycle,
+      commitWrites: commitWrites.slice(0,
+        fieldCopyMachine.RETAINED_COMMIT_DIRTY_BLOCKS),
+      fieldCopyAttemptFactor, maxFieldSequence,
       reservationAccountingPollDelayMs,
-      memorySettleIntervalMs,
-      call, memorySettlePolls, raceLayout,
+      memorySettlePolls, memorySettleIntervalMs,
+      call, raceLayout,
     });
 
     const runSeries = require('./stage2-wave-runner.cjs').create({
       state, runControl, s, live, native, synchronous, affinity, events, code,
       report, save, label, b, workers, plans, workerMasks,
-      fieldCompiler, reserveGroup: placement.reserveGroup,
-      closeGroup: placement.closeGroup,
+      fieldCompiler, closeGroup: placement.closeGroup,
       savedTrigger, domainContext: context, fieldCopyAttemptFactor,
       reservationAccountingPollLimit,
-      guardRequest, raceLayout, frequency, releaseSettleDelayNs,
+      singleGuardRequests, guardRequest, raceLayout, frequency,
     }).runSeries;
-    targetSaturation = stage2TargetSaturation.create({
-      s, live, code, functions, domain, placement, synchronous,
-      b, report, save,
-      heavyBytes: pinAllocationBytes,
-      lightBytes: dataFilesystemAllocationBytes,
-      ordinaryPhaseFree: ordinaryTargetPhaseFree,
-    });
-    await s.measure('placement:prepare-target-saturation',
-      targetSaturation.prepare);
     const transaction = {
       paused: transactionPaused,
       continue: transactionContinue,
@@ -809,29 +856,14 @@ async function main(options = {}) {
       phaseReadExpected: fieldMachineGeometry.phaseReadExpected,
     };
 
-    // Manufacture a late free interval for the reservation and target.
-    // Aggregate accounting cannot prove adjacency if another live class-2
-    // page splits that interval; the benign observer has seen such a layout.
-    if (!state.placement.normalization)
-      await s.measure('placement:normalize-target-dependencies',
-        placement.normalizeTargetDependencies);
+    // The two ordinary command-200 owners opened during setup consume the two
+    // holes in the qualified clean 14/2/2 class-51 population.  The pending
+    // Path below assigns the protected extent to class 51 before either new
+    // command-200 dependency graph can claim it.
+    await s.measure('placement:prepare-one-path', onePathPlacement.prepare);
 
-    // Prime every heterogeneous target dependency before the final fragment
-    // and one-page pressure. Otherwise priming can leave a smaller central
-    // extent after that pressure, splitting the disposable five-page burst.
-    if (!state.placement.priming)
-      await s.measure('placement:prime-target-dependencies',
-        placement.primeTargetDependencies);
-
-    const conditioned = await s.measure(
-      'placement:condition-target-saturation-phase',
-      targetSaturation.conditionPhase);
-
-    state.placement.priming.heldFree = conditioned.afterFree;
-
-    if (!state.placement.prepared)
-      await s.measure('placement:prepare-persistent-targets',
-        placement.prepareInitialPlacement);
+    await s.measure('placement:prepare-persistent-targets',
+      () => placement.prepareInitialPlacement(placementPopulationBaseline));
 
     await s.measure('placement:manufacture-gap',
       placement.manufactureInitialGap);
@@ -839,19 +871,19 @@ async function main(options = {}) {
     await s.measure('placement:consume-short-reservation-extent',
       placement.consumeShortReservationExtent);
 
-    if (!state.placement.group)
-      await s.measure('reservation:persistent-targets',
-        placement.reservePlacementGroup);
+    await s.measure('reservation:persistent-targets',
+      placement.reservePlacementGroup);
 
-    const openedTargets = await placement.openPersistentTargets(
-      initialTargetOwners, targetSaturation.placeTarget);
-    report.controlledTargetPlacement = {
-      controlledHole: openedTargets[0].controlledHole,
-      directSeed: false,
-      class51Saturation: true,
-    };
-    report.controlledTargetPlacement.accounting =
-      openedTargets[0].placementAccounting;
+    const fragmentCompaction = await s.measure(
+      'placement:compact-fragment-drainer',
+      placement.compactFragmentDrainer);
+    report.onePathPlacement.fragmentCompaction = fragmentCompaction;
+
+    await s.measure('placement:construct-target-fence',
+      placement.constructTargetFence);
+
+    const placed = await placement.placeOnePathTarget(onePathPlacement.open);
+    report.onePathPlacement.accounting = placed.target.placementAccounting;
     await placement.pinReservationOwner();
 
     // Preserve the qualified scheduling gap before target conversion.
@@ -863,46 +895,19 @@ async function main(options = {}) {
       report, save, label, file, b, root, saved, storage, storageSize,
       output, markerOffset, cacheReadSize,
       state, targets: state.placement.targets, storages,
-      fieldCopies,
       normalizationOwnerLimit,
       normalizationObjectsPerDomain, plannerCycle, runSeries,
       memorySettlePolls, memorySettleIntervalMs,
       settledMemory: placement.settledMemory, addressPlanner, raw,
       takeTarget: placement.takeTarget,
-      protectCandidatePlacement: placement.protectCandidatePlacement,
       stabilizeReservation: placement.stabilizeReservation,
       refillNativeLinkRelease: placement.refillNativeLinkRelease,
       prepareAddressControl, put, runControl,
       onStage: options.onStage, onController: options.onMemoryController,
       originalRom, mounts: capturedMounts,
       transaction,
-      borrowedNativeLinkOwners: () => {
-        const owners = [
-          ...targetSaturation.state.phaseOwners,
-          ...state.placement.targets,
-          ...state.placement.primers,
-        ].filter(item => item.command === 200);
-        const keys = new Set(owners.map(item =>
-          item.owner.handle + ':' + item.object));
-        const phaseHeavy = targetSaturation.state.phaseOwners.filter(
-          item => item.command === 200).length;
-        const targetHeavy = state.placement.targets.filter(
-          item => item.command === 200).length;
-        const primerHeavy = state.placement.primers.filter(
-          item => item.command === 200).length;
-        const expectedPhaseHeavy =
-          report.targetSaturation.phaseOwners.heavy;
-        const expected = phaseHeavy + targetHeavy + primerHeavy;
-
-        check(phaseHeavy === expectedPhaseHeavy && targetHeavy === 14 &&
-          primerHeavy === 7 && owners.length === expected &&
-          keys.size === owners.length &&
-          owners.every(item => item.kind === 'domain' &&
-            Number.isSafeInteger(item.object) && item.object > 0 &&
-            s.handles.has(item.owner.handle)),
-        'Native-link borrowed-owner population is invalid');
-        return owners;
-      },
+      borrowedNativeLinkOwners: () => state.placement.targets
+        .filter(item => item.command === 200),
     });
     report.completed = true;
   } catch (error) {
@@ -978,8 +983,7 @@ async function main(options = {}) {
 
       if (!report.placementUncertain && !s.threads.size &&
           !state.cacheNeedsRestore && await s.ready()) {
-        if (targetSaturation) await placement.closeTargets();
-        if (targetSaturation) await targetSaturation.cleanup();
+        if (onePathPlacement) await onePathPlacement.cleanup();
         await placement.cleanup();
 
         for (const item of [...created].reverse()) {
@@ -996,8 +1000,7 @@ async function main(options = {}) {
 
     await s.closeUpload();
     report.cleanedUp = !s.base && !s.handles.size && !s.threads.size &&
-      !created.length && placement.isClean() &&
-      (!targetSaturation || targetSaturation.isClean());
+      !created.length && placement.isClean();
     if (report.cleanedUp && scratchOwner) {
       try {report.scratchOwnerRetired = await scratchOwners.retireScratchOwner(__dirname, scratchOwner);}
       catch (error) {report.scratchOwnerRetirementError = error.stack;}

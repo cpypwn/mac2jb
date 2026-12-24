@@ -34,9 +34,9 @@ const STATE_FIELDS = Object.freeze({
   status: 0x00,
   phase: 0x08,
   expectedFree: 0x10,
-  memoryPrevious: 0x18,
+  memoryLowWater: 0x18,
   memoryCurrent: 0x20,
-  memoryRemaining: 0x28,
+  memoryQuiet: 0x28,
   serviceName: 0x30,
   domainHandles: 0x40,
   domainRoots: 0x70,
@@ -113,9 +113,10 @@ function build(options) {
     rootHandle, candidateHandle, storageSize,
     output, controlSnapshot, rollingSnapshot, priorFailureSnapshot,
     cacheReadSize, leakOffset, poison, controlPrefixSha256,
+    expectedFree,
     ownerLimit = OWNER_LIMIT, objectsPerDomain = OBJECTS_PER_DOMAIN,
     candidateLimit = 16,
-    memorySettlePolls, memorySettleIntervalMs,
+    memorySettleIntervalMs,
     releaseTargets = [],
     borrowedOwners = [],
   } = options;
@@ -148,6 +149,9 @@ function build(options) {
     bytes: expectedDigestOffset + 0x40});
 
   const state = Buffer.alloc(STATE.bytes);
+  if (!Number.isSafeInteger(expectedFree) || expectedFree < 0)
+    throw Error('Native-link normalizer expected allocator baseline is invalid');
+  state.writeBigUInt64LE(BigInt(expectedFree), STATE.expectedFree);
   state.write('fsp-srv', STATE.serviceName, 'ascii');
   Buffer.from(controlPrefixSha256, 'hex').copy(state,
     STATE.expectedDigestOffset);
@@ -541,62 +545,56 @@ function build(options) {
   }
 
   function defineSettle(name, phase, compareExpected, next) {
-    const sample = (prefix, destination, leading = []) => {
-      const calls = [...leading], sends = [];
-
-      for (let copyIndex = 0; copyIndex < 2; copyIndex++) {
-        calls.push(resetPacket(memory, `${prefix}-${copyIndex}`));
-        sends.push(calls.length);
-        calls.push(sdkCall(functions.send.offset,
-          [memory.active.address, 0x1000, rootHandle, 0],
-          `${prefix}-send-${copyIndex}`));
-      }
-      calls.push(copy(stateBase + destination,
-        memory.active.address + NORMAL_DATA + 5 * 8, 8, `${prefix}-free`));
+    const sample = (prefix, destinations, leading = []) => {
+      const calls = [...leading];
       const checks = [];
 
-      for (const index of sends) {
-        calls.push(call('equal64', [prior(index, 32), 0, 0, 0],
+      for (const [index, destination] of destinations.entries()) {
+        calls.push(resetPacket(memory, `${prefix}-${index}`));
+        const send = calls.length;
+
+        calls.push(sdkCall(functions.send.offset,
+          [memory.active.address, 0x1000, rootHandle, 0],
+          `${prefix}-send-${index}`));
+        calls.push(call('equal64', [prior(send, 32), 0, 0, 0],
           `${prefix}-transport`));
         checks.push(calls.length - 1);
+        calls.push(call('memoryZero32',
+          [memory.active.address + NORMAL_RESULT, 0, 0, 0],
+          `${prefix}-reply-${index}`));
+        checks.push(calls.length - 1);
+        calls.push(copy(stateBase + destination,
+          memory.active.address + NORMAL_DATA + 5 * 8, 8,
+          `${prefix}-free-${index}`));
       }
-      calls.push(call('memoryZero32',
-        [memory.active.address + NORMAL_RESULT, 0, 0, 0], `${prefix}-reply`));
-      checks.push(calls.length - 1);
 
       return {calls, result: combine(calls, checks, `${prefix}-and`)};
     };
-    const initial = sample(`${name}-initial`, STATE.memoryPrevious, [
+    const operation = sample(`${name}-operation`,
+      [STATE.memoryLowWater, STATE.memoryCurrent], [
       call('store64', [stateBase + STATE.phase, phase, 0, 0],
         `${name}-phase`),
     ]);
 
-    initial.calls.push(call('store64', [stateBase + STATE.memoryRemaining,
-      memorySettlePolls, 0, 0], `${name}-remaining`));
-    branch(`${name}-init`, initial.calls, {result: initial.result},
-      'failure', `${name}-poll`);
-    const current = sample(`${name}-current`, STATE.memoryCurrent, [
+    branch(`${name}-init`, operation.calls, {result: operation.result},
+      'failure', `${name}-operation-check`);
+    const operationCheck = compareExpected ? call('memoryEqual64',
+      [stateBase + STATE.memoryCurrent, stateBase + STATE.expectedFree, 0, 0],
+      `${name}-operation-expected`) : call('identity64', [1, 0, 0, 0],
+      `${name}-operation-current`);
+
+    branch(`${name}-operation-check`, [], operationCheck,
+      'failure', `${name}-quiet`, true);
+    const quiet = sample(`${name}-quiet`, [STATE.memoryQuiet], [
       call('sleep', [memorySettleIntervalMs * 1000000, 0, 0, 0],
         `${name}-sleep`),
     ]);
 
-    branch(`${name}-poll`, current.calls, {result: current.result},
-      'failure', `${name}-compare`);
-    branch(`${name}-compare`, [], call('memoryEqual64',
-      [stateBase + STATE.memoryPrevious, stateBase + STATE.memoryCurrent, 0, 0],
-      `${name}-stable`), `${name}-advance`,
-    compareExpected ? `${name}-expected` : next, true);
-    branch(`${name}-advance`, [
-      copy(stateBase + STATE.memoryPrevious, stateBase + STATE.memoryCurrent,
-        8, `${name}-advance-value`),
-      call('decrementMemory64', [stateBase + STATE.memoryRemaining, 0, 0, 0],
-        `${name}-decrement`),
-    ], call('memoryNonzero64',
-      [stateBase + STATE.memoryRemaining, 0, 0, 0], `${name}-remaining-test`),
-    'failure', `${name}-poll`, true);
-    if (compareExpected) branch(`${name}-expected`, [], call('memoryEqual64',
-      [stateBase + STATE.memoryCurrent, stateBase + STATE.expectedFree, 0, 0],
-      `${name}-expected`), 'failure', next, true);
+    branch(`${name}-quiet`, quiet.calls, {result: quiet.result},
+      'failure', `${name}-quiet-check`);
+    branch(`${name}-quiet-check`, [], call('memoryEqual64',
+      [stateBase + STATE.memoryQuiet, stateBase + STATE.memoryCurrent, 0, 0],
+      `${name}-quiet-stable`), 'failure', next, true);
   }
 
   const firstOwnedGroup = fullGroupsBeforeFinal ?
@@ -608,11 +606,7 @@ function build(options) {
   const initialNext = releaseTargets.length ? 'neighbor-load' :
     normalizerEntry;
 
-  defineSettle('initial-settle', 7, false, 'initial-settle-capture');
-  jump('initial-settle-capture', [
-    copy(stateBase + STATE.expectedFree,
-      stateBase + STATE.memoryCurrent, 8, 'initial-settle-baseline'),
-  ], initialNext);
+  defineSettle('initial-settle', 7, true, initialNext);
 
   if (releaseTargets.length) {
     jump('neighbor-load', [

@@ -17,6 +17,7 @@ const {NativeClient, callRecord, requestPacket, parseResponse, stopPacket, REQUE
   LEGACY_REQUEST_BYTES, LEGACY_DATA_OFFSET, LEGACY_OUTPUT_OFFSET,
   LEGACY_RESPONSE_BYTES} = require('./engine/lib/native.cjs');
 const threadCode = require('./engine/switch2/app/thread-code.json').functions;
+const sdkFunctions = require('./engine/shared/sdk-functions.json');
 const {buildVMProgram, RESULT_OFFSET: VM_RESULT_OFFSET,
   ROW_BYTES: VM_ROW_BYTES} =
   require('./engine/shared/vm-program.cjs');
@@ -27,32 +28,25 @@ const {buildResidentCore, lowerResidentProgram} =
 const {buildPromotionPlan} = require('./engine/switch2/retained/promotion-plan.cjs');
 const {buildProgram: buildStage2WorkerProgram} =
   require('./engine/switch2/memory/stage2-worker-pool.cjs');
-const {BCAT_ALLOCATION_BYTES, BACKGROUND_STATES, knownBackground,
-  backgroundStateForProfile, oppositeBackgroundDelta,
-  classifyBackgroundTransition} =
-  require('./engine/switch2/memory/stage2-background-state.cjs');
-const {entryStatesForTemporaryMount, sampleEntryBaseline} =
+const {sampleEntryBaseline} =
   require('./engine/switch2/memory/stage2-entry-baseline.cjs');
-const {transactionReachedSemanticVerification,
-  semanticVerificationDelta,
-  transactionUnchangedAfterPreCopyAbort,
-  classifyReleasedPreCopyTransition} =
+const {RESET_ACCOUNTING, CLAIM_ACCOUNTING, FINAL_ACCOUNTING, expectedFrees,
+  expectedGuardResults, resetAccountingMatches} =
+  require('./engine/switch2/memory/stage2-placement-accounting.cjs');
+const {transactionUnchangedAfterPreCopyAbort} =
   require('./engine/switch2/memory/stage2-wave-evidence.cjs');
 const stage2Reservation =
   require('./engine/switch2/memory/stage2-reservation-plan.cjs');
 const {classify: classifyNativeLinkRefill} =
   require('./engine/switch2/memory/stage2-native-link-refill.cjs');
-const {create: createTargetSaturation} =
-  require('./engine/switch2/memory/stage2-target-saturation.cjs');
 const {buildFastGatePlan, REQUEST_WAIT_NS, FRAME_LAYOUT} =
   require('./engine/switch2/ro/fast-gate-plan.cjs');
 const {plan} = require('./engine/switch2/memory/signed-cache-plan.cjs');
 const {allocatorNode} = require('./engine/switch2/retained/links.cjs');
-const {classSpanStarts} =
+const {ALLOCATOR_LAYOUTS, classSpanStarts} =
   require('./engine/switch2/retained/cache-discovery.cjs');
 const {allocatorHeader, PAGE_TO_SPAN_OFFSET, PAGE_CLASS_OFFSET} =
   require('./engine/switch2/memory/standard-allocator-state.cjs');
-const {ownedPayload} = require('./engine/switch2/ro/file-common.cjs');
 const {lowerWindow} = require('./engine/switch2/retained/lower-window.cjs');
 const {build: buildFusedDiscoveryPlan} =
   require('./engine/switch2/retained/fused-discovery-plan.cjs');
@@ -60,10 +54,15 @@ const universalHeaders =
   require('./engine/switch2/retained/universal-header-table.cjs');
 const {candidateProof} =
   require('./engine/switch2/memory/native-pool-proof.cjs');
-const {qualifyObservations} =
+const {qualifyObservations, closeNormalizerDomains,
+  classifyNormalizerFailure} =
   require('./engine/switch2/memory/stage2-native-link-discovery.cjs');
+const {build: buildNativeLinkNormalizer} =
+  require('./engine/switch2/memory/stage2-native-link-normalizer-compact-plan.cjs');
 const {Memory} = require('./engine/switch2/tools/fs-memory.cjs');
 const {prepareDumpDirectory} = require('./run.cjs');
+const onePathPlacement =
+  require('./engine/switch2/memory/stage2-one-path-placement.cjs');
 const {serve} = require('./engine/lib/bridge.cjs');
 const {request: rpcRequest} = require('./rpc.cjs');
 const {previousScratch, discoverScratch} =
@@ -77,14 +76,63 @@ const {count: countNativeActivity} =
   require('./engine/switch2/ro/activity.cjs');
 const fieldCopyMachine =
   require('./engine/switch2/memory/stage2-field-copy-machine.cjs');
+const stage2WaveRunner =
+  require('./engine/switch2/memory/stage2-wave-runner.cjs');
 const {RESIDENT_FRAME_OFFSET} =
   require('./engine/switch2/app/memory-layout.cjs');
+const sessionTools =
+  require('./engine/switch2/memory/session-tools.cjs');
+const {canRetireAfterFailure, retirementProved} =
+  require('./engine/switch2/retained/replay-state.cjs');
 
 const {isUtf8} = require('node:buffer');
 const {verifyRawFrame, returnContext, expectedRawWords, RAW_FRAME_BYTES,
   RAW_CALL_SP_OFFSET, CALL4_AFTER_CALL} = require('./engine/shared/synchronous-call.cjs');
 const {buildLegacyBatchExecutor, DONE_MAGIC, MAX_CALLS: LEGACY_MAX_CALLS} =
   require('./engine/lib/legacy-batch.cjs');
+
+test('bulk worker launch captures through the negotiated output address', () => {
+  const source = fs.readFileSync(path.join(__dirname,
+    'engine/switch2/app/native-worker.cjs'), 'utf8');
+  const launch = source.slice(source.indexOf('async function launchPreparedAll'),
+    source.indexOf('async function launchVMAll'));
+
+  assert.match(launch, /s\.rpc\.outputAddress \+ index \* 24/);
+  assert.doesNotMatch(launch, /transport\.output/);
+});
+
+test('pipeline retries only retireable retained states', () => {
+  const bootstrap = {memoryControl: {ready: true}};
+  const promoted = {memoryControl: {ready: true}, retainedMemory: {
+    promoted: true, ready: true, canonical: true, zeroCountVerified: true}};
+
+  assert.equal(canRetireAfterFailure(bootstrap), true);
+  assert.equal(canRetireAfterFailure(promoted), true);
+  assert.equal(canRetireAfterFailure({...promoted,
+    retainedMemory: {...promoted.retainedMemory, ready: false}}), false);
+  assert.equal(canRetireAfterFailure({...promoted,
+    retainedMemory: {...promoted.retainedMemory, canonical: false}}), false);
+  assert.equal(canRetireAfterFailure({...promoted,
+    retainedMemory: {...promoted.retainedMemory, zeroCountVerified: false}}), false);
+  assert.equal(canRetireAfterFailure({...promoted,
+    memoryControl: {ready: false}}), false);
+  assert.equal(canRetireAfterFailure({...promoted,
+    retainedMemory: {...promoted.retainedMemory, pending: {operation: 'promotion'}}}), false);
+  assert.equal(canRetireAfterFailure({...promoted,
+    memoryControl: {...promoted.memoryControl, pending: {operation: 'write'}}}), false);
+  assert.equal(canRetireAfterFailure({...promoted, nativeRo: {phase: 'setup'}}), false);
+  assert.equal(canRetireAfterFailure({...promoted, placementUncertain: true}), false);
+  assert.equal(canRetireAfterFailure({...promoted,
+    replayUnsafe: {reason: 'unknown'}}), false);
+  assert.equal(canRetireAfterFailure({memoryControl: {ready: false},
+    retainedMemory: {promoted: true, retired: true}}), true);
+  assert.equal(retirementProved(bootstrap), true);
+  assert.equal(retirementProved(promoted), false);
+  assert.equal(retirementProved({...promoted,
+    retainedMemory: {...promoted.retainedMemory, retired: true}}), true);
+  assert.equal(retirementProved({...promoted, nativeRo: {phase: 'setup'},
+    retainedMemory: {...promoted.retainedMemory, retired: true}}), false);
+});
 
 test('field-copy dirty banks are disjoint at their structural capacity', () => {
   const pages = fieldCopyMachine.DIRTY_BANK_PAGE_CAPACITY;
@@ -100,6 +148,36 @@ test('field-copy dirty banks are disjoint at their structural capacity', () => {
   assert.equal(offsets.limit, RESIDENT_FRAME_OFFSET);
 });
 
+test('Stage-2 Commit capacity stays independent of its dirty-block count', () => {
+  assert.equal(fieldCopyMachine.COMMIT_FILE_BYTES, 0x800000);
+  assert.ok(fieldCopyMachine.RETAINED_COMMIT_DIRTY_BLOCKS * 0x4000 <=
+    fieldCopyMachine.COMMIT_FILE_BYTES);
+});
+
+test('bulk 64-bit stores preserve address and value order', async () => {
+  const sdk = 0x4010000000;
+  let observed;
+  const rpc = {batch: async calls => {
+    observed = calls;
+    return calls.map(call => ({result: Number(
+      BigInt.asUintN(32, BigInt(call.args[0])))}));
+  }};
+  const s = {rpc, read() {}, write() {}};
+
+  sessionTools.install(s, {sdk}, {}, {
+    counterSnapshot: () => ({}), counterDelta: () => ({}),
+  });
+  await s.store64Many([
+    [0x4112345000, 0n], [0x4112346000, 0x1122334455667788n],
+  ]);
+  assert.deepEqual(observed, [
+    {fn: sdk + threadCode.store64.offset,
+      args: [0x4112345000, 0n, 0, 0]},
+    {fn: sdk + threadCode.store64.offset,
+      args: [0x4112346000, 0x1122334455667788n, 0, 0]},
+  ]);
+});
+
 test('Stage-2 completion telemetry does not overlap reservation transports', () => {
   const transportEnd = stage2Reservation.STATE.transport +
     Math.max(...Object.values(stage2Reservation.TRANSPORT)) + 8;
@@ -110,6 +188,147 @@ test('Stage-2 completion telemetry does not overlap reservation transports', () 
   assert.ok(stage2Reservation.STATE.beforeIntervalLowWater >= transportEnd);
   assert.equal(stage2Reservation.STATE.heldIntervalLowWater,
     stage2Reservation.STATE.beforeIntervalLowWater + 8);
+  assert.equal(stage2Reservation.STATE.expectedHeldIntervalLowWater,
+    stage2Reservation.STATE.heldIntervalLowWater + 8);
+});
+
+test('post-copy settlement retries transient allocator minima before rebuild', () => {
+  const source = fs.readFileSync(path.join(__dirname,
+    'engine/switch2/memory/stage2-field-copy-machine.cjs'), 'utf8');
+  const conditions = source.slice(source.indexOf('const settleBaselineChecks'),
+    source.indexOf('const replyResult'));
+  const entry = source.slice(source.indexOf("blocks['settle-entry']"),
+    source.indexOf("blocks['check-2']"));
+
+  assert.match(entry, /postWaveSettlePollsRemaining/);
+  assert.match(entry, /'settle-transport'/);
+  assert.match(entry, /'settle-baseline'/);
+  assert.match(entry, /'settle-retry'/);
+  assert.match(conditions, /baselinePrevious.*waveBefore/s);
+  assert.match(conditions, /memorySummaryOffset \+ 72.*waveBefore/s);
+  assert.match(entry, /'settle-record'.*'settle'/s);
+  assert.match(entry,
+    /'settle-record', 'invalid-memory-restoration'/);
+  assert.match(entry, /memoryZero64/);
+  assert.match(entry, /memorySettlePolls - 1/);
+  assert.match(entry, /'invalid-memory-restoration'/);
+  // `branch` takes the zero-result edge first. memoryZero64 returns zero while
+  // the stored counter is nonzero, so that edge must continue the loop.
+  assert.match(entry,
+    /memoryZero64[\s\S]*'settle-record', 'invalid-memory-restoration'/);
+});
+
+test('successful field-copy evidence preserves post-copy settlement telemetry', () => {
+  const source = fs.readFileSync(path.join(__dirname,
+    'engine/switch2/memory/stage2-wave-runner.cjs'), 'utf8');
+  const success = source.slice(source.indexOf('report.cases.push'),
+    source.indexOf('runControl.endRequest'));
+
+  assert.match(success,
+    /seriesInfo\.memoryRestoration.*memoryRestoration/s);
+});
+
+test('terminal reservation-miss readback is limited to retained conversion', () => {
+  const retained = {
+    name: 'cache-retained-bootstrap-transaction',
+    terminalReadAfterReservationMiss: true,
+    completion: {kind: 'selection', attempts: 1},
+    compoundTriggers: true,
+    consoleTransaction: true,
+    consoleTransactionPhases: 2,
+  };
+
+  assert.equal(stage2WaveRunner.terminalReservationFallbackAllowed(retained),
+    true);
+  for (const change of [
+    {terminalReadAfterReservationMiss: false},
+    {name: 'cache-retire-address-entry'},
+    {completion: {kind: 'selection', attempts: 2}},
+    {completion: null},
+    {compoundTriggers: false},
+    {consoleTransaction: false},
+    {consoleTransactionPhases: 1},
+  ]) assert.equal(stage2WaveRunner.terminalReservationFallbackAllowed(
+    {...retained, ...change}), false);
+
+  const machine = fs.readFileSync(
+    path.join(__dirname,
+      'engine/switch2/memory/stage2-field-copy-machine.cjs'), 'utf8');
+  const fallback = machine.slice(
+    machine.indexOf("blocks['semantic-rebuild-low-water-miss']"),
+    machine.indexOf("blocks['semantic-rebuild-total-accounting']"));
+  const failedRead = machine.slice(
+    machine.indexOf("phaseTransitionBlocks['selection-nontarget']"),
+    machine.indexOf("phaseTransitionBlocks['selection-budget']"));
+
+  assert.match(fallback, /'semantic-rebuild-terminal-read'/);
+  assert.match(fallback, /\], 'selection-read'\)/);
+  assert.doesNotMatch(fallback, /select-generation|selection-retry/);
+  assert.match(failedRead, /'semantic-terminal-read-failed'/);
+  assert.doesNotMatch(failedRead, /'selection-retry'/);
+
+  const runner = fs.readFileSync(path.join(__dirname,
+    'engine/switch2/memory/stage2-wave-runner.cjs'), 'utf8');
+  const classification = runner.slice(
+    runner.indexOf('if (accepted || exhausted'),
+    runner.indexOf('if (reservationExhausted)',
+      runner.indexOf('if (accepted || exhausted')));
+
+  assert.match(classification, /group\.reservationReusable =/);
+  assert.doesNotMatch(classification, /report\.replayUnsafe =/);
+
+  const bootstrap = fs.readFileSync(path.join(__dirname,
+    'engine/switch2/retained/bootstrap.cjs'), 'utf8');
+  const restored = bootstrap.slice(
+    bootstrap.indexOf('if (selection.accepted)'),
+    bootstrap.indexOf('context.report.placementUncertain = true',
+      bootstrap.indexOf('if (selection.accepted)')));
+
+  assert.match(restored, /replaySafe: true/);
+  assert.match(restored, /delete state\.pending/);
+  assert.match(restored, /error\.retainedTransactionRestored = true/);
+  assert.doesNotMatch(restored, /placementUncertain|clean-reboot-required/);
+});
+
+test('target-selection reservation recovery requires a fully qualified copy', () => {
+  const series = {
+    name: 'cache-combined-leak-select-target-0',
+    preserveReservation: true,
+    compoundTriggers: true,
+    payloads: Array(7).fill(Buffer.alloc(1)),
+  };
+  const info = {
+    terminal: 'invalid', accepted: false,
+    invalidReason: 6,
+    invalidTerminal: 'invalid-reservation-low-water',
+    reservationMode: 'released', reservationRebuildMatched: false,
+    terminalReadAfterReservationMiss: false,
+    waves: 1, waveOutcomes: ['qualified'],
+    remaining: {fields: 0, copies: 0, phase: 1},
+    lastAbortDecisions: {completed: 0, claimAccounting: 0,
+      guardAccounting: 0},
+    memoryRestoration: {expected: 0x300000, observed: 0x300000,
+      intervalLowWater: 0x300000},
+    baseline: {originalBeforeFree: 0x300000,
+      originalHeldFree: 0x2ff000},
+    lastWave: {waveBefore: 0x300000, waveHeld: 0x2ff000},
+    reservation: {owner: 1, seed: 2, rootObject: 3},
+  };
+  const allowed = stage2WaveRunner.targetSelectionReservationRecoveryAllowed;
+
+  assert.equal(allowed(series, info), true);
+  for (const [seriesChange, infoChange] of [
+    [{name: 'cache-retained-bootstrap-transaction'}, {}],
+    [{completion: {kind: 'selection'}}, {}],
+    [{terminalReadAfterReservationMiss: true}, {}],
+    [{}, {invalidReason: 4}],
+    [{}, {waves: 2}],
+    [{}, {waveOutcomes: ['aborted-before-copy']}],
+    [{}, {remaining: {...info.remaining, copies: 1}}],
+    [{}, {memoryRestoration: {...info.memoryRestoration,
+      observed: 0x2ffff0}}],
+  ]) assert.equal(allowed({...series, ...seriesChange},
+    {...info, ...infoChange}), false);
 });
 
 test('Stage-2 extent pressure consumes 100 pages without changing phase', () => {
@@ -130,6 +349,7 @@ test('Stage-2 extent pressure consumes 100 pages without changing phase', () => 
 test('field-copy reservation anchors the first fresh class-2 page', () => {
   const perPage = stage2Reservation.PAGE_OBJECTS;
   const profile = stage2Reservation.TARGET_ADJACENT_SYNCHRONIZER;
+  const stateBase = 0x5000000000;
 
   assert.equal(stage2Reservation.SYNCHRONIZER.permanentIndex, 255);
   assert.equal(stage2Reservation.SYNCHRONIZER.objects, 383);
@@ -139,6 +359,32 @@ test('field-copy reservation anchors the first fresh class-2 page', () => {
   assert.equal(profile.lowWaterBytes, 0x1fc0);
   assert.equal(profile.retired.length, 254);
   assert.ok(!profile.retired.includes(profile.permanentIndex));
+
+  const built = stage2Reservation.build({sdk: 0x4000000000,
+    code: threadCode, functions: sdkFunctions, stateBase,
+    rootHandle: 1, addresses: stage2Reservation.geometry(0x6000000000).addresses,
+    synchronizer: profile, releaseRequestBase: 0x6100000000,
+    releaseRequestTemplate: 0x6100100000,
+    ownerHandleOutput: 0x6100200000});
+
+  assert.equal(built.lowWaterChecks.length, 2);
+  assert.equal(built.synchronizer.lowWaterBytes, 0x1fc0);
+  assert.deepEqual(built.lowWaterChecks.map(call => call.args.slice(0, 2)), [
+    [stateBase + stage2Reservation.STATE.beforeIntervalLowWater,
+      stateBase + stage2Reservation.STATE.expectedBeforeFree],
+    [stateBase + stage2Reservation.STATE.heldIntervalLowWater,
+      stateBase + stage2Reservation.STATE.expectedHeldIntervalLowWater],
+  ]);
+  const expectedHeldCalls = built.synchronization.prepareReleasePatches
+    .filter(call => call.args?.[0] ===
+      stateBase + stage2Reservation.STATE.expectedHeldIntervalLowWater);
+
+  assert.deepEqual(expectedHeldCalls.map(call => call.args.slice(0, 3)), [
+    [stateBase + stage2Reservation.STATE.expectedHeldIntervalLowWater,
+      stateBase + stage2Reservation.STATE.beforeFree, 8],
+    [stateBase + stage2Reservation.STATE.expectedHeldIntervalLowWater,
+      -profile.lowWaterBytes, 0],
+  ]);
 
   for (let priorHoles = 0; priorHoles < perPage; priorHoles++) {
     const firstFreshStart = priorHoles;
@@ -228,11 +474,11 @@ test('dynamic retained bootstrap lowers the complete two-phase graph', () => {
     dynamicBootstrap: {
       poolTable: base + 0x700000,
       poolRecords: 4,
+      poolProfiles: ALLOCATOR_LAYOUTS,
       templateTable: base + 0x300000,
       templateRecords: 674,
       utf8Table: base + 0x710000,
       utf8Accept: universalHeaders.UTF8_ACCEPT,
-      sdkToHeapBase: 0x1234,
       pausedFlag2: base + 0x600200,
       continueFlag2: base + 0x600300,
       thirdPayload: base + 0x400800,
@@ -298,23 +544,6 @@ test('dynamic retained bootstrap lowers the complete two-phase graph', () => {
   assert.ok(plan.program.blocks['array-header-template-init']);
   assert.ok(plan.program.blocks['bootstrap-failure']);
   assert.ok(compiled.image.length > 0);
-});
-
-test('stale donor recovery recognizes only self-hashed ns2jb payloads', () => {
-  const current = fs.readFileSync(path.join(__dirname, 'engine/switch2/ro/payload/main'));
-
-  assert.equal(ownedPayload(current), true);
-  const prior = Buffer.from(current);
-  const text = prior.readUInt32LE(0x10), textSize = prior.readUInt32LE(0x18);
-
-  prior[text + 4] ^= 1;
-  crypto.createHash('sha256').update(prior.subarray(text, text + textSize)).digest().copy(prior, 0xa0);
-  assert.equal(ownedPayload(prior), true);
-  const damaged = Buffer.from(current);
-
-  damaged[0x120] ^= 1;
-  assert.equal(ownedPayload(damaged), false);
-  assert.equal(ownedPayload(Buffer.from('NS2ROEXE')), false);
 });
 
 async function channel(t, timeout = 1000) {
@@ -555,101 +784,152 @@ test('production Loader plan compiles at a hardware-observed alignment', () => {
 });
 
 
-test('Stage-2 background accounting recognizes only ordinary and BCAT states', () => {
-  assert.deepEqual(BACKGROUND_STATES, [0, -BCAT_ALLOCATION_BYTES]);
-  assert.equal(backgroundStateForProfile('ordinary'), 0);
-  assert.equal(backgroundStateForProfile('stable-bcat'),
-    -BCAT_ALLOCATION_BYTES);
-  assert.equal(backgroundStateForProfile('unknown'), null);
-  assert.equal(knownBackground(-BCAT_ALLOCATION_BYTES), true);
-  assert.equal(knownBackground(-0xc0), false);
-  assert.equal(oppositeBackgroundDelta(0), -BCAT_ALLOCATION_BYTES);
-  assert.equal(oppositeBackgroundDelta(-BCAT_ALLOCATION_BYTES),
-    BCAT_ALLOCATION_BYTES);
-  assert.throws(() => oppositeBackgroundDelta(-0xc0), /Unknown/);
-  assert.deepEqual(classifyBackgroundTransition(0, -BCAT_ALLOCATION_BYTES), {
-    previousBackgroundDelta: 0,
-    backgroundDelta: -BCAT_ALLOCATION_BYTES,
-    knownBackgroundTransition: true,
-  });
-  assert.deepEqual(classifyBackgroundTransition(-BCAT_ALLOCATION_BYTES,
-    BCAT_ALLOCATION_BYTES), {
-    previousBackgroundDelta: -BCAT_ALLOCATION_BYTES,
-    backgroundDelta: 0,
-    knownBackgroundTransition: true,
-  });
-  assert.equal(classifyBackgroundTransition(0, -0xc0)
-    .knownBackgroundTransition, false);
-});
-
-test('native-link refill separates page release from exact BCAT transitions', () => {
+test('native-link refill accepts only the owned page release', () => {
   const expected = 0x260000;
 
-  assert.deepEqual(classifyNativeLinkRefill(expected, expected, 0), {
-    backgroundDelta: 0, backgroundChange: 0, released: 0,
-  });
-  assert.deepEqual(classifyNativeLinkRefill(expected, expected + 0x2000, 0), {
-    backgroundDelta: 0, backgroundChange: 0, released: 0x2000,
-  });
-  assert.deepEqual(classifyNativeLinkRefill(expected,
-    expected - BCAT_ALLOCATION_BYTES, 0), {
-    backgroundDelta: -BCAT_ALLOCATION_BYTES,
-    backgroundChange: -BCAT_ALLOCATION_BYTES, released: 0,
-  });
-  assert.deepEqual(classifyNativeLinkRefill(expected,
-    expected - BCAT_ALLOCATION_BYTES + 0x2000, 0), {
-    backgroundDelta: -BCAT_ALLOCATION_BYTES,
-    backgroundChange: -BCAT_ALLOCATION_BYTES, released: 0x2000,
-  });
-  assert.deepEqual(classifyNativeLinkRefill(expected,
-    expected + BCAT_ALLOCATION_BYTES, -BCAT_ALLOCATION_BYTES), {
-    backgroundDelta: 0, backgroundChange: BCAT_ALLOCATION_BYTES, released: 0,
-  });
-  assert.equal(classifyNativeLinkRefill(expected, expected - 0xc0, 0), null);
+  assert.deepEqual(classifyNativeLinkRefill(expected, expected), {released: 0});
+  assert.deepEqual(classifyNativeLinkRefill(expected, expected + 0x2000),
+    {released: 0x2000});
+  assert.equal(classifyNativeLinkRefill(expected, expected - 0xc0), null);
+  assert.equal(classifyNativeLinkRefill(expected, expected + 0x1000), null);
 });
 
-test('target saturation rejects any drift between phase classification and roots', async () => {
-  const ordinaryFree = 0x340000;
+test('native-link normalization keeps the pinned baseline and one quiet gate', () => {
+  const base = 0x5010000000;
+  const built = buildNativeLinkNormalizer({
+    sdk: 0x4010000000, code: threadCode,
+    stateBase: base + 0x100000,
+    packetBase: base + 0x200000, packetLimit: base + 0x500000,
+    rootHandle: 0x100, candidateHandle: 0x101,
+    storageSize: 0x9000000, output: base + 0x600000,
+    controlSnapshot: base + 0x700000,
+    rollingSnapshot: base + 0x800000,
+    priorFailureSnapshot: base + 0x900000,
+    normalizationOutput: base + 0xa00000,
+    cacheReadSize: 0x100000, leakOffset: 0x1400000, poison: 0xa5,
+    controlPrefixSha256: '00'.repeat(32), expectedFree: 0x280000,
+    ownerLimit: 1, objectsPerDomain: 10, candidateLimit: 16,
+    memorySettleIntervalMs: 20, releaseTargets: [],
+    borrowedOwners: [{owner: {handle: 0x102}, object: 1}],
+  });
+  const state = built.program.state;
+  const names = Object.keys(built.program.blocks);
 
-  for (const delta of [-BCAT_ALLOCATION_BYTES, -0xc0, 0x1000]) {
-    const samples = [
-      {stable: true, free: ordinaryFree},
-      {stable: true, free: ordinaryFree + delta},
-    ];
-    const report = {};
-    const saturation = createTargetSaturation({
-      placement: {settledMemory: async () => samples.shift()},
-      report,
-      save: async () => {},
-      ordinaryPhaseFree: ordinaryFree,
-    });
-
-    await saturation.prepare();
-    await assert.rejects(saturation.conditionPhase(), error => {
-      assert.equal(error.message,
-        'Allocator activity changed target-saturation root entry');
-      assert.equal(error.stage2AllocatorInterference,
-        report.allocatorInterference);
-      return true;
-    });
-    assert.deepEqual(report.allocatorInterference, {
-      stage: 'target-saturation-root-entry',
-      expectedFree: ordinaryFree,
-      observedFree: ordinaryFree + delta,
-      delta,
-      stable: true,
-      polls: undefined,
-      action: 'cleanup-and-restart-stage2',
-    });
-  }
+  assert.equal(Number(state.readBigUInt64LE(built.state.expectedFree)),
+    0x280000);
+  assert.ok(names.includes('initial-settle-operation-check'));
+  assert.ok(names.includes('initial-settle-quiet-check'));
+  assert.ok(names.includes('prime-settle-operation-check'));
+  assert.ok(names.includes('prime-settle-quiet-check'));
+  assert.ok(names.includes('final-settle-operation-check'));
+  assert.ok(names.includes('final-settle-quiet-check'));
+  assert.ok(!names.some(name => /settle-(advance|poll)$/.test(name)));
+  assert.equal(built.program.blocks['initial-settle-quiet-check'].zero,
+    'failure');
+  assert.equal(built.program.blocks['final-settle-quiet-check'].nonzero,
+    'success');
 });
 
-test('Stage-2 entry discards the preceding low-water interval', async () => {
-  const run = async (values, temporaryMount = 'tmp') => {
+test('native-link parent ownership precedes every child-open result', () => {
+  const base = 0x5010000000;
+  const built = buildNativeLinkNormalizer({
+    sdk: 0x4010000000, code: threadCode,
+    stateBase: base + 0x100000,
+    packetBase: base + 0x200000, packetLimit: base + 0x500000,
+    rootHandle: 0x100, candidateHandle: 0x101,
+    storageSize: 0x9000000, output: base + 0x600000,
+    controlSnapshot: base + 0x700000,
+    rollingSnapshot: base + 0x800000,
+    priorFailureSnapshot: base + 0x900000,
+    normalizationOutput: base + 0xa00000,
+    cacheReadSize: 0x100000, leakOffset: 0x1400000, poison: 0xa5,
+    controlPrefixSha256: '00'.repeat(32), expectedFree: 0x280000,
+    ownerLimit: 1, objectsPerDomain: 1, candidateLimit: 16,
+    memorySettleIntervalMs: 20, releaseTargets: [], borrowedOwners: [],
+  });
+  const blocks = built.program.blocks;
+
+  assert.deepEqual(blocks['group-service'].test.args.slice(0, 2), [
+    {state64: built.state.domainHandleCursor},
+    base + 0x100000 + built.state.serviceName,
+  ]);
+  assert.equal(blocks['group-service'].nonzero, 'failure');
+  assert.equal(blocks['group-service'].zero, 'group-handle');
+  assert.equal(blocks['group-handle'].nonzero, 'group-copy-handle');
+  assert.equal(blocks['group-copy-handle'].nonzero, 'group-pid-t');
+  assert.equal(blocks['group-pid-t'].nonzero, 'failure');
+  assert.equal(blocks['group-convert-t'].nonzero, 'failure');
+  assert.equal(blocks['group-capture-root'].nonzero, 'open-t');
+  assert.equal(blocks['open-t'].nonzero, 'failure');
+  assert.equal(blocks['open-r'].nonzero, 'open-id');
+  assert.equal(blocks['open-id'].nonzero, 'open-record');
+  assert.equal(blocks['open-record'].prefix.some(call =>
+    call.args?.[0]?.state64 === built.state.ownerWriteCursor), true);
+});
+
+test('native-link cleanup closes every recorded parent despite unrecorded children',
+  async () => {
+    const stateBytes = Buffer.alloc(0x100);
+    const state = {domainHandles: 0x40};
+
+    stateBytes.writeUInt32LE(0x31, state.domainHandles);
+    stateBytes.writeUInt32LE(0x32, state.domainHandles + 4);
+    const calls = [];
+    const cleanup = await closeNormalizerDomains({rpc: {
+      call3: async (address, handle) => {
+        calls.push({address, handle});
+        return handle === 0x31 ? 0x202 : 0;
+      },
+    }}, 0x12345678, stateBytes, {domainCount: 2, state});
+
+    assert.deepEqual(calls, [
+      {address: 0x12345678, handle: 0x32},
+      {address: 0x12345678, handle: 0x31},
+    ]);
+    assert.deepEqual(cleanup, {
+      found: [{group: 1, handle: 0x32}, {group: 0, handle: 0x31}],
+      closed: [{group: 1, handle: 0x32}],
+      errors: [{group: 0, handle: 0x31, result: 0x202}],
+    });
+
+    const exceptional = await closeNormalizerDomains({rpc: {
+      call3: async () => {throw Error('transport stopped');},
+    }}, 0x12345678, stateBytes, {domainCount: 1, state});
+
+    assert.equal(exceptional.found.length, 1);
+    assert.equal(exceptional.closed.length, 0);
+    assert.match(exceptional.errors[0].exception, /transport stopped/);
+  });
+
+test('native-link returned failures distinguish residual interference from cleanup loss',
+  () => {
+    const closed = {
+      found: [{group: 0, handle: 0x31}],
+      closed: [{group: 0, handle: 0x31}],
+      errors: [],
+    };
+
+    assert.deepEqual(classifyNormalizerFailure({
+      checkpoint: 10, restored: true, cleanup: closed,
+    }), {kind: 'ordinary-failure'});
+    assert.deepEqual(classifyNormalizerFailure({
+      checkpoint: 10, restored: false, cleanup: closed,
+    }), {kind: 'interference', reason: 'post-cleanup-residual'});
+    assert.deepEqual(classifyNormalizerFailure({
+      checkpoint: 7, restored: true, cleanup: closed,
+    }), {kind: 'interference', reason: 'normalizer-accounting-check'});
+    assert.deepEqual(classifyNormalizerFailure({
+      checkpoint: 10, restored: false,
+      cleanup: {found: closed.found, closed: [],
+        errors: [{group: 0, handle: 0x31, result: 0x202}]},
+    }), {kind: 'unsafe-owned-domain-cleanup'});
+  });
+
+test('Stage-2 entry calibrates any stable low-water baseline', async () => {
+  const run = async values => {
     let time = 0;
 
     return sampleEntryBaseline({
-      entryStates: entryStatesForTemporaryMount(temporaryMount),
       pollLimit: values.length - 1,
       sample: async () => values.shift(),
       now: () => time,
@@ -663,203 +943,68 @@ test('Stage-2 entry discards the preceding low-water interval', async () => {
   assert.equal(ordinary.polls, 6);
   assert.equal(ordinary.stableMs, 100);
 
-  const bcatValues = [0x287600];
+  const alternateValues = [0x287600];
 
   for (let index = 0; index < 7; index++)
-    bcatValues.push(0x35af00);
-  const bcat = await run(bcatValues);
+    alternateValues.push(0x35af00);
+  const alternate = await run(alternateValues);
 
-  assert.equal(bcat.resetSample.free, 0x287600);
-  assert.equal(bcat.effectiveFree, 0x35af00);
-  assert.equal(bcat.profile, 'stable-bcat');
-  assert.equal(bcat.effectiveFree - ordinary.effectiveFree,
-    -BCAT_ALLOCATION_BYTES);
-  assert.equal(bcat.stableMs, 100);
+  assert.equal(alternate.resetSample.free, 0x287600);
+  assert.equal(alternate.effectiveFree, 0x35af00);
+  assert.equal(alternate.profile, 'calibrated');
+  assert.equal(alternate.stableMs, 100);
 
   const transientThenOrdinary = await run([
     0x261940,
-    ...Array(7).fill(0x36bca0),
+    ...Array(3).fill(0x36bca0),
     ...Array(7).fill(0x368f40),
   ]);
 
   assert.equal(transientThenOrdinary.effectiveFree, 0x368f40);
-  assert.equal(transientThenOrdinary.profile, 'ordinary');
-  assert.equal(transientThenOrdinary.polls, 13);
+  assert.equal(transientThenOrdinary.profile, 'calibrated');
+  assert.equal(transientThenOrdinary.polls, 9);
 
-  const wrongProfile = await run([
+  const foreignStable = await run([
     0x261940,
     ...Array(7).fill(0x36ff60),
   ]);
 
-  assert.equal(wrongProfile.accepted, false);
-  assert.equal(wrongProfile.effectiveFree, null);
+  assert.equal(foreignStable.accepted, true);
+  assert.equal(foreignStable.effectiveFree, 0x36ff60);
 
-  const saveStates = entryStatesForTemporaryMount('save');
+  const unstable = await run([
+    0x261940,
+    0x368f40, 0x368c80, 0x368f40, 0x368c80,
+  ]);
 
-  assert.deepEqual(saveStates, {temporaryMount: 'save',
-    ordinaryFree: 0x36ff60, stableBcatFree: 0x361f20});
-  assert.throws(() => entryStatesForTemporaryMount('rom'),
-    /Unknown Stage-2 temporary mount rom/);
+  assert.equal(unstable.accepted, false);
+  assert.equal(unstable.effectiveFree, null);
 });
 
-test('Stage-2 transactions defer only exact protected BCAT transitions', () => {
-  const role = (result, startTick = '1', endTick = '100') => ({
-    transport: '0', result, startTick, endTick,
-  });
-  const summary = (triggerCount, totalTriggerCount = triggerCount) => ({
-    guards: {completed: 0},
-    guardAccountingReject: 0,
-    memory: {result: 0, transports: ['0', '0']},
-    roles: {
-      commit: role(0, '1', '100'),
-      release: role(0, '2', '3'),
-      guardAccountingReset: role(0),
-      guardAccounting: role(0),
-      guard0: role(0x202, '10', '90'),
-      guard1: role(0x202, '11', '91'),
-      ...Object.fromEntries(Array.from({length: totalTriggerCount}, (_, index) => [
-        index ? `trigger${index}` : 'trigger',
-        index < triggerCount ?
-          role(0x2eec02, String(20 + index), String(30 + index)) :
-          {...role(0), transport: '18446744073709551615'},
-      ])),
-    },
-  });
-  const terminal = (delta, triggerCount = 1) => ({
-    invalidTerminal: 'invalid-memory-restoration',
-    invalidReason: 2,
-    waves: 1,
-    memoryRestoration: {delta},
-    lastWaveSummary: summary(triggerCount),
-  });
-  const target = {
-    name: 'cache-combined-leak-select-target-0',
-    compoundTriggers: true,
-    consoleTransaction: false,
-    completion: null,
-    deferRestorationDeltaToSemanticVerification: -BCAT_ALLOCATION_BYTES,
-  };
-  const retained = {
-    name: 'cache-retained-bootstrap-transaction',
-    compoundTriggers: true,
-    consoleTransaction: true,
-    completion: {kind: 'selection'},
-    deferRestorationDeltaToSemanticVerification: BCAT_ALLOCATION_BYTES,
-  };
-  const cleanup = {
-    name: 'cache-retire-address-entry',
-    compoundTriggers: false,
-    consoleTransaction: false,
-    completion: {kind: 'selection'},
-    deferRestorationDeltaToSemanticVerification: -BCAT_ALLOCATION_BYTES,
-  };
-  const cleanupTerminal = terminal(-BCAT_ALLOCATION_BYTES);
+test('Stage-2 placement accounting admits only structurally safe deficits', () => {
+  const baseline = 0x300000;
 
-  cleanupTerminal.lastWaveSummary = summary(1, 3);
-
-  cleanupTerminal.selectionEvidence = {transport: '0', result: 0,
-    observedHex: '42'.repeat(16), expectedHex: '42'.repeat(16)};
-  const targetPayloads = Array.from({length: 3}, () => Buffer.alloc(1));
-
-  assert.equal(transactionReachedSemanticVerification(target,
-    terminal(-BCAT_ALLOCATION_BYTES, 3), targetPayloads, 3), true);
-  const rebuiltTransition = {
-    ...terminal(-BCAT_ALLOCATION_BYTES, 3),
-    terminal: 'semantic-verification-required',
-    remaining: {fields: 0, copies: 0},
-    deferredRestoration: {observed: true},
-  };
-
-  assert.equal(transactionReachedSemanticVerification(target,
-    rebuiltTransition, targetPayloads, 3), true);
-  const retriedTransition = {...rebuiltTransition, waves: 2,
-    waveOutcomes: ['aborted-before-copy', 'qualified']};
-
-  assert.equal(transactionReachedSemanticVerification(target,
-    retriedTransition, targetPayloads, 3), true);
-  assert.equal(transactionReachedSemanticVerification(target,
-    {...retriedTransition,
-      waveOutcomes: ['triggered-timing-rejected', 'qualified']},
-    targetPayloads, 3), false);
-  assert.equal(transactionReachedSemanticVerification(retained,
-    terminal(BCAT_ALLOCATION_BYTES, 3), [Buffer.alloc(1)], 3), true);
-  const retriedRetainedDeparture = {
-    ...terminal(0, 7),
-    terminal: 'semantic-verification-required',
-    waves: 2,
-    waveOutcomes: ['aborted-before-copy', 'qualified'],
-    remaining: {fields: 0, copies: 0},
-    baseline: {
-      originalBeforeFree: 0x2b9800,
-      originalHeldFree: 0x2b8800,
-      beforeFree: 0x2c7840,
-      heldFree: 0x2c6840,
-    },
-    deferredRestoration: {
-      expectedFree: 0x2c7840,
-      heldFree: 0x2c6840,
-      observed: true,
-    },
-  };
-
-  assert.equal(semanticVerificationDelta(retriedRetainedDeparture),
-    BCAT_ALLOCATION_BYTES);
-  assert.equal(transactionReachedSemanticVerification(retained,
-    retriedRetainedDeparture, [Buffer.alloc(1)], 7), true);
-  assert.equal(transactionReachedSemanticVerification(retained,
-    {...retriedRetainedDeparture,
-      deferredRestoration: {
-        ...retriedRetainedDeparture.deferredRestoration,
-        heldFree: 0x2c6860,
-      }},
-    [Buffer.alloc(1)], 7), false);
-  assert.equal(transactionReachedSemanticVerification(cleanup,
-    cleanupTerminal, [Buffer.alloc(1)], 3), true);
-  const cleanupReservationTerminal = {
-    terminal: 'reservation-accounting-poll-exhausted',
-    waves: 1,
-    remaining: {fields: 0, copies: 0},
-    reservationBackgroundTransition: {delta: -BCAT_ALLOCATION_BYTES},
-    selectionEvidence: {...cleanupTerminal.selectionEvidence},
-    lastWaveSummary: summary(1, 3),
-  };
-
-  assert.equal(transactionReachedSemanticVerification(cleanup,
-    cleanupReservationTerminal, [Buffer.alloc(1)], 3), true);
-
-  const retainedArrival = {...retained,
-    deferRestorationDeltaToSemanticVerification: -BCAT_ALLOCATION_BYTES};
-  const retainedReservationTerminal = {
-    terminal: 'reservation-accounting-poll-exhausted',
-    waves: 1,
-    remaining: {fields: 0, copies: 0},
-    // The wave first settled at the expected baseline.  BCAT arrived later,
-    // while the VM rebuilt the reservation for semantic verification.
-    memoryRestoration: {delta: 0},
-    reservationBackgroundTransition: {delta: -BCAT_ALLOCATION_BYTES},
-    lastWaveSummary: summary(7),
-  };
-
-  assert.equal(transactionReachedSemanticVerification(retainedArrival,
-    retainedReservationTerminal, [Buffer.alloc(1)], 7), true);
-  assert.equal(semanticVerificationDelta(retainedReservationTerminal),
-    -BCAT_ALLOCATION_BYTES);
-  assert.equal(transactionReachedSemanticVerification(retainedArrival,
-    {...retainedReservationTerminal,
-      memoryRestoration: {delta: -BCAT_ALLOCATION_BYTES},
-      reservationBackgroundTransition: {delta: 0}},
-    [Buffer.alloc(1)], 7), false);
-
-  assert.equal(transactionReachedSemanticVerification(target,
-    terminal(-0xc0, 3), targetPayloads, 3), false);
-  const incomplete = terminal(-BCAT_ALLOCATION_BYTES, 3);
-
-  incomplete.lastWaveSummary.roles.trigger1.result = 0;
-  assert.equal(transactionReachedSemanticVerification(target,
-    incomplete, targetPayloads, 3), false);
-  cleanupTerminal.selectionEvidence.observedHex = '41'.repeat(16);
-  assert.equal(transactionReachedSemanticVerification(cleanup,
-    cleanupTerminal, [Buffer.alloc(1)], 3), false);
+  assert.equal(RESET_ACCOUNTING.charge, 0x1370);
+  assert.equal(resetAccountingMatches(baseline, baseline - 0x1370), true);
+  assert.equal(resetAccountingMatches(baseline, baseline - 0x1580), false);
+  assert.equal(resetAccountingMatches(baseline, baseline - 0x8260), false);
+  assert.equal(resetAccountingMatches(baseline, baseline - 0x1370, 1, 0),
+    false);
+  assert.equal(resetAccountingMatches(baseline, baseline - 0x1370, 0,
+    0x202), false);
+  assert.equal(resetAccountingMatches(baseline + 0xe040,
+    baseline + 0xe040 - 0x1370), true);
+  assert.deepEqual(expectedFrees(baseline, CLAIM_ACCOUNTING),
+    [baseline - 0x310, baseline - 0x310 - 0xd0]);
+  assert.deepEqual(expectedFrees(baseline, FINAL_ACCOUNTING),
+    [baseline - 0xca0, baseline - 0xca0 - 0x70,
+      baseline - 0xca0 - 0xb0, baseline - 0xca0 - 0xd0]);
+  assert.equal(CLAIM_ACCOUNTING.liveCharge, 0x330);
+  assert.equal(FINAL_ACCOUNTING.liveCharge, 0xcc0);
+  assert.deepEqual(expectedGuardResults(false),
+    {guard0: 0x202, guard1: 0x202, guard2: 0x202});
+  assert.deepEqual(expectedGuardResults(true),
+    {guard0: 0x202, guard1: 0x2eea02, guard2: 0x2eea02});
 });
 
 test('pre-copy recovery requires an unchanged transaction and only proven aborts', () => {
@@ -875,36 +1020,6 @@ test('pre-copy recovery requires an unchanged transaction and only proven aborts
     remaining: {...expected, fields: expected.fields - 1}}, expected), false);
   assert.equal(transactionUnchangedAfterPreCopyAbort({...evidence,
     waveOutcomes: ['aborted-before-copy']}, expected), false);
-});
-
-test('released pre-copy retries stop on an exact background transition', () => {
-  const expected = {fields: 7, copies: 1, phase: 1};
-  const original = {beforeFree: 0x267800, heldFree: 0x266800};
-  const evidence = {
-    waves: 1,
-    waveOutcomes: ['aborted-before-copy'],
-    remaining: {...expected},
-    reservationMode: 'released',
-    deferredRestoration: {
-      expectedFree: original.beforeFree - BCAT_ALLOCATION_BYTES,
-      heldFree: original.heldFree - BCAT_ALLOCATION_BYTES,
-      observed: true,
-    },
-  };
-  const arrival = classifyReleasedPreCopyTransition(evidence, expected,
-    original, 0);
-
-  assert.equal(arrival.proven, true);
-  assert.equal(arrival.beforeDelta, -BCAT_ALLOCATION_BYTES);
-  assert.equal(arrival.transition.backgroundDelta, -BCAT_ALLOCATION_BYTES);
-  assert.equal(classifyReleasedPreCopyTransition({...evidence,
-    reservationMode: 'held'}, expected, original, 0).proven, false);
-  assert.equal(classifyReleasedPreCopyTransition({...evidence,
-    waveOutcomes: ['qualified']}, expected, original, 0).proven, false);
-  assert.equal(classifyReleasedPreCopyTransition({...evidence,
-    deferredRestoration: {...evidence.deferredRestoration,
-      heldFree: evidence.deferredRestoration.heldFree + 0x20}},
-  expected, original, 0).proven, false);
 });
 
 test('persistent stage-2 workers branch only after signalling and entering the next wait', () => {
@@ -1196,6 +1311,8 @@ test('native client auto-selects the original fixed two-call protocol', async ()
 test('legacy acceleration keeps its call table and full input in separate requests', async () => {
   const sdk = 0x4012300000, scratch = 0x5012300000, base = 0x5020000000;
   const executor = buildLegacyBatchExecutor({sdk, scratch, base});
+  assert.equal(executor.output, scratch + LEGACY_OUTPUT_OFFSET);
+  assert.equal(executor.callerOutput, executor.output);
   const calls = Array.from({length: LEGACY_MAX_CALLS}, (_, index) =>
     ({offset: threadCode.identity64.offset, args: [index + 1, 0, 0, 0]}));
   const invocation = executor.invocation(calls);
@@ -1349,16 +1466,113 @@ test('signed prefixes satisfy encoding, bucket and address constraints', () => {
 
 });
 
+test('one-Path placement uses one exact class-51 Path and two owners', () => {
+  assert.equal(onePathPlacement.PATH_BYTES, 0x5ff);
+  assert.equal(onePathPlacement.PATH_ALLOCATION_BYTES, 0x600);
+  assert.equal(onePathPlacement.PIN_ALLOCATION_BYTES, 0x3530);
+  assert.equal(onePathPlacement.PARKING_OBJECTS, 7);
+  assert.equal(onePathPlacement.PARKING_RELEASE_BYTES, 0xe0);
+  assert.equal(onePathPlacement.COMMIT_LOW_WATER_BYTES, 0x8000);
+  assert.equal(onePathPlacement.LOW_WATER_CHARGE, 0xba30);
+  assert.equal(onePathPlacement.EXPECTED_PATH_RESULT, 0x2ee602);
+  assert.deepEqual(onePathPlacement.WORKER_TRANSPORT_RESULTS,
+    {commit: 3, path: 5, pin: 5});
+  const source = fs.readFileSync(require.resolve(
+    './engine/switch2/memory/stage2-one-path-placement.cjs'), 'utf8');
+
+  assert.match(source, /pathPendingBeforePin && pathPendingAfterPin/);
+  assert.match(source, /role: 'target'/);
+  assert.match(source, /role: 'pin'/);
+  assert.match(source, /return \{target, pin\}/);
+});
+
+test('one-Path protocol-2 dirty exchange preserves the full request sequence', () => {
+  const sdk = 0x4012300000, dirtyRequestBase = 0x5012600000;
+  const inputAddress = 0x5010000000, outputAddress = 0x5010020000;
+  const commitWrites = Array.from({length: 64}, (_, index) =>
+    ({offset: index * 0x4000, size: 8}));
+  const plan = onePathPlacement.dirtyExchangePlan({commitWrites,
+    writeData: 0x5012400000, dirtyRequestBase, fileHandle: 0x12345,
+    rpc: {inputAddress, outputAddress}, live: {sdk}});
+
+  assert.equal(plan.input.length, 0x4000);
+  assert.equal(plan.outputBytes, 0x4000);
+  assert.equal(plan.calls.length, 193);
+  assert.deepEqual(plan.calls[0], {fn: sdk + sdkFunctions.memset.offset,
+    args: [dirtyRequestBase, 0, 0x40000, 0]});
+  assert.ok(plan.calls.slice(1, 65).every((call, index) =>
+    call.fn === sdk + threadCode.memcpy.offset &&
+    call.args[0] === dirtyRequestBase + index * 0x1000 &&
+    call.args[1] === inputAddress + index * 0x100 &&
+    call.args[2] === 0x100));
+  assert.ok(plan.calls.slice(65, 129).every((call, index) =>
+    call.fn === sdk + sdkFunctions.send.offset &&
+    call.args[0] === dirtyRequestBase + index * 0x1000 &&
+    call.args[2] === 0x12345));
+  assert.ok(plan.calls.slice(129).every((call, index) =>
+    call.fn === sdk + threadCode.memcpy.offset &&
+    call.args[0] === outputAddress + index * 0x100 &&
+    call.args[1] === dirtyRequestBase + index * 0x1000));
+  for (let index = 0; index < commitWrites.length; index++) {
+    const expected = packet(1, Buffer.concat([
+      Buffer.alloc(8),
+      Buffer.from(Uint32Array.of(commitWrites[index].offset, 0).buffer),
+      Buffer.from(Uint32Array.of(commitWrites[index].size, 0).buffer),
+    ]), {send: [{address: 0x5012400000, size: 8, mode: 1}]});
+
+    assert.deepEqual(plan.input.subarray(index * 0x100, (index + 1) * 0x100),
+      expected);
+  }
+});
+
+test('one-Path protocol-2 setup initializes and captures all events in order', () => {
+  const sdk = 0x4012300000, commitRequest = 0x5012400000;
+  const inputAddress = 0x5010000000, outputAddress = 0x5010020000;
+  const setup = crypto.randomBytes(0x3600);
+  const eventPointers = [0x5012300000, 0x5012300100,
+    0x5012300200, 0x5012300300];
+  const eventCode = {initialize: {offset: 0x1234}};
+  const plan = onePathPlacement.setupExchangePlan({setup, commitRequest,
+    eventPointers, rpc: {inputAddress, outputAddress}, live: {sdk}, eventCode});
+
+  assert.strictEqual(plan.input, setup);
+  assert.equal(plan.outputBytes, 32);
+  assert.equal(plan.calls.length, 9);
+  assert.deepEqual(plan.calls[0], {fn: sdk + threadCode.memcpy.offset,
+    args: [commitRequest, inputAddress, setup.length, 0]});
+  assert.ok(plan.calls.slice(1, 5).every((call, index) =>
+    call.fn === sdk + eventCode.initialize.offset &&
+    call.args[0] === eventPointers[index]));
+  assert.ok(plan.calls.slice(5).every((call, index) =>
+    call.fn === sdk + threadCode.memcpy.offset &&
+    call.args[0] === outputAddress + index * 8 &&
+    call.args[1] === eventPointers[index] && call.args[2] === 8));
+});
+
 test('allocator pool candidates require the external node signature', () => {
   const bytes = Buffer.alloc(64), node = 0x5012340000;
-  const allocatorLink = 0x70123ee978n;
+  for (const [link, profile] of [
+    [0x70123ee978n, 'variant-b'], [0x70123d8978n, 'variant-a'],
+  ]) {
+    bytes.writeBigUInt64LE(link);
+    bytes.writeBigUInt64LE(link, 8);
+    bytes.writeBigUInt64LE(0xe00000n, 16);
+    const result = allocatorNode(bytes, 0, node);
 
-  bytes.writeBigUInt64LE(allocatorLink);
-  bytes.writeBigUInt64LE(allocatorLink, 8);
-  bytes.writeBigUInt64LE(0xe00000n, 16);
-  assert.equal(allocatorNode(bytes, 0, node).valid, true);
-  bytes.writeBigUInt64LE(allocatorLink + 8n, 8);
-  assert.equal(allocatorNode(bytes, 0, node).valid, false);
+    assert.equal(result.valid, true);
+    assert.equal(result.profile, profile);
+    bytes.writeBigUInt64LE(link + 8n, 8);
+    assert.equal(allocatorNode(bytes, 0, node).valid, false);
+    bytes.writeBigUInt64LE(link, 8);
+    bytes.writeBigUInt64LE(0xd00000n, 16);
+    assert.equal(allocatorNode(bytes, 0, node).valid, false);
+  }
+  for (const link of [0x70123cc978n, 0x8070123d8978n]) {
+    bytes.writeBigUInt64LE(link);
+    bytes.writeBigUInt64LE(link, 8);
+    bytes.writeBigUInt64LE(0xe00000n, 16);
+    assert.equal(allocatorNode(bytes, 0, node).valid, false);
+  }
   assert.equal(allocatorNode(bytes.subarray(0, 32), 0, node).valid, false);
 });
 

@@ -56,11 +56,9 @@ async function dispatch(context, request) {
     return require('./fs-setup-worker.cjs').execute(context, state, request);
   if (command === 'bootstrap-pre')
     return require('./bootstrap-worker.cjs').execute(context, state, request);
-  if (command === 'file-stage' || command === 'file-delete' ||
+  if (command === 'file-stage' || command === 'file-delete' || command === 'files-match' ||
       command.startsWith('package-'))
     return require('./package.cjs').dispatch(context, request, state, domain);
-  if (command.startsWith('donor-'))
-    return require('./donor-files.cjs').dispatch(context, request, state, domain);
   if (command.startsWith('code-') || command.startsWith('file-'))
     return require('./code-files.cjs').dispatch(context, request, state, domain);
   if (command === 'ncm-list-system')

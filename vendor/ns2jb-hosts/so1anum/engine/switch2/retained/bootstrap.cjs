@@ -1,10 +1,7 @@
 // Move the temporary Stage-2 mapping onto allocator metadata and the owned array.
 const {retarget} = require('../memory/signed-cache-plan.cjs');
 const {allocatorHeader} = require('../memory/standard-allocator-state.cjs');
-const {SDK_TO_HEAP_BASE} = require('./cache-discovery.cjs');
-const {BCAT_ALLOCATION_BYTES, BACKGROUND_STATES,
-  oppositeBackgroundDelta} =
-  require('../memory/stage2-background-state.cjs');
+const {ALLOCATOR_LAYOUTS} = require('./cache-discovery.cjs');
 const {candidateProof} = require('../memory/native-pool-proof.cjs');
 const {check, hash, describe, saveCapture, bootstrapRead} =
   require('./common.cjs');
@@ -14,9 +11,6 @@ async function moveBootstrapFused(context, state, request) {
     'Fused retained conversion started from uncertain Stage-2 state');
   check(request.dynamicBootstrap === true,
     'Fused retained conversion requires console-side discovery');
-  const diagnosticBackgroundDelta =
-      Number.isSafeInteger(request.diagnosticBackgroundDelta) ?
-    Number(request.diagnosticBackgroundDelta) : null;
   const address = state.bootstrapPlan.target;
   const captureLength = Number(request.captureLength);
   let sdk, heapBase;
@@ -28,9 +22,6 @@ async function moveBootstrapFused(context, state, request) {
   const entry = {command: request.command, address, length: 0x40,
     oldPlan: old,
     strategy: 'fused-native-heap-array',
-    ...(diagnosticBackgroundDelta === null ? {} : {
-      diagnosticBackgroundDelta,
-    }),
     started: new Date().toISOString(),
     casesBefore: context.report.cases.length};
   const previousAllocatorLayout = state.allocatorLayout;
@@ -52,21 +43,8 @@ async function moveBootstrapFused(context, state, request) {
   state.operations.push(entry);
   await context.save();
   const attempt = 1;
-  const allowedPersistentStates = [...BACKGROUND_STATES,
-    ...(diagnosticBackgroundDelta === null ? [] :
-      [diagnosticBackgroundDelta])];
   const row = {attempt,
-    stabilization: await context.stabilizeReservation?.(
-      request.command, {allowedPersistentStates,
-        acceptKnownTransition: diagnosticBackgroundDelta !== null})};
-  const stabilizedBackground = row.stabilization?.backgroundDelta;
-
-  row.expectedDeferredDelta = BACKGROUND_STATES.includes(stabilizedBackground) ?
-    oppositeBackgroundDelta(stabilizedBackground) :
-    diagnosticBackgroundDelta !== null && stabilizedBackground ===
-      diagnosticBackgroundDelta ?
-      -BCAT_ALLOCATION_BYTES - diagnosticBackgroundDelta :
-      -BCAT_ALLOCATION_BYTES;
+    stabilization: await context.stabilizeReservation?.(request.command)};
   const prepared = await fusedWorker.prepare(context,
     {heapBase, heapPlan: null, oldPlan: old, dynamicBootstrap: true,
       poolCandidates: poolProof?.candidates});
@@ -80,16 +58,13 @@ async function moveBootstrapFused(context, state, request) {
     selection = await context.copyFields({
       name: 'retained-bootstrap-transaction',
       tails: [oldHeader, oldHeader, oldHeader],
-      copies: 1,
       compoundTriggers: true,
       consoleTransaction: true,
       consoleTransactionPhases: 2,
-      auditLastWaveSummary: true,
+      terminalReadAfterReservationMiss: true,
       preserveReservation: true,
       completion: {kind: 'selection', offset: old.readOffset,
         expected: rollbackControl, attempts: 1},
-      deferRestorationDeltaToSemanticVerification:
-        row.expectedDeferredDelta,
     });
   } catch (error) {selectionError = error;}
   if (selectionError?.stage2PreWaveSafe) {
@@ -124,14 +99,14 @@ async function moveBootstrapFused(context, state, request) {
   await context.save();
   if (selectionError) throw selectionError;
 
-  const deferredVerification = selection.deferredVerification || null;
-
   entry.selection = {waves: selection.waves,
     selected: selection.accepted,
     terminal: selection.terminal,
+    reservationMode: selection.reservationMode,
+    terminalReadAfterReservationMiss:
+      selection.terminalReadAfterReservationMiss === true,
     baseline: selection.baseline,
-    memoryRestoration: selection.memoryRestoration,
-    ...(deferredVerification ? {deferredVerification} : {})};
+    memoryRestoration: selection.memoryRestoration};
   if (helper.status === 2) {
     state.bootstrapPlan = old;
     if (previousAllocatorLayout) state.allocatorLayout = previousAllocatorLayout;
@@ -140,8 +115,11 @@ async function moveBootstrapFused(context, state, request) {
     context.report.memoryControl.phase = 'bootstrap';
     delete state.discovery;
     if (selection.accepted) {
-      entry.terminal = {reason: 'console-discovery-restored', replaySafe: true,
-        helperError: helper.error};
+      const fallbackUsed = selection.terminalReadAfterReservationMiss === true;
+
+      entry.terminal = {reason: 'console-discovery-restored',
+        replaySafe: true, helperError: helper.error,
+        ...(fallbackUsed ? {terminalReadAfterReservationMiss: true} : {})};
       delete state.pending;
       delete context.report.memoryControl.pending;
       await context.save();
@@ -158,17 +136,20 @@ async function moveBootstrapFused(context, state, request) {
   }
   sdk = helper.sdk;
   heapBase = helper.heapBase;
+  const allocatorProfile = ALLOCATOR_LAYOUTS.find(profile =>
+    sdk - heapBase === profile.sdkToHeapBase);
   check(Number.isSafeInteger(sdk) && Number.isSafeInteger(heapBase) &&
-    sdk % 0x4000 === 0 && sdk - heapBase === SDK_TO_HEAP_BASE &&
-    heapBase % 0x200000 === 0xd9000,
+    sdk % 0x4000 === 0 && allocatorProfile &&
+    heapBase % 0x200000 === allocatorProfile.heapResidue,
   'Dynamic fused helper derived an invalid FS layout');
   anchor = allocatorHeader(heapBase);
-  allocatorLayout = {sdk, heapBase, relation: SDK_TO_HEAP_BASE,
+  allocatorLayout = {sdk, heapBase, relation: sdk - heapBase,
+    profile: allocatorProfile.name,
     headerHex: anchor.toString('hex')};
   entry.allocatorLayout = allocatorLayout;
   entry.anchorHex = anchor.toString('hex');
   check(helper.status === 1 &&
-    (selection.accepted || deferredVerification) &&
+    selection.accepted &&
     Number.isSafeInteger(helper.array) && Number.isSafeInteger(helper.owner),
     'Fused retained conversion did not reach its final mapping');
   const discovery = {discovered: true, array: helper.array,
@@ -211,20 +192,6 @@ async function moveBootstrapFused(context, state, request) {
   context.report.cacheAddress.readVerified = true;
   context.report.cacheAddress.finalDigest = hash(finalBytes);
 
-  if (deferredVerification) {
-    check(deferredVerification.delta === row.expectedDeferredDelta &&
-      context.report.deferredFieldCopyVerification?.profile ===
-        'cache-retained-bootstrap-transaction',
-    'Fused conversion deferred an unknown field-copy terminal');
-    entry.persistentAllocatorInterference = {
-      ...deferredVerification,
-      semanticVerification: 'exact-final-header',
-    };
-    state.deferredFieldCopyVerification = {
-      operation: state.operations.length,
-      ...entry.persistentAllocatorInterference,
-    };
-  }
   entry.allocatorCapture = await saveCapture(context, state,
     heapBase, allocatorBytes, request.command + '-allocator', false);
   entry.capture = await saveCapture(context, state,

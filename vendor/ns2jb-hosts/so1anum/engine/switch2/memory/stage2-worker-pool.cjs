@@ -164,8 +164,17 @@ async function prepare(s, live, native, affinity, events, code, options) {
     completionResultBanks} = state;
   const frameBases = plans.map((_, index) =>
     base + 0x100000 + index * 0x40000);
+  // Ordinary workers retain their compact slots. The trigger is last and has
+  // otherwise unused space before the worker-state bank, so allow its larger
+  // accounting gate to use a second slot without moving any shared address.
+  const frameLimits = plans.map((_, index) =>
+    index + 1 === plans.length ? 0x80000 : 0x40000);
   const slots = plans.map((_, index) => base + 0x2000 + index * 16);
   const storageBases = plans.map((_, index) => base + 0x500000 + index * 0x40000);
+  frameBases.forEach((frameBase, index) => check(
+    frameBase + frameLimits[index] <=
+      (frameBases[index + 1] ?? storageBases[0]),
+  'Persistent stage-2 worker frame reservations overlap'));
   const resultBytes = plans.map(plan => (plan.length - 1) * 8);
   const resultOffsets = [], totalResultBytes = resultBytes.reduce((total, bytes) => {
     resultOffsets.push(total);
@@ -176,14 +185,21 @@ async function prepare(s, live, native, affinity, events, code, options) {
   check(totalResultBytes > 0 && totalResultBytes <= 0x1000,
     'Persistent stage-2 worker evidence exceeds one generation page');
   const initial = repeatSentinel(totalResultBytes);
-
-  await s.write(sentinelTemplate, initial);
-  await s.write(resultBanks[0], initial);
-  await s.write(resultBanks[1], initial);
   const completionInitial = repeatSentinel(plans.length * 8);
+  const initializationPages = [resultBanks[0], resultBanks[1],
+    sentinelTemplate, completionResultBanks[0], completionResultBanks[1]];
 
-  await s.write(completionResultBanks[0], completionInitial);
-  await s.write(completionResultBanks[1], completionInitial);
+  check(initializationPages.every((address, index) =>
+    address % 0x1000 === 0 && (!index ||
+      address === initializationPages[index - 1] + 0x1000)),
+  'Persistent stage-2 result pages are not one dedicated arena');
+  const initialization = Buffer.alloc(initializationPages.length * 0x1000);
+
+  for (const address of [resultBanks[0], resultBanks[1], sentinelTemplate])
+    initial.copy(initialization, address - initializationPages[0]);
+  for (const address of completionResultBanks)
+    completionInitial.copy(initialization, address - initializationPages[0]);
+  await s.write(initializationPages[0], initialization);
   await s.rpc.store64(stopFlag, 0n);
 
   const specifications = plans.map((plan, index) => {
@@ -194,7 +210,7 @@ async function prepare(s, live, native, affinity, events, code, options) {
       plan, startGates, completionGate: completionGates[index],
       stopFlag, resultBases, completionResultBases});
 
-    return {base: frameBases[index], limit: 0x40000, slot: slots[index],
+    return {base: frameBases[index], limit: frameLimits[index], slot: slots[index],
       options: {program, stateBase: storage, tableBase: storage + 0x1000,
         auditFrame: false, verify: false},
       label: label + '-' + index + '-pool',

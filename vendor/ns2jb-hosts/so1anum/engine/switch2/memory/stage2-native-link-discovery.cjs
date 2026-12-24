@@ -5,14 +5,46 @@ const fs = require('node:fs/promises');
 const path = require('node:path');
 const discoveryProgram =
   require('./stage2-native-link-normalizer-compact-plan.cjs');
-const {knownBackground, classifyBackgroundTransition} =
-  require('./stage2-background-state.cjs');
 const {PROGRESSIVE_SPAN, candidateProof} =
   require('./native-pool-proof.cjs');
 const {lowerWindow} = require('../retained/lower-window.cjs');
 const functions = require('../../shared/sdk-functions.json');
 
 const check = (ok, message) => { if (!ok) throw Error(message); };
+
+async function closeNormalizerDomains(s, closeAddress, stateBytes, built) {
+  const found = [], closed = [], errors = [];
+
+  for (let group = built.domainCount - 1; group >= 0; group--) {
+    const handle = stateBytes.readUInt32LE(
+      built.state.domainHandles + group * 4);
+
+    if (!handle) continue;
+    found.push({group, handle});
+    try {
+      const result = await s.rpc.call3(closeAddress, handle, 0, 0);
+
+      if (result) errors.push({group, handle, result});
+      else closed.push({group, handle});
+    } catch (error) {
+      errors.push({group, handle, exception: error.stack});
+    }
+  }
+
+  return {found, closed, errors};
+}
+
+function classifyNormalizerFailure({checkpoint, restored, cleanup}) {
+  const parentsClosed = cleanup.errors.length === 0 &&
+    cleanup.found.length === cleanup.closed.length;
+
+  if (!parentsClosed) return {kind: 'unsafe-owned-domain-cleanup'};
+  if ([7, 8, 61].includes(checkpoint))
+    return {kind: 'interference', reason: 'normalizer-accounting-check'};
+  if (!restored)
+    return {kind: 'interference', reason: 'post-cleanup-residual'};
+  return {kind: 'ordinary-failure'};
+}
 
 function qualifyObservations(rows, storageSize, addressPlanner) {
   const valid = rows.filter(row => Number.isSafeInteger(row.target) &&
@@ -76,13 +108,12 @@ async function discover(options) {
     normalizationOwnerLimit, normalizationObjectsPerDomain,
     controlSnapshot, rollingSnapshot, priorFailureSnapshot, normalizationOutput,
     settledMemory,
-    addressPlanner, save, hash,
-    borrowedOwners = [], initialBackgroundState,
+    addressPlanner, save, hash, expectedFree,
+    borrowedOwners = [],
   } = options;
   const linkObservations = [];
 
-  const releaseTargets = options.forceNormalizer ? [] :
-    [storage, ...storages, originalRom].filter(Boolean);
+  const releaseTargets = [storage, ...storages, originalRom].filter(Boolean);
 
   const geometry = {
     stateBase: s.base + 0x2200000,
@@ -91,21 +122,7 @@ async function discover(options) {
     packetBase: s.base + 0x2700000,
     packetLimit: s.base + 0x2a00000,
   };
-  async function closeNormalizerDomains(bytes, built) {
-    const errors = [];
-
-    for (let group = built.domainCount - 1; group >= 0; group--) {
-      const handle = bytes.readUInt32LE(built.state.domainHandles + group * 4);
-
-      if (!handle) continue;
-      const closed = await s.rpc.call3(live.sdk + functions.close.offset,
-        handle, 0, 0);
-
-      if (closed) errors.push({group, handle, result: closed});
-    }
-
-    return errors;
-  }
+  const closeAddress = live.sdk + functions.close.offset;
   async function runDiscovery(candidateLimit, attempt, neighbors,
     ownerLimit = normalizationOwnerLimit) {
     const built = discoveryProgram.build({sdk: live.sdk, code, ...geometry,
@@ -114,11 +131,11 @@ async function discover(options) {
       controlSnapshot: options.controlSnapshot,
       rollingSnapshot, priorFailureSnapshot, normalizationOutput,
       cacheReadSize, leakOffset, poison, controlPrefixSha256,
+      expectedFree,
       ownerLimit,
       objectsPerDomain: normalizationObjectsPerDomain,
       candidateLimit,
       releaseTargets: neighbors,
-      memorySettlePolls: options.memorySettlePolls,
       memorySettleIntervalMs: options.memorySettleIntervalMs,
       borrowedOwners});
     const packetUpload = await native.writePackedPages(s,
@@ -132,18 +149,41 @@ async function discover(options) {
     try {
       result = await synchronous.runResidentVM(s, prepared);
       stateBytes = Buffer.from(result.stateHex, 'hex');
+      check(stateBytes.length === built.state.bytes,
+        'Native-link normalizer returned an incomplete state image');
     } catch (error) {
-      stateBytes = await s.readOwned(geometry.stateBase, built.state.bytes);
-      await closeNormalizerDomains(stateBytes, built);
+      let cleanup, cleanupException;
 
+      try {
+        stateBytes = await s.readOwned(geometry.stateBase, built.state.bytes);
+        cleanup = await closeNormalizerDomains(
+          s, closeAddress, stateBytes, built);
+        report.nativeLinkNormalizerCleanup = cleanup;
+      } catch (cleanupError) {
+        cleanupException = cleanupError.stack;
+      }
+
+      // A transport/VM exception does not prove that the resident program
+      // stopped before this state snapshot. Best-effort parent cleanup cannot
+      // make that uncertain execution replay-safe.
+      report.replayUnsafe = {
+        stage: 'native-link-normalizer-exception',
+        reason: 'resident-vm-completion-uncertain',
+        ...(cleanup?.errors.length ? {cleanupErrors: cleanup.errors} : {}),
+        ...(cleanupException ? {cleanupException} : {}),
+      };
+      if (cleanup?.errors.length)
+        error.nativeLinkCleanupErrors = cleanup.errors;
+      await save();
       throw error;
     }
 
     const status = stateBytes.readUInt32LE(built.state.status);
     const phase = stateBytes.readUInt32LE(built.state.phase);
     const graphSucceeded = result.terminal === 'success' && status === 1;
-    const cleanupErrors = graphSucceeded ? [] :
-      await closeNormalizerDomains(stateBytes, built);
+    const cleanup = graphSucceeded ? {found: [], closed: [], errors: []} :
+      await closeNormalizerDomains(s, closeAddress, stateBytes, built);
+    const cleanupErrors = cleanup.errors;
     const observationCount = Number(stateBytes.readBigUInt64LE(
       built.state.observationCount));
     const neighborObservationCount = Number(stateBytes.readBigUInt64LE(
@@ -151,14 +191,23 @@ async function discover(options) {
     const observationCursor = Number(stateBytes.readBigUInt64LE(
       built.state.observationCursor));
 
-    check(Number.isSafeInteger(observationCount) && observationCount >= 0 &&
-      observationCount <= built.observationCapacity &&
+    const observationTableValid = Number.isSafeInteger(observationCount) &&
+      observationCount >= 0 && observationCount <= built.observationCapacity &&
       Number.isSafeInteger(neighborObservationCount) &&
       neighborObservationCount >= 0 &&
       neighborObservationCount <= observationCount &&
       observationCursor === geometry.stateBase + built.state.observations +
-        observationCount * built.observationBytes,
-    'Native-link normalizer observation table is invalid');
+        observationCount * built.observationBytes;
+
+    if (!observationTableValid) {
+      report.replayUnsafe = {
+        stage: 'native-link-normalizer',
+        reason: 'returned-state-invalid',
+        cleanupErrors,
+      };
+      await save();
+      throw Error('Native-link normalizer observation table is invalid');
+    }
     const observations = [];
 
     for (let index = 0; index < observationCount; index++) {
@@ -188,28 +237,43 @@ async function discover(options) {
       built.state.fullNormalizerUsed));
     const baselineFree = Number(stateBytes.readBigUInt64LE(
       built.state.expectedFree));
+    const allocatorAccounting = {
+      expectedFree: baselineFree,
+      operationLowWater: Number(stateBytes.readBigUInt64LE(
+        built.state.memoryLowWater)),
+      current: Number(stateBytes.readBigUInt64LE(
+        built.state.memoryCurrent)),
+      quiet: Number(stateBytes.readBigUInt64LE(
+        built.state.memoryQuiet)),
+    };
+    const recordedDomainHandles = Array.from(
+      {length: built.domainCount}, (_, index) =>
+        stateBytes.readUInt32LE(built.state.domainHandles + index * 4))
+      .filter(Boolean);
     const failureState = graphSucceeded ? undefined : {
       phase,
-      expectedFree: baselineFree,
-      memoryPrevious: Number(stateBytes.readBigUInt64LE(
-        built.state.memoryPrevious)),
-      memoryCurrent: Number(stateBytes.readBigUInt64LE(
-        built.state.memoryCurrent)),
-      memoryRemaining: Number(stateBytes.readBigUInt64LE(
-        built.state.memoryRemaining)),
-      liveDomainHandles: Array.from({length: built.domainCount}, (_, index) =>
-        stateBytes.readUInt32LE(built.state.domainHandles + index * 4))
-        .filter(Boolean),
+      ...allocatorAccounting,
+      // This state snapshot precedes host cleanup. These are recorded handles,
+      // not a claim that successful close calls left the handles live.
+      recordedDomainHandles,
     };
 
-    check(Number.isSafeInteger(baselineFree) && baselineFree >= 0,
-      'Native-link baseline accounting is invalid');
+    if (!Number.isSafeInteger(baselineFree) || baselineFree < 0) {
+      report.replayUnsafe = {
+        stage: 'native-link-normalizer',
+        reason: 'returned-state-invalid',
+        cleanupErrors,
+      };
+      await save();
+      throw Error('Native-link baseline accounting is invalid');
+    }
     const summary = {
       attempt, route: fullNormalizerUsed ?
         built.ownedCount ? 'arena-normalization' :
           'borrowed-owner-normalization' : 'existing-neighbors',
       ownerLimit,
       candidateLimit, pairFound, candidateLimitReached, baselineFree,
+      allocatorAccounting,
       execution: {terminal: result.terminal, status,
         result: result.result.toString(),
         ...(graphSucceeded ? {} : {failureCheckpoint: phase})},
@@ -219,7 +283,7 @@ async function discover(options) {
       scans: built.scans, borrowedOwners: built.borrowedCount,
       freshOwners: built.ownedCount,
       observationCount, neighborObservationCount,
-      cleanupErrors,
+      cleanupErrors, cleanup,
     };
 
     return {built, graphSucceeded, cleanupErrors, observations, summary};
@@ -256,6 +320,17 @@ async function discover(options) {
     if (selected) report.nativeLinkSelection = selected;
     await save();
     if (!attempt.graphSucceeded) {
+      if (attempt.cleanupErrors.length) {
+        report.replayUnsafe = {
+          stage: 'native-link-normalizer',
+          reason: 'owned-domain-cleanup-failed',
+          checkpoint: attempt.summary.execution.failureCheckpoint,
+          cleanupErrors: attempt.cleanupErrors,
+        };
+        await save();
+        throw Error(
+          'Failed native-link normalizer did not close every owned domain');
+      }
       const afterFailure = await settledMemory();
       const expectedFree = attempt.summary.baselineFree;
       const restored = afterFailure.stable && afterFailure.free === expectedFree &&
@@ -266,57 +341,40 @@ async function discover(options) {
       report.nativeLinkNormalization.attempts.at(-1).afterFailure = afterFailure;
       const interferenceCheckpoint =
         attempt.summary.execution.failureCheckpoint;
-      const settledInterference = !restored &&
-        [8, 61].includes(interferenceCheckpoint) &&
-        !attempt.cleanupErrors.length &&
-        attempt.summary.failureState?.liveDomainHandles.length === 0 &&
-        afterFailure.stable;
+      const classification = classifyNormalizerFailure({
+        checkpoint: interferenceCheckpoint,
+        restored,
+        cleanup: attempt.summary.cleanup,
+      });
 
-      if (settledInterference) {
+      if (classification.kind === 'interference') {
         const delta = afterFailure.free - expectedFree;
-        const transition = knownBackground(initialBackgroundState) ?
-          classifyBackgroundTransition(initialBackgroundState, delta) : null;
-        const observedBackgroundState = transition?.backgroundDelta ?? null;
-        const knownBcatTransition =
-          transition?.knownBackgroundTransition === true;
         const evidence = {
           stage: 'native-link-normalizer',
           checkpoint: interferenceCheckpoint,
           expectedFree,
           observedFree: afterFailure.free,
           delta,
-          stable: true,
+          stable: afterFailure.stable,
           ownedDomainsClosed: true,
-          knownBcatTransition,
-          initialBackgroundState,
-          observedBackgroundState,
-          action: knownBcatTransition ? 'cleanup-and-restart-stage2' :
-              'clean-reboot-required-after-post-placement-interference',
+          reason: classification.reason,
+          interval: attempt.summary.failureState,
+          noFurtherCopy: true,
+          action: 'cleanup-and-restart-stage2',
         };
 
         report.allocatorInterference = evidence;
         await save();
-        if (knownBcatTransition) {
-          const error = Error(
-            'Known FS allocator activity interrupted native-link discovery');
+        const error = Error(
+          'FS allocator activity interrupted native-link discovery');
 
-          error.stage2AllocatorInterference = evidence;
-          throw error;
-        }
-
-        // Aggregate restoration cannot reconstruct the dependency free-list
-        // order after a post-placement transition. Do not let the generic
-        // same-boot retry rebuild from that unknown topology.
-        report.placementUncertain = true;
-        await save();
-
-        throw Error(
-          'FS allocator activity overlapped native-link discovery');
+        error.stage2AllocatorInterference = evidence;
+        throw error;
       }
-      if (!restored) {
+      if (classification.kind === 'unsafe-owned-domain-cleanup') {
         report.replayUnsafe = {
           stage: 'native-link-normalizer',
-          reason: 'allocator-geometry-not-restored',
+          reason: 'owned-domain-cleanup-failed',
           checkpoint: attempt.summary.execution.failureCheckpoint,
           expectedFree,
           observedFree: afterFailure.free,
@@ -326,7 +384,7 @@ async function discover(options) {
         await save();
 
         throw Error(
-          'Failed native-link normalizer did not restore general-heap geometry');
+          'Failed native-link normalizer did not close every owned domain');
       }
       else
         throw Error('On-console native-link normalization failed');
@@ -361,4 +419,5 @@ async function discover(options) {
   return {candidates: selected ? [selected] : []};
 }
 
-module.exports = {discover, qualifyObservations};
+module.exports = {discover, qualifyObservations, closeNormalizerDomains,
+  classifyNormalizerFailure};

@@ -3,6 +3,8 @@ const path = require('node:path');
 const rpc = require('../shared/rpc.cjs');
 const {a} = rpc;
 const {connect} = require('./tools/fs-memory.cjs');
+const {canRetireAfterFailure, retirementProved} =
+  require('./retained/replay-state.cjs');
 const runtime = require('./ro/runtime.cjs');
 const {read, save, local, hash} = runtime;
 const check = (ok, message) => {if (!ok) throw Error(message);};
@@ -24,13 +26,11 @@ async function main(args = process.argv.slice(2)) {
     'The RO frontend handoff does not run the firmware dump');
   const payloadFile = externalPayload ||
     path.join(__dirname, 'ro/payload/main');
-  const payloadTarget = externalPayload ?
-    {programId: '0400000000000037', mainFile: payloadFile} : null;
   const stage2AttemptLimit = 10;
   const file = path.join(__dirname, 'pipeline.json');
   const record = {session: a.session, started: new Date().toISOString(), stages: [],
     loaderGate: 'fast-console',
-    ...(payloadTarget ? {externalPayload: payloadFile} : {}),
+    ...(externalPayload ? {externalPayload: payloadFile} : {}),
     ...(frontendImage ? {roFrontend: true} : {}),
     stage2: {attemptLimit: stage2AttemptLimit, attempts: [],
       exhausted: false}};
@@ -86,10 +86,7 @@ async function main(args = process.argv.slice(2)) {
   async function proveRetainedReplay(error, attempt, candidate) {
     const before = candidate.reportState;
 
-    if (before.nativeRo || before.retainedMemory?.promoted ||
-        before.placementUncertain || before.replayUnsafe ||
-        before.retainedMemory?.pending || before.memoryControl?.pending)
-      return null;
+    if (!canRetireAfterFailure(before)) return null;
     let retirementError;
 
     try {await candidate.retire();}
@@ -98,7 +95,8 @@ async function main(args = process.argv.slice(2)) {
 
     if (!final.cleanedUp || final.cleanupError || final.placementUncertain ||
         final.replayUnsafe || final.retainedMemory?.pending ||
-        final.memoryControl?.pending || final.retained?.threads?.length)
+        final.memoryControl?.pending || final.retained?.threads?.length ||
+        !retirementProved(final))
       return null;
     const liveness = await stage(
       `Stage 2 attempt ${attempt} retained replay liveness`, () =>
@@ -258,8 +256,25 @@ async function main(args = process.argv.slice(2)) {
       await preparationMemory.request({command: 'root-native-file-capture',
         handle: code.handle, name: 'main.npdm'});
       await mark('policyCaptureMs');
-      const result = await preparationMemory.request({command: 'root-native-donor-prepare',
-        ...(payloadTarget ? {target: payloadTarget} : {})});
+      const policyFile = path.join(__dirname, 'ro',
+        a.session + '-code-0400000000000037', 'main.npdm');
+      const packageFile = path.join(__dirname, 'ro',
+        a.session + '-ro-exefs.nsp');
+      const built = await require('./ro/package-build.cjs').build(
+        payloadFile, policyFile, packageFile);
+      const root = acquisition.reportState.ownedRoot?.clones?.[0];
+      check(Number.isInteger(root), 'Owned FS root for the RO package is missing');
+      const staged = await preparationMemory.request({
+        command: 'root-native-package-stage', root, kind: 'ro',
+        source: packageFile});
+      const opened = await preparationMemory.request({
+        command: 'root-native-package-open', root, kind: 'ro',
+        selectDonor: true});
+      check(!opened.result && opened.entries?.length === 2,
+        'RO package did not expose its ExeFS files');
+      const result = {...opened, ready: true,
+        files: opened.entries.map(item => ({...item, verified: true})),
+        package: {file: built.file, size: built.size, staged}};
       check(result.ready && result.files.every(item => item.verified), 'The payload files did not verify');
       await mark('donorReadyMs');
       result.pipelineTiming = policyTiming;
@@ -291,8 +306,8 @@ async function main(args = process.argv.slice(2)) {
 
       await save(runtime.executionFile, executionRecord);
       preparationMemory.artifacts.execution = executionRecord;
-      const donorCleanup = await stage('4/4 Removing temporary launch files', async () => {
-        const result = await preparationMemory.request({command: 'root-native-donor-cleanup'});
+      const donorCleanup = await stage('4/4 Removing RO package', async () => {
+        const result = await preparationMemory.request({command: 'root-native-package-release'});
         check(result.cleanedUp, 'Donor files did not clean up');
         return result;
       });
@@ -318,8 +333,8 @@ async function main(args = process.argv.slice(2)) {
     await save(runtime.executionFile, executionRecord);
     preparationMemory.artifacts.execution = executionRecord;
     if (!dumpFirmware) {
-      const donorCleanup = await stage('4/4 Removing temporary launch files', async () => {
-        const result = await preparationMemory.request({command: 'root-native-donor-cleanup'});
+      const donorCleanup = await stage('4/4 Removing RO package', async () => {
+        const result = await preparationMemory.request({command: 'root-native-package-release'});
         check(result.cleanedUp, 'Donor files did not clean up');
         return result;
       });
@@ -347,8 +362,8 @@ async function main(args = process.argv.slice(2)) {
     record.firmwareDump = await stage('Enumerate and capture installed system code',
       () => require('./firmware-dump.cjs').main(execution,
         preparationMemory, executionRecord));
-    const donorCleanup = await stage('Remove RO donor files', async () => {
-      const result = await preparationMemory.request({command: 'root-native-donor-cleanup'});
+    const donorCleanup = await stage('Remove RO package', async () => {
+      const result = await preparationMemory.request({command: 'root-native-package-release'});
       check(result.cleanedUp, 'Donor files did not clean up');
       return result;
     });
@@ -365,12 +380,12 @@ async function main(args = process.argv.slice(2)) {
     if (acquisition) {
       try {
         const latest = acquisition.reportState;
-        // Before promotion, the acquisition still owns its original restoration
-        // path. Later failures may have native state that needs a console reboot.
-        if (!latest.nativeRo && !latest.retainedMemory?.promoted &&
-            !latest.placementUncertain && !latest.replayUnsafe &&
-            !latest.retainedMemory?.pending && !latest.memoryControl?.pending) {
+        // Before native setup, the original path or a verified promoted endpoint
+        // can still retire and prove complete restoration.
+        if (canRetireAfterFailure(latest)) {
           record.failureCleanup = await acquisition.retire();
+          check(retirementProved(acquisition.reportState),
+            'Retained memory did not prove retirement during failure cleanup');
           const liveness = await stage('Failure cleanup FS liveness', () =>
             require('./app/qualify-fs-liveness.cjs').main(mounts));
           check(liveness.verified && liveness.cleanedUp,

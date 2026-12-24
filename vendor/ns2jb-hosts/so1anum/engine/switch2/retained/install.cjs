@@ -3,7 +3,7 @@ const fs = require('node:fs/promises');
 const path = require('node:path');
 const {performance} = require('node:perf_hooks');
 const memory = require('../tools/endpoint.cjs');
-const {SDK_TO_HEAP_BASE, classSpanStarts} = require('./cache-discovery.cjs');
+const {classSpanStarts} = require('./cache-discovery.cjs');
 const {captureBytes: inMemoryCaptureBytes} =
   require('../memory/capture-bytes.cjs');
 const check = (ok, message) => { if (!ok) throw Error(message); };
@@ -93,10 +93,7 @@ async function main(supervisorFile, options = {}) {
     check(report.cacheAddress?.install?.deferred === true,
       'Retained installation requires the deferred fused Stage-2 handoff');
     const result = await send({command: 'retained-bootstrap-fused',
-      dynamicBootstrap: true, captureLength: ALLOCATOR_INDEX_BYTES,
-      ...(Number.isSafeInteger(options.diagnosticBackgroundDelta) ? {
-        diagnosticBackgroundDelta: options.diagnosticBackgroundDelta,
-      } : {})});
+      dynamicBootstrap: true, captureLength: ALLOCATOR_INDEX_BYTES});
     const {sdk, heapBase} = result.allocatorLayout;
 
     evidence.poolHypothesis = {strategy: 'console-fused-node-search'};
@@ -113,7 +110,7 @@ async function main(supervisorFile, options = {}) {
     check(result.verified, 'Guarded metadata selection did not take effect');
     mark('bootstrap-to-allocator');
     evidence.verified = true;
-    evidence.allocatorLayout = {sdk, heapBase, relation: SDK_TO_HEAP_BASE};
+    evidence.allocatorLayout = result.allocatorLayout;
     evidence.allocatorIndex = {...result.allocatorCapture,
       purpose: 'allocator-index'};
     mark('allocator-index');

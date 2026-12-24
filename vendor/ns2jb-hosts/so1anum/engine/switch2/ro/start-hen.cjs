@@ -1,13 +1,39 @@
 const {runPath} = require('../../shared/paths.cjs');
 // Start clean kaiHEN through the mapped native bootstrap.
 const fs = require('node:fs');
-const path = require('node:path');
 const frontend = require('./nro.cjs');
 const thread = require('./sdk-thread.cjs');
 const {check, live} = require('../app/session.cjs');
 const {connect} = require('../tools/fs-memory.cjs');
 const {exportHandle} = require('./export-handle.cjs');
 const {code: sdkThread} = require('../app/worker.cjs');
+
+const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+
+async function waitForAcquisitionCleanup(reportFile, timeoutMs = 5 * 60 * 1000) {
+  const deadline = Date.now() + timeoutMs;
+  let modified = -1;
+  for (;;) {
+    const next = fs.statSync(reportFile).mtimeMs;
+    if (next !== modified) {
+      modified = next;
+      const report = JSON.parse(fs.readFileSync(reportFile));
+      if (report.cleanedUp && !report.cleanupError) return report;
+      if (report.finished || report.cleanupError)
+        throw Error(`FS handoff cleanup failed; inspect ${reportFile}`);
+    }
+    check(Date.now() < deadline, `FS handoff cleanup timed out; inspect ${reportFile}`);
+    await sleep(50);
+  }
+}
+
+function handoffRecorded(reportFile, handles) {
+  try {
+    const recorded = JSON.parse(fs.readFileSync(reportFile)).handoff?.handles;
+    return Array.isArray(recorded) && recorded.length === handles.length &&
+      recorded.every((handle, index) => handle === handles[index]);
+  } catch {return false;}
+}
 
 function makeBootstrapImage(text) {
   check(text.length <= 0xff80, 'Native bootstrap exceeds text segment');
@@ -84,37 +110,74 @@ async function main(bootstrapPath, sdcardFiles = [], deletedFiles = []) {
   args.writeUInt32LE(fsProcess.handle, 396);
   args.writeUInt32LE(state.notifiers[0], 400);
   args.writeUInt32LE(root.copy.handle, 404);
-  let joined = false;
-  try {
-    // Every SD-card file of the release, each to its own path on the card.
-    // HEN's bootstrap reads /kaihen/bin/hen/main here; the rest, including
-    // the menu and the shared libraries, are in place before any launch.
-    // Files of an older release that this one replaced go first.
-    const removedFiles = [];
-    for (const target of deletedFiles) {
-      const removed = await memory.request({command: 'root-native-file-delete',
-        root: fsRoot, target});
-      if (removed.removed) console.log(`Deleted ${target}`);
-      removedFiles.push(removed);
+  const handoffHandles = [
+    report.retained.candidateHandle,
+    ...state.apiWorkers.map(worker => worker.handle),
+    exported.handle, event.read, event.write,
+    shell.handle, monitor.handle, shell.sm, fsRoot, fsProcess.handle,
+    state.notifiers[0], root.copy.handle,
+  ];
+  check(new Set(handoffHandles).size === handoffHandles.length,
+    'HEN handoff handle set contains aliases');
+  // Every SD-card file of the release, each to its own path on the card.
+  // HEN's bootstrap reads /kaihen/bin/hen/main here; the rest, including
+  // the menu and the shared libraries, are in place before any launch.
+  // Files of an older release that this one replaced go first.
+  const removedFiles = [];
+  for (const target of deletedFiles) {
+    const removed = await memory.request({command: 'root-native-file-delete',
+      root: fsRoot, target});
+    if (removed.removed) console.log(`Deleted ${target}`);
+    removedFiles.push(removed);
+  }
+  const stagedFiles = [];
+  console.log('Checking SD-card files');
+  const matchingFiles = await memory.request({command: 'root-native-files-match',
+    root: fsRoot, files: sdcardFiles});
+  for (const [index, file] of sdcardFiles.entries()) {
+    if (matchingFiles[index]) {
+      console.log(`Unchanged ${file.target}`);
+      stagedFiles.push({path: `@Sdcard:${file.target}`, unchanged: true});
+      continue;
     }
-    const stagedFiles = [];
-    for (const file of sdcardFiles) {
-      console.log(`Staging ${file.target}`);
-      stagedFiles.push(await memory.request({command: 'root-native-file-stage',
-        root: fsRoot, target: file.target, source: file.source}));
-    }
-    console.log('Starting native bootstrap');
-    const image = makeBootstrapImage(text);
-    const launched = await frontend.main({
-      label: 'hen-startup',
-      filename: 'hen-startup.json',
-      image,
-      async execute(session, entry, record, save) {
-        args.writeUInt32LE(record.handle, 292);
-        record.removedFiles = removedFiles;
-        record.stagedFiles = stagedFiles;
-        record.package = '@Sdcard:/kaihen/bin/hen/exefs.nsp';
-        const result = await thread.execute(session, entry, record, save, {
+    console.log(`Staging ${file.target}`);
+    stagedFiles.push(await memory.request({command: 'root-native-file-stage',
+      root: fsRoot, target: file.target, source: file.source}));
+  }
+  console.log('Starting native bootstrap');
+  const image = makeBootstrapImage(text);
+  const launched = await frontend.main({
+    label: 'hen-startup',
+    filename: 'hen-startup.json',
+    image,
+    async execute(session, entry, record, save) {
+      args.writeUInt32LE(record.handle, 292);
+      record.removedFiles = removedFiles;
+      record.stagedFiles = stagedFiles;
+      record.package = '@Sdcard:/kaihen/bin/hen/exefs.nsp';
+      record.handoff = {started: new Date().toISOString(), handles: handoffHandles};
+      await save();
+      let handoffTransferred = false;
+      let result, executionError, closeError;
+      try {
+        try {
+          const retired = await memory.request({command: 'retire-handoff',
+            handles: handoffHandles});
+          check(retired.retired && retired.handles?.length === handoffHandles.length &&
+            retired.handles.every((handle, index) => handle === handoffHandles[index]),
+            'FS handoff retirement did not adopt the requested handles');
+          handoffTransferred = true;
+        } catch (error) {
+          handoffTransferred = handoffRecorded(memory.reportFile, handoffHandles);
+          if (!handoffTransferred) throw error;
+          record.handoff.retirementResponseError = error.stack;
+        }
+        record.handoff.ownershipTransferred = new Date().toISOString();
+        const cleaned = await waitForAcquisitionCleanup(memory.reportFile);
+        record.handoff.cleanedUp = cleaned.cleanedUp === true;
+        record.handoff.cleanupFinished = cleaned.finished;
+        await save();
+        result = await thread.execute(session, entry, record, save, {
           waitMs: 60000,
           async prepare(session, address) {
             record.argumentsAddress = address;
@@ -122,7 +185,6 @@ async function main(bootstrapPath, sdcardFiles = [], deletedFiles = []) {
             await session.write(address, args);
           },
           async verify(session, address, record) {
-            joined = true;
             const out = await session.readOwned(address + 408, 24);
             record.operation = out.readUInt32LE(0);
             record.result = out.readUInt32LE(4);
@@ -137,22 +199,38 @@ async function main(bootstrapPath, sdcardFiles = [], deletedFiles = []) {
             await save();
             check(!record.result &&
               (!record.gateRestoreResult || record.gateRestorePending) &&
-              !record.channelRestoreResult &&
-              record.operation === 10,
+              !record.channelRestoreResult && record.operation === 10,
               `Startup operation ${record.operation} failed: 0x${record.result.toString(16)}`);
-
           },
         });
-        return result;
-      },
-    });
-    const record = JSON.parse(fs.readFileSync(launched.file));
-    return {pid: record.pid, file: launched.file};
-  } finally {
-    if (joined) {
-      await memory.request({command: 'root-native-close-handle', handle: exported.handle});
-      await memory.request({command: 'root-native-close-handle', handle: fsProcess.handle});
-    }
-  }
+      } catch (error) {
+        executionError = error;
+        record.handoff.error = error.stack;
+        await save();
+      }
+      // Once no bootstrap thread can still touch the borrowed inputs, close
+      // the originals retained across acquisition cleanup. HEN has already
+      // adopted the copies it needs through the stock bootstrap protocol.
+      if (handoffTransferred && (!record.thread || record.joined)) {
+        try {
+          await session.closeMany(handoffHandles);
+          record.handoff.inputsClosed = new Date().toISOString();
+          await save();
+        } catch (error) {
+          closeError = error;
+          record.handoff.closeError = error.stack;
+          await save();
+        }
+      } else if (handoffTransferred) {
+        record.handoff.closeDeferred = 'native bootstrap thread did not join';
+        await save();
+      }
+      if (executionError) throw executionError;
+      if (closeError) throw closeError;
+      return result;
+    },
+  });
+  const record = JSON.parse(fs.readFileSync(launched.file));
+  return {pid: record.pid, file: launched.file};
 }
 module.exports = {main};

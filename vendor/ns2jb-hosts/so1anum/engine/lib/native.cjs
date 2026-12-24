@@ -223,11 +223,19 @@ class NativeClient {
         maxCalls: LEGACY_MAX_CALLS};
       this.legacyBatch = executor;
       this.maxCalls = LEGACY_MAX_CALLS;
-      const values = Array.from({length: LEGACY_MAX_CALLS}, (_, index) => index + 1);
-      const test = await this.exchange(values.map(value =>
-        ({offset: threadCode.identity64.offset, args: [value, 0, 0, 0]})),
-      crypto.randomBytes(this.maxInputBytes));
-      if (!test.results.every((value, index) => value === BigInt(values[index])))
+      const outputProbe = crypto.randomBytes(64);
+      const values = Array.from({length: LEGACY_MAX_CALLS - 1},
+        (_, index) => index + 1);
+      const test = await this.exchange([
+        {offset: 0x586fb0,
+          args: [this.output, this.input, outputProbe.length, 0]},
+        ...values.map(value =>
+          ({offset: threadCode.identity64.offset, args: [value, 0, 0, 0]})),
+      ], outputProbe, outputProbe.length);
+      if (test.results[0] !== BigInt(this.output) ||
+          !test.results.slice(1).every((value, index) =>
+            value === BigInt(values[index])) ||
+          !test.output.equals(outputProbe))
         throw Error('Legacy batch executor returned incorrect results');
       return executor.summary;
     } catch (error) {

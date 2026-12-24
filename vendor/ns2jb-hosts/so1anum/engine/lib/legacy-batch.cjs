@@ -32,7 +32,7 @@ function buildLegacyBatchExecutor(addresses) {
   const callerOutputBase = resultsBase + MAX_CALLS * 8;
   const allocationBytes = 0x80000;
   const output = scratch + 0x4040;
-  const callerOutput = scratch + 0x4300;
+  const callerOutput = output;
   const state = Buffer.alloc(STATE.bytes);
   u64(state, STATE.current, rowsBase);
   u64(state, STATE.doneMagic, DONE_MAGIC);

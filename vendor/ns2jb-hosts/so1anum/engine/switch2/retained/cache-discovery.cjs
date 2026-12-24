@@ -1,7 +1,13 @@
 const {PAGE_SIZE, TOTAL_PAGES, PAGE_TO_SPAN_OFFSET, PAGE_CLASS_OFFSET,
   allocatorHeader} = require('../memory/standard-allocator-state.cjs');
-const SDK_TO_HEAP_BASE = 0x713000;
-
+const ALLOCATOR_LAYOUTS = Object.freeze([
+  Object.freeze({name: 'variant-b', linkResidue: 0xee978,
+    sdkFromLink: 0x2978, sdkToHeapBase: 0x713000,
+    heapResidue: 0xd9000}),
+  Object.freeze({name: 'variant-a', linkResidue: 0xd8978,
+    sdkFromLink: 0x978, sdkToHeapBase: 0x711000,
+    heapResidue: 0xc7000}),
+]);
 function check(ok, message) { if (!ok) throw Error(message); }
 
 function classSpanStarts(indexBytes, heapBase, pageClass) {
@@ -24,4 +30,4 @@ function classSpanStarts(indexBytes, heapBase, pageClass) {
   return [...spans.values()].sort((left, right) => left - right);
 }
 
-module.exports = {SDK_TO_HEAP_BASE, classSpanStarts};
+module.exports = {ALLOCATOR_LAYOUTS, classSpanStarts};

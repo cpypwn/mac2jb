@@ -12,7 +12,6 @@ const {buildVMProgram, ROW_BYTES: VM_ROW_BYTES,
   require('../../shared/vm-program.cjs');
 const {buildVMFrame} = require('../../shared/vm-frame.cjs');
 const {auditVMArena} = require('../../shared/vm-arena.cjs');
-const transport = require('../../shared/rpc.cjs');
 const functions = require('../../shared/sdk-functions.json');
 
 function ownedRange(s, address, bytes, label) {
@@ -195,6 +194,29 @@ async function prepare(s, base, limit, slot, calls, label) {
   return recordLinearPrepared(s, item);
 }
 
+async function prepareLinearAll(s, specifications) {
+  const started = performance.now();
+  const items = specifications.map(specification => compileLinear(s,
+    specification.base, specification.limit, specification.slot,
+    specification.calls, specification.label));
+  const upload = await writePackedRanges(s, items.map(item => ({
+    address: item.prepared.base, bytes: item.frame,
+  })));
+  const uploadedMs = performance.now() - started;
+  const hashes = await nativeHashMany(s, items.map(item => ({
+    buffer: item.prepared.base, count: item.frame.length,
+  })));
+  const verifiedMs = performance.now() - started;
+
+  items.forEach((item, index) => {
+    check(hashes[index] === item.prepared.frameSha256,
+      'Full worker frame hash differs');
+    Object.assign(item.preparationTiming,
+      {uploadedMs, verifiedMs, bulkUpload: upload});
+  });
+  return Promise.all(items.map(item => recordLinearPrepared(s, item)));
+}
+
 async function start(s, base, limit, slot, calls, label, options) {
   const started = performance.now();
   const prepared = await prepare(s, base, limit, slot, calls, label);
@@ -373,8 +395,20 @@ async function launchPreparedAll(s, prepared) {
       Number.isSafeInteger(entry) && entry % 8 === 0 &&
       entry >= worker.base && entry + 0xb0 <= worker.base + worker.bytes;
   }), 'Bulk launch requires prepared workers with in-frame entry contexts');
-  await Promise.all(prepared.map(worker =>
-    s.write(worker.slot, Buffer.alloc(16))));
+  const slotAddresses = prepared.map(worker => worker.slot)
+    .sort((left, right) => left - right);
+  const slotRanges = [];
+
+  for (const slot of slotAddresses) {
+    const previous = slotRanges.at(-1);
+
+    check(!previous || slot >= previous.end,
+      'Bulk worker output slots overlap');
+    if (previous && slot === previous.end) previous.end += 16;
+    else slotRanges.push({start: slot, end: slot + 16});
+  }
+  await Promise.all(slotRanges.map(range =>
+    s.write(range.start, Buffer.alloc(range.end - range.start))));
   const pending = prepared.map(worker => worker.label + ':creating');
   for (const label of pending) s.threads.add(label);
   const createCalls = prepared.map(worker => ({
@@ -384,9 +418,9 @@ async function launchPreparedAll(s, prepared) {
   }));
   const captureCalls = prepared.flatMap((worker, index) => [
     {fn: live.sdk + code.memcpy.offset,
-      args: [transport.output + index * 24, worker.slot, 16, 0]},
+      args: [s.rpc.outputAddress + index * 24, worker.slot, 16, 0]},
     {fn: live.sdk + code.memcpy.offset,
-      args: [transport.output + index * 24 + 16, worker.base +
+      args: [s.rpc.outputAddress + index * 24 + 16, worker.base +
         (worker.startResultOffset ?? worker.resultOffset), 8, 0]},
   ]);
   const launched = await s.rpc.batchOutput(
@@ -659,7 +693,7 @@ async function joinVMAll(s, workers, timeoutMs = 15000) {
   return results;
 }
 
-module.exports = {start,
+module.exports = {start, prepareLinearAll, launch,
   prepareVM, prepareVMAll, startVM, launchVM,
   writeSparse, writePackedPages, writePackedRanges, verifyVMAll, launchVMAll,
   join, joinFinished, inspectVM,

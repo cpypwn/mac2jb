@@ -38,8 +38,12 @@ async function verify(s) {
 async function available(s) {
   await verify(s);
   if (!s.affinityMasks) {
-    const processMask = await s.rpc.call3(live.sdk + reference[availableName].offset, 0, 0, 0);
-    const sdkMask = await s.rpc.call3(live.sdk + compat.import.offset, 0, 0, 0);
+    const [process, sdk] = await s.rpc.batch([
+      {fn: live.sdk + reference[availableName].offset, args: [0, 0, 0, 0]},
+      {fn: live.sdk + compat.import.offset, args: [0, 0, 0, 0]},
+    ]);
+    const processMask = process.result, sdkMask = sdk.result;
+
     check([processMask, sdkMask].every(mask => Number.isSafeInteger(mask) && mask > 0 && mask < 2 ** 32) &&
       (BigInt(sdkMask) & BigInt(processMask)) === BigInt(sdkMask), 'Unexpected available CPU masks');
     s.affinityMasks = {processMask: String(processMask), sdkMask: String(sdkMask)};

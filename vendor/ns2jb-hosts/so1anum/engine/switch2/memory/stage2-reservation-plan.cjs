@@ -12,29 +12,24 @@ const slots = (start, names) => Object.fromEntries(
 const STATE = Object.freeze({
   ...slots(0, 'owner seed rootObject outerObject beforeFree heldFree'),
   allocationCheck: 0x38, transport: 0x40,
-  ...slots(0x88, 'devicePointer deviceRemaining extendedCommit waveBefore waveHeld reservedMargin completionPollLimit fileHandle dirtyTransport fileOpenTransport fileCloseResult startGeneration acceptedRemaining fieldsRemaining copiesPerField payloadPointer descriptorPointer waveRemaining phaseRemaining phaseTransport'),
+  ...slots(0x88, 'devicePointer deviceRemaining waveBefore waveHeld reservedMargin completionPollLimit fileHandle dirtyTransport fileOpenTransport fileCloseResult startGeneration acceptedRemaining fieldsRemaining payloadPointer descriptorPointer waveRemaining phaseRemaining phaseTransport'),
   phaseCandidateHandle: 0x150, finalizeMode: 0x160,
-  keepReservationPage: 0x168,
   completionPollsMinimum: 0x170,
-  releaseSettleDelayNs: 0x178,
   ...slots(0x1d0, 'selectionReadable completionPollsRemaining outcomePointer invalidReason observedFree settlePollsUsed seriesTerminal'),
   ...slots(0x210, 'baselinePrevious baselineSamples reservationAccountingPollsRemaining completionIndex completionResultSource expectedBeforeFree completionResults'),
   ...slots(0x4c0, 'syncSource syncDestination'),
-  reservationRebuildMatched: 0x4d0,
-  deferredRestorationExpectedFree: 0x4d8,
-  deferredRestorationHeldFree: 0x4e0,
-  deferredRestorationObserved: 0x4e8,
+  ...slots(0x4d0, 'reservationRebuildMatched terminalReadAfterReservationMissAllowed terminalReadAfterReservationMissUsed postWaveSettlePollsRemaining'),
   beforeIntervalLowWater: 0x730,
   heldIntervalLowWater: 0x738,
+  expectedHeldIntervalLowWater: 0x740,
 });
 const TRANSPORT = Object.freeze(slots(0,
   'closeOwner convert copyObject before0 before1 deviceLast held0 held1 wrap'));
 // Keep the qualified state layout; the final words capture the low-water
 // samples that prove no allocator activity crossed reservation construction.
-const STATE_BYTES = 0x740;
+const STATE_BYTES = 0x748;
 const NORMAL_RESULT = 24;
 const NORMAL_DATA = 32;
-const MOVED_HANDLE = 12;
 const DOMAIN_RESULT = 40;
 const DOMAIN_OBJECT = 48;
 const MEMORY_FREE = NORMAL_DATA + 5 * 8;
@@ -75,16 +70,6 @@ const OBJECT_COUNT = PAGE_OBJECTS;
 const RESERVATION_BYTES = OBJECT_COUNT * 0x20;
 const FINAL_OBJECT_INDEX = PAGE_OBJECTS - 1;
 
-// Allocation 256 remains live while every temporary around it retires. It is
-// in the first or second new class-2 span for every prior-hole phase in
-// 0..255. At most one complete temporary page is returned below it, which is
-// too small for the three-page target. Its 127 freed neighbors become the
-// list head and receive the remaining permanent children, so the resulting
-// group owns the complete retained page.
-const RELEASE_ORDER = Object.freeze([
-  ...Array.from({length: FINAL_OBJECT_INDEX}, (_, index) => index),
-  FINAL_OBJECT_INDEX,
-]);
 const CONVERT = wire.control(0);
 const COPY_OBJECT = wire.control(1, u32(1));
 const DEVICE = wire.domain(1, 400);
@@ -113,10 +98,8 @@ function geometry(base) {
 }
 
 function build({sdk, code, functions, stateBase, rootHandle, addresses,
-  closeCurrent = true, reuseCurrent = false, wrapCurrent = true,
-  synchronizeCurrent = false,
   synchronizer = SYNCHRONIZER,
-  releaseRequestBase = null, releaseRequestTemplate = null,
+  releaseRequestBase, releaseRequestTemplate,
   ownerHandleOutput}) {
   const synchronizerPermanentIndex = synchronizer.permanentIndex;
   const synchronizerObjects = synchronizer.objects;
@@ -131,8 +114,6 @@ function build({sdk, code, functions, stateBase, rootHandle, addresses,
   });
   const copy = (destination, source, bytes) =>
     call(code.memcpy.offset, [destination, source, bytes, 0]);
-  const load32 = (source, stateOffset) =>
-    call(code.load32.offset, [source, 0, 0, 0], stateBase + stateOffset);
   const load64 = (source, stateOffset) =>
     call(code.load64.offset, [source, 0, 0, 0], stateBase + stateOffset);
   const send = (address, handle, transportOffset) =>
@@ -158,65 +139,32 @@ function build({sdk, code, functions, stateBase, rootHandle, addresses,
     return calls;
   };
   const rootObjectOffset = wire.dataStart(DEVICE) + 4;
-  const currentOwner = {state32: STATE.owner};
 
   const before = [
-    ...(!reuseCurrent && closeCurrent ? [call(functions.close.offset,
-      [{state32: STATE.owner}, 0, 0, 0],
-      stateBase + STATE.transport + TRANSPORT.closeOwner)] : []),
-    ...(!reuseCurrent ? [
-      load32(stateBase + STATE.seed, STATE.owner),
-      copy(addresses.convert, addresses.convertTemplate, 4096),
-      send(addresses.convert, {state32: STATE.owner}, TRANSPORT.convert),
-      load32(addresses.convert + NORMAL_DATA, STATE.rootObject),
-      copy(addresses.copyObject, addresses.copyObjectTemplate, 4096),
-      copy(addresses.copyObject + NORMAL_DATA, stateBase + STATE.rootObject, 4),
-      send(addresses.copyObject, {state32: STATE.owner}, TRANSPORT.copyObject),
-      load32(addresses.copyObject + MOVED_HANDLE, STATE.seed),
-    ] : []),
     ...resetAndSendMemory(TRANSPORT.before0,
       STATE.beforeIntervalLowWater),
     ...resetAndSendMemory(TRANSPORT.before1),
     load64(addresses.memory + MEMORY_FREE, STATE.beforeFree),
   ];
 
-  if (synchronizeCurrent) {
-    before.push(
-      copy(addresses.synchronizerBase, addresses.deviceTemplate, 4096),
-      copy(addresses.synchronizerBase + rootObjectOffset,
-        stateBase + STATE.rootObject, 4));
-    for (let initialized = 1; initialized < synchronizerObjects;) {
-      const count = Math.min(initialized,
-        synchronizerObjects - initialized);
+  before.push(
+    copy(addresses.synchronizerBase, addresses.deviceTemplate, 4096),
+    copy(addresses.synchronizerBase + rootObjectOffset,
+      stateBase + STATE.rootObject, 4));
+  for (let initialized = 1; initialized < synchronizerObjects;) {
+    const count = Math.min(initialized,
+      synchronizerObjects - initialized);
 
-      before.push(copy(addresses.synchronizerBase + initialized * 4096,
-        addresses.synchronizerBase, count * 4096));
-      initialized += count;
-    }
-    before.push(
-      call(code.identity64.offset,
-        [addresses.synchronizerBase, 0, 0, 0],
-        stateBase + STATE.devicePointer),
-      call(code.identity64.offset, [synchronizerObjects, 0, 0, 0],
-        stateBase + STATE.deviceRemaining));
-  } else {
-    before.push(
-      copy(addresses.deviceBase, addresses.deviceTemplate, 4096),
-      copy(addresses.deviceBase + rootObjectOffset,
-        stateBase + STATE.rootObject, 4));
-    for (let initialized = 1; initialized < OBJECT_COUNT;) {
-      const count = Math.min(initialized, OBJECT_COUNT - initialized);
-
-      before.push(copy(addresses.deviceBase + initialized * 4096,
-        addresses.deviceBase, count * 4096));
-      initialized += count;
-    }
-    before.push(
-      call(code.identity64.offset, [addresses.deviceBase, 0, 0, 0],
-        stateBase + STATE.devicePointer),
-      call(code.identity64.offset, [OBJECT_COUNT, 0, 0, 0],
-        stateBase + STATE.deviceRemaining));
+    before.push(copy(addresses.synchronizerBase + initialized * 4096,
+      addresses.synchronizerBase, count * 4096));
+    initialized += count;
   }
+  before.push(
+    call(code.identity64.offset,
+      [addresses.synchronizerBase, 0, 0, 0],
+      stateBase + STATE.devicePointer),
+    call(code.identity64.offset, [synchronizerObjects, 0, 0, 0],
+      stateBase + STATE.deviceRemaining));
   const loop = {
     prefix: [
       send({state64: STATE.devicePointer}, {state32: STATE.owner},
@@ -259,59 +207,52 @@ function build({sdk, code, functions, stateBase, rootHandle, addresses,
     call(code.identity64.offset, [count, 0, 0, 0],
       stateBase + STATE.deviceRemaining),
   ];
-  let synchronization = null;
+  const prepareReservationPrefix = [
+    copy(addresses.deviceBase, addresses.deviceTemplate, 4096),
+    copy(addresses.deviceBase + rootObjectOffset,
+      stateBase + STATE.rootObject, 4),
+  ];
 
-  if (synchronizeCurrent) {
-    const prepareReservationPrefix = [
-      copy(addresses.deviceBase, addresses.deviceTemplate, 4096),
-      copy(addresses.deviceBase + rootObjectOffset,
-        stateBase + STATE.rootObject, 4),
-    ];
+  for (let initialized = 1; initialized < OBJECT_COUNT;) {
+    const count = Math.min(initialized, OBJECT_COUNT - initialized);
 
-    for (let initialized = 1; initialized < OBJECT_COUNT;) {
-      const count = Math.min(initialized, OBJECT_COUNT - initialized);
-
-      prepareReservationPrefix.push(copy(
-        addresses.deviceBase + initialized * 4096,
-        addresses.deviceBase, count * 4096));
-      initialized += count;
-    }
-    prepareReservationPrefix.push(...setSendRange(
-      addresses.deviceBase, FINAL_OBJECT_INDEX));
-
-    synchronization = {
-      copyLoop,
-      prepareRetiredFirst: [
-        ...replicatePages(addresses.synchronizerCloseBase,
-          releaseRequestTemplate, synchronizerRetired.length),
-        ...setCopyRange(
-          addresses.synchronizerBase + DOMAIN_OBJECT,
-          addresses.synchronizerCloseBase + 20,
-          synchronizerPermanentIndex),
-      ],
-      prepareRetiredSecond: [
-        call(code.addMemory64.offset,
-          [stateBase + STATE.syncSource, 4096, 0, 0]),
-        call(code.identity64.offset, [synchronizerSuffixObjects, 0, 0, 0],
-          stateBase + STATE.deviceRemaining),
-      ],
-      prepareRetiredSends: setSendRange(
-        addresses.synchronizerCloseBase, synchronizerRetired.length),
-      prepareReservationPrefix,
-    };
+    prepareReservationPrefix.push(copy(
+      addresses.deviceBase + initialized * 4096,
+      addresses.deviceBase, count * 4096));
+    initialized += count;
   }
-  const restoreReleaseRequests = [];
-  if (releaseRequestBase !== null) {
-    restoreReleaseRequests.push(copy(releaseRequestBase,
-      releaseRequestTemplate, 4096));
-    for (let initialized = 1; initialized < OBJECT_COUNT;) {
-      const count = Math.min(initialized, OBJECT_COUNT - initialized);
+  prepareReservationPrefix.push(...setSendRange(
+    addresses.deviceBase, FINAL_OBJECT_INDEX));
 
-      restoreReleaseRequests.push(copy(
-        releaseRequestBase + initialized * 4096,
-        releaseRequestBase, count * 4096));
-      initialized += count;
-    }
+  const synchronization = {
+    copyLoop,
+    prepareRetiredFirst: [
+      ...replicatePages(addresses.synchronizerCloseBase,
+        releaseRequestTemplate, synchronizerRetired.length),
+      ...setCopyRange(
+        addresses.synchronizerBase + DOMAIN_OBJECT,
+        addresses.synchronizerCloseBase + 20,
+        synchronizerPermanentIndex),
+    ],
+    prepareRetiredSecond: [
+      call(code.addMemory64.offset,
+        [stateBase + STATE.syncSource, 4096, 0, 0]),
+      call(code.identity64.offset, [synchronizerSuffixObjects, 0, 0, 0],
+        stateBase + STATE.deviceRemaining),
+    ],
+    prepareRetiredSends: setSendRange(
+      addresses.synchronizerCloseBase, synchronizerRetired.length),
+    prepareReservationPrefix,
+  };
+  const restoreReleaseRequests = [copy(releaseRequestBase,
+    releaseRequestTemplate, 4096)];
+  for (let initialized = 1; initialized < OBJECT_COUNT;) {
+    const count = Math.min(initialized, OBJECT_COUNT - initialized);
+
+    restoreReleaseRequests.push(copy(
+      releaseRequestBase + initialized * 4096,
+      releaseRequestBase, count * 4096));
+    initialized += count;
   }
 
   const afterPrefix = [
@@ -322,43 +263,27 @@ function build({sdk, code, functions, stateBase, rootHandle, addresses,
     load64(stateBase + STATE.heldFree, STATE.allocationCheck),
     call(code.addMemory64.offset,
       [stateBase + STATE.allocationCheck, RESERVATION_BYTES, 0, 0]),
+    copy(stateBase + STATE.expectedHeldIntervalLowWater,
+      stateBase + STATE.beforeFree, 8),
+    call(code.addMemory64.offset,
+      [stateBase + STATE.expectedHeldIntervalLowWater,
+        -synchronizer.lowWaterBytes, 0, 0]),
     ...restoreReleaseRequests,
   ];
-  const afterSuffix = [
-    ...(wrapCurrent ? [
-      copy(addresses.wrap, addresses.wrapTemplate, 4096),
-      send(addresses.wrap, {state32: STATE.owner}, TRANSPORT.wrap),
-      load32(addresses.wrap + NORMAL_DATA, STATE.outerObject),
-    ] : [call(code.store32.offset,
-      [stateBase + STATE.outerObject, 0, 0, 0])]),
-    call(code.store32.offset,
-      [ownerHandleOutput, {state32: STATE.owner}, 0, 0]),
-  ];
-  let after;
+  const afterSuffix = [call(code.store32.offset,
+    [ownerHandleOutput, {state32: STATE.owner}, 0, 0])];
 
-  if (synchronizeCurrent) {
-    synchronization.prepareReleasePatches = [
-      ...afterPrefix,
-      copy(releaseRequestBase + 20,
-        addresses.synchronizerBase +
-          synchronizerPermanentIndex * 4096 + DOMAIN_OBJECT, 4),
-      ...setCopyRange(
-        addresses.deviceBase + DOMAIN_OBJECT,
-        releaseRequestBase + 4096 + 20,
-        FINAL_OBJECT_INDEX),
-    ];
-    synchronization.finish = afterSuffix;
-    after = null;
-  } else {
-    after = [
-      ...afterPrefix,
-      ...(releaseRequestBase !== null ?
-        RELEASE_ORDER.map((objectIndex, slot) =>
-          copy(releaseRequestBase + slot * 4096 + 20,
-            addresses.deviceBase + objectIndex * 4096 + DOMAIN_OBJECT, 4)) : []),
-      ...afterSuffix,
-    ];
-  }
+  synchronization.prepareReleasePatches = [
+    ...afterPrefix,
+    copy(releaseRequestBase + 20,
+      addresses.synchronizerBase +
+        synchronizerPermanentIndex * 4096 + DOMAIN_OBJECT, 4),
+    ...setCopyRange(
+      addresses.deviceBase + DOMAIN_OBJECT,
+      releaseRequestBase + 4096 + 20,
+      FINAL_OBJECT_INDEX),
+  ];
+  synchronization.finish = afterSuffix;
 
   const equal32 = (address, value) =>
     call(code.equal64.offset, [{u32: address}, value, 0, 0]);
@@ -368,29 +293,22 @@ function build({sdk, code, functions, stateBase, rootHandle, addresses,
     [stateBase + STATE.transport + offset, 0, 0, 0]);
   const checks = [
     ...Object.values(TRANSPORT).map(zeroTransport),
-    ...['owner', 'seed', 'rootObject', ...(wrapCurrent ? ['outerObject'] : [])]
+    ...['owner', 'seed', 'rootObject']
       .map(field => nonzero32(stateBase + STATE[field])),
     call(code.equal64.offset,
       [{u32: ownerHandleOutput}, {state32: STATE.owner}, 0, 0]),
-    ...(!reuseCurrent ? [
-      equal32(addresses.convert + NORMAL_RESULT, 0),
-      equal32(addresses.copyObject + NORMAL_RESULT, 0),
-    ] : []),
     equal32(addresses.memory + NORMAL_RESULT, 0),
-    ...(wrapCurrent ? [equal32(addresses.wrap + NORMAL_RESULT, 0)] : []),
-    ...(synchronizeCurrent ? [
-      equal32(addresses.synchronizerBase + DOMAIN_RESULT, 0),
-      equal32(addresses.synchronizerBase +
-        (synchronizerObjects - 1) * 4096 + DOMAIN_RESULT, 0),
-      nonzero32(addresses.synchronizerBase + DOMAIN_OBJECT),
-      nonzero32(addresses.synchronizerBase +
-        synchronizerPermanentIndex * 4096 + DOMAIN_OBJECT),
-      nonzero32(addresses.synchronizerBase +
-        (synchronizerObjects - 1) * 4096 + DOMAIN_OBJECT),
-      equal32(addresses.synchronizerCloseBase + DOMAIN_RESULT, 0),
-      equal32(addresses.synchronizerCloseBase +
-        (synchronizerRetired.length - 1) * 4096 + DOMAIN_RESULT, 0),
-    ] : []),
+    equal32(addresses.synchronizerBase + DOMAIN_RESULT, 0),
+    equal32(addresses.synchronizerBase +
+      (synchronizerObjects - 1) * 4096 + DOMAIN_RESULT, 0),
+    nonzero32(addresses.synchronizerBase + DOMAIN_OBJECT),
+    nonzero32(addresses.synchronizerBase +
+      synchronizerPermanentIndex * 4096 + DOMAIN_OBJECT),
+    nonzero32(addresses.synchronizerBase +
+      (synchronizerObjects - 1) * 4096 + DOMAIN_OBJECT),
+    equal32(addresses.synchronizerCloseBase + DOMAIN_RESULT, 0),
+    equal32(addresses.synchronizerCloseBase +
+      (synchronizerRetired.length - 1) * 4096 + DOMAIN_RESULT, 0),
     equal32(addresses.deviceBase + DOMAIN_RESULT, 0),
     equal32(addresses.deviceBase + (FINAL_OBJECT_INDEX - 1) * 4096 + DOMAIN_RESULT,
       0),
@@ -400,6 +318,14 @@ function build({sdk, code, functions, stateBase, rootHandle, addresses,
   ];
   const rebuildCheck = call(code.memoryEqual64.offset,
     [stateBase + STATE.beforeFree, stateBase + STATE.allocationCheck, 0, 0]);
+  const lowWaterChecks = [
+    call(code.memoryEqual64.offset,
+      [stateBase + STATE.beforeIntervalLowWater,
+        stateBase + STATE.expectedBeforeFree, 0, 0]),
+    call(code.memoryEqual64.offset,
+      [stateBase + STATE.heldIntervalLowWater,
+        stateBase + STATE.expectedHeldIntervalLowWater, 0, 0]),
+  ];
   const expectedCheck = call(code.memoryEqual64.offset,
     [stateBase + STATE.expectedBeforeFree,
       stateBase + STATE.allocationCheck, 0, 0]);
@@ -419,7 +345,8 @@ function build({sdk, code, functions, stateBase, rootHandle, addresses,
     equal32(addresses.memory + NORMAL_RESULT, 0),
   ];
 
-  return {state, before, loop, after, synchronization, checks, rebuildCheck,
+  return {state, before, loop, synchronization, checks, rebuildCheck,
+    lowWaterChecks,
     expectedCheck, restoreExpected, poll, pollChecks, synchronizer};
 }
 
@@ -435,5 +362,4 @@ module.exports = {build, geometry, TEMPLATE_IMAGE,
   TARGET_ADJACENT_SYNCHRONIZER_PERMANENT_INDEX,
   TARGET_ADJACENT_SYNCHRONIZER_LOW_WATER_BYTES,
   TARGET_ADJACENT_SYNCHRONIZER_RETIRED,
-  TARGET_ADJACENT_SYNCHRONIZER,
-  RELEASE_ORDER};
+  TARGET_ADJACENT_SYNCHRONIZER};

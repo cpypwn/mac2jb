@@ -25,6 +25,8 @@ async function dispatch(context, request) {
 
     return {...conversion, installation};
   }
+  if (request.command === 'retire-handoff')
+    return lifecycle.retireForHandoff(context, state, request.handles);
   if (request.command === 'retire') return lifecycle.retire(context, state);
   if (state.ready) return access(context, state, request);
   throw Error('Unknown retained-memory command');

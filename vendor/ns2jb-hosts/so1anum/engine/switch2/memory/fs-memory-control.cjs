@@ -22,6 +22,7 @@ async function serve(context) {
   const socketPath = endpoint(runControl.state.directory);
   const state = report.memoryControl = {socketPath, ready: false, session: live.session,
     phase: 'bootstrap', steadyStateReliable: false, operations: []};
+  const retires = command => command === 'retire' || command === 'retire-handoff';
   if (context.nativeJournal) state.nativeJournal = context.nativeJournal;
   const describePlan = plan => ({target: plan.target, base: plan.base, entryOffset: plan.entryOffset,
     readOffset: plan.readOffset, addressBias: plan.addressBias, encoding: plan.encoding,
@@ -164,12 +165,12 @@ async function serve(context) {
 
     try {
       const controlled = runControl &&
-        !['info', 'retire'].includes(request.command);
+        !['info', 'retire', 'retire-handoff'].includes(request.command);
 
       if (controlled) runControl.beginRequest('memory ' + request.command);
       const result = await dispatch(request);
       if (controlled) runControl.endRequest('memory ' + request.command);
-      if (request.command === 'retire') {
+      if (retires(request.command)) {
         server.close();
         finish();
       }
@@ -226,7 +227,8 @@ async function serve(context) {
       context.captureFiles = true;
       try {
         const request = JSON.parse(text.slice(0, text.indexOf('\n')));
-        const controlled = runControl && !['info', 'retire'].includes(request.command);
+        const controlled = runControl &&
+          !['info', 'retire', 'retire-handoff'].includes(request.command);
         // Each mutating retained command owns its preimage/pending journal and
         // saves it before touching native state. Keep the stop boundary here,
         // but do not rewrite the complete acquisition report three additional
@@ -236,7 +238,7 @@ async function serve(context) {
         if (controlled) runControl.endRequest('memory ' + request.command);
         busy = false;
         socket.end(JSON.stringify(result) + '\n');
-        if (request.command === 'retire') {server.close(); finish();}
+        if (retires(request.command)) {server.close(); finish();}
       } catch (error) {
         if (error instanceof StopRequested) {
           if (!socket.writableEnded) socket.end('{"stopping":true}\n');

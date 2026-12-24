@@ -292,8 +292,6 @@ async function main(args = process.argv.slice(2)) {
           if (!result.fs.cleanup?.cleanedUp)
             throw Error('Held FS resources did not clean up.');
           result.rpc = {...result.rpc, state: 'closed', closed: new Date().toISOString()};
-          if (reason === 'disconnected')
-            throw Error('Held RPC disconnected before cleanup; restart the console.');
         } else if (!result.fs.verified || !result.fs.restored || !result.fs.cleanup?.cleanedUp) {
           throw Error('Exploit execution, restoration, or cleanup did not finish.');
         }

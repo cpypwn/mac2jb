@@ -181,10 +181,51 @@ async function deleteFile(context, domain, root, target) {
   }
 }
 
+// The console opens, hashes and closes each file in one invocation.
+async function matchingFiles(context, domain, root, files) {
+  const {s} = context;
+  const sd = domain.oneHandle(await s.ipc('Open SD filesystem', root, 18));
+  const matches = files.map(() => false);
+  try {
+    const hashFile = await require('../app/file-hash.cjs').createFileHasher(s, sd);
+    for (const [index, {target, source}] of files.entries()) {
+      const bytes = await fs.readFile(source);
+      await s.record({operation: 'fileHashStart', target, size: bytes.length});
+      const expected = crypto.createHash('sha256').update(bytes).digest('hex');
+      const actual = await hashFile({target, size: bytes.length});
+      matches[index] = actual === expected;
+      await s.record({operation: 'fileHashComplete', target, sha256: actual,
+        matches: matches[index]});
+    }
+    return matches;
+  } finally {
+    await s.close(sd);
+  }
+}
+
 async function dispatch(context, request, state, domain) {
+  if (request.command === 'root-native-package-release') {
+    const donor = state.donor;
+    check(donor?.mount === 'package' && donor.kind === 'ro',
+      'RO package donor is missing');
+    if (context.s.handles.has(donor.handle))
+      await context.s.close(donor.handle);
+    const removed = await deleteFile(context, domain, donor.sourceRoot,
+      filePath(donor.kind));
+    donor.cleanedUp = true;
+    donor.removed = removed;
+    state.packages = (state.packages || [])
+      .filter(item => item.handle !== donor.handle);
+    await context.save();
+    return {cleanedUp: true, package: donor.kind,
+      files: donor.files.map(item => item.name), removed};
+  }
   const kind = request.kind;
   const root = Number(request.root);
   check(context.s.handles.has(root), 'FS root session is unavailable');
+  if (request.command === 'root-native-files-match') {
+    return matchingFiles(context, domain, root, request.files);
+  }
   if (request.command === 'root-native-file-stage') {
     return stageFile(context, domain, root, request.target, request.source);
   }
@@ -201,8 +242,9 @@ async function dispatch(context, request, state, domain) {
       require('./activity.cjs').count(state, 'package-open');
       if (request.selectDonor) {
         const previous = state.donor;
-        state.donor = {handle: result.handle, root: result.root, mount: 'package',
-          kind, ready: true, files: result.entries};
+        state.donor = {handle: result.handle, root: result.root,
+          sourceRoot: root, mount: 'package', kind, ready: true,
+          files: result.entries};
         if (previous?.handle && context.s.handles.has(previous.handle))
           await context.s.close(previous.handle);
       }

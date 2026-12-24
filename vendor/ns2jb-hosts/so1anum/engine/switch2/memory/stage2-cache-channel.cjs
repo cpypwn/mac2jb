@@ -9,8 +9,6 @@ const {check, u64} = require('./session.cjs');
 const ipc = require('../../shared/ipc.cjs');
 const {StopRequested, reportWriter} = require('./run-control.cjs');
 const stage2WorkerPool = require('./stage2-worker-pool.cjs');
-const {knownBackground, backgroundStateForProfile, backgroundOptions,
-  oppositeBackgroundDelta} = require('./stage2-background-state.cjs');
 const functions = require('../../shared/sdk-functions.json');
 const {nulWrites} = require('./cache-address-plan.cjs');
 const {DIRTY_BANK_OFFSETS} = require('./stage2-field-copy-machine.cjs');
@@ -20,11 +18,11 @@ async function run(context) {
     state, s, live, native, synchronous, events, code, domain, bulk,
     report, save, label, file, b, root, saved, storage, storageSize,
     output, markerOffset, cacheReadSize, targets,
-    storages, fieldCopies,
+    storages,
     normalizationOwnerLimit, normalizationObjectsPerDomain,
     plannerCycle, runSeries, settledMemory, addressPlanner, raw,
-    memorySettlePolls, memorySettleIntervalMs,
-    takeTarget, protectCandidatePlacement,
+    memorySettleIntervalMs,
+    takeTarget,
     refillNativeLinkRelease,
     stabilizeReservation,
     prepareAddressControl, put, runControl, onStage, onController,
@@ -32,8 +30,7 @@ async function run(context) {
     borrowedNativeLinkOwners,
   } = context;
   let addressPlan = null;
-  const aliasOffset = (0x1400000);
-  const leakOffset = (aliasOffset);
+  const aliasOffset = 0x1400000;
   const outputPoison = 0xa5;
   const hash = bytes => crypto.createHash('sha256').update(bytes).digest('hex');
   const stabilizePlacement = async (reason, options) => {
@@ -175,12 +172,14 @@ async function run(context) {
     return results;
   }
 
-  const nativeHash = require('../app/filesystem.cjs').nativeHash;
+  const {nativeHash, nativeHashMany} = require('../app/filesystem.cjs');
   const control = await readStorage(storage, cacheReadSize, 0, outputPoison, 16);
 
   check(!control.result, 'Cache-range content control failed');
-  const controlSha256 = await nativeHash(s, output, cacheReadSize);
-  const controlPrefixSha256 = await nativeHash(s, output, 0x4000);
+  const [controlSha256, controlPrefixSha256] = await nativeHashMany(s, [
+    {buffer: output, count: cacheReadSize},
+    {buffer: output, count: 0x4000},
+  ]);
   const controlSnapshot = b + 0xc00000;
   const copiedControl = await s.rpc.call3(live.sdk + code.memcpy.offset,
     controlSnapshot, output, cacheReadSize);
@@ -204,10 +203,6 @@ async function run(context) {
 
   await primeTargets(targets);
   const reservationGroup = state.placement.group;
-  if (reservationGroup.backgroundDelta === undefined)
-    reservationGroup.backgroundDelta = backgroundStateForProfile(
-      report.targetSaturation?.phaseMix?.selected) ?? 0;
-
   function fieldPayload(tail) {
     const bytes = Buffer.alloc(markerOffset + tail.length + 1, 'B');
     bytes.write('/..\\');
@@ -216,29 +211,17 @@ async function run(context) {
     return bytes;
   }
 
-  async function copyFields({name, tails, copies = fieldCopies,
-    completion = null, preserveReservation = false,
-    armReplayUnsafe = null,
-    auditLastWaveSummary = false, compoundTriggers = false,
+  async function copyFields({name, tails, completion = null,
+    preserveReservation = false, compoundTriggers = false,
     consoleTransaction = false, consoleTransactionPhases = 1,
-    deferRestorationDeltaToSemanticVerification = null}) {
-    const phases = [{payloads: tails.map(fieldPayload),
-      copies}];
+    terminalReadAfterReservationMiss = false}) {
     return runSeries({name: 'cache-' + name,
-      phases, completion,
-      preserveReservation,
-      // Every wave releases the proved target-adjacent page before its guards,
-      // then reconstructs that same first-fresh page before semantic readback.
-      keepReservationPage: false,
-      armReplayUnsafe,
-      auditLastWaveSummary, compoundTriggers,
+      payloads: tails.map(fieldPayload), completion, preserveReservation,
+      compoundTriggers,
       consoleTransaction, consoleTransactionPhases,
-      deferRestorationDeltaToSemanticVerification,
+      terminalReadAfterReservationMiss,
     });
   }
-
-  const copyField = ({tail, ...series}) =>
-    copyFields({...series, tails: [tail]});
 
   async function installCombinedLeak(name) {
     const prefix = Buffer.alloc(0x12);
@@ -249,17 +232,13 @@ async function run(context) {
     const steps = nulWrites(prefix);
 
     return copyFields({name, tails: steps.map(step => step.bytes),
-      copies: fieldCopies, preserveReservation: true,
-      compoundTriggers: true, auditLastWaveSummary: true,
-      deferRestorationDeltaToSemanticVerification:
-        oppositeBackgroundDelta(reservationGroup.backgroundDelta)});
+      preserveReservation: true, compoundTriggers: true});
   }
 
   const restoreAliases = async candidates => {
-    // A zero-progress copy miss can occur before one target has been selected.
-    // Every candidate is already owned, so invalidate and verify all of them
-    // at that boundary. A semantic miss after accepted writes never enters
-    // this path because its write destination is unknown.
+    // Every candidate is already owned. Invalidate and verify all of them
+    // after either a proven no-copy terminal or exact semantic identification
+    // of the one owned target changed by a completed copy.
     for (const target of candidates) {
       const reset = await storageRequest('Reset a clean alias cache', target, 5,
         Buffer.concat([u64(2), u64(0), u64(storageSize)]));
@@ -275,16 +254,33 @@ async function run(context) {
   };
 
   const restoreAlias = () => restoreAliases([state.candidateHandle]);
+  async function observeTargetAliases() {
+    try {
+      const aliases = await readDomainStorageMany(targets, 16, aliasOffset);
+
+      return targets.map((target, index) => {
+        const aliased = aliases[index];
+
+        return {index, target, result: aliased.result,
+          observedHex: aliased.bytes?.toString('hex'),
+          selectedAlias: Boolean(aliased.bytes?.equals(primeBytes)),
+          unchanged: Boolean(aliased.bytes?.equals(aliasControl.bytes))};
+      });
+    } catch (error) {
+      report.placementUncertain = true;
+      report.targetReadbackFailure = error.stack;
+      await save();
+      throw error;
+    }
+  }
+
   async function selectTargetOwner() {
     state.restoreCandidate = () => restoreAliases([...targets]);
     state.cacheNeedsRestore = true;
     let selectedOwner = null;
-    let sequence = 0;
 
-    while (!selectedOwner) {
-      const currentAttempt = sequence;
-      const backgroundBeforeCopy = reservationGroup.backgroundDelta ?? 0;
-
+    {
+      const currentAttempt = 0;
       let copied;
 
       try {
@@ -292,61 +288,104 @@ async function run(context) {
         copied = await installCombinedLeak(
           'combined-leak-select-target-' + currentAttempt);
       } catch (error) {
+        if (error.stage2TargetSelectionSemanticVerification) {
+          const recovery = error.stage2TargetSelectionSemanticVerification;
+          const observations = await observeTargetAliases();
+          const selected = observations.filter(item => item.selectedAlias);
+          const exactOwnedTarget = targets.length === 2 &&
+            targets[0]?.role === 'target' && targets[1]?.role === 'pin' &&
+            selected.length === 1 && selected[0].index === 0 &&
+            observations[1].unchanged &&
+            observations.every(item => item.selectedAlias || item.unchanged);
+
+          (report.targetSelection ||= []).push({attempt: currentAttempt,
+            owners: observations.length,
+            selected: selected.map(item => item.index),
+            ordinary: observations.filter(item => item.unchanged).length,
+            recovery: 'post-copy-reservation-rebuild',
+            evidence: recovery.evidence});
+          if (!exactOwnedTarget) {
+            report.placementUncertain = true;
+            report.targetSelectionTerminal = {
+              owners: targets.length,
+              reason: 'ambiguous-after-reservation-rebuild-interference',
+              action: 'clean-reboot-required',
+            };
+            await save();
+            throw Error(
+              'Target selection recovery did not identify the intended owned target');
+          }
+
+          try {await restoreAliases([...targets]);}
+          catch (restoreError) {
+            report.placementUncertain = true;
+            report.targetSelectionRestoreError = restoreError.stack;
+            await save();
+            throw restoreError;
+          }
+          const interference = {
+            stage: 'target-selection-semantic-commit',
+            profile: recovery.profile,
+            copySemanticallyVerified: true,
+            reservationRebuildMatched: false,
+            action: 'cleanup-and-restart-stage2',
+          };
+
+          report.allocatorInterference = interference;
+          report.targetSelectionReservationRecovery.status = 'restored';
+          report.targetSelectionTerminal = {
+            owners: targets.length,
+            reason: 'reservation-rebuild-interference-after-verified-copy',
+            semanticVerification: 'exact-intended-owned-target',
+            action: 'cleanup-and-restart-stage2',
+            replaySafe: true,
+          };
+          await save();
+          const retry = Error(
+            'Allocator activity interrupted target-selection reservation rebuild');
+
+          retry.stage2AllocatorInterference = interference;
+          throw retry;
+        }
         if (!error.stage2PreWaveSafe) throw error;
 
         const interference = report.allocatorInterference;
 
-        sequence++;
         (report.targetSelection ||= []).push({attempt: currentAttempt,
-          sequence: sequence - 1, owners: targets.length,
-          phaseAttempt: 0, selected: [], ordinary: 0,
+          owners: targets.length, selected: [], ordinary: 0,
           miss: 'pre-wave-allocator-interference', interference});
         await save();
         throw error;
       }
 
-      sequence++;
       if (copied.noCopyExhaustion) {
         (report.targetSelection ||= []).push({attempt: currentAttempt,
-          sequence: sequence - 1, owners: targets.length,
-          phaseAttempt: 0, selected: [], ordinary: 0,
+          owners: targets.length, selected: [], ordinary: 0,
           miss: 'no-copy-exhaustion',
           lastAbortDecisions: copied.lastAbortDecisions,
           lastWave: copied.lastWave,
           lastWaveSummary: copied.lastWaveSummary});
         report.targetSelectionTerminal = {
-          afterSequence: sequence - 1,
           owners: targets.length,
           reason: 'no-copy-exhaustion',
           action: 'cleanup-and-restart-stage2',
           replaySafe: true,
         };
         await save();
-        break;
+        if (!report.placementUncertain && state.cacheNeedsRestore)
+          await restoreAliases([...targets]);
+        await save();
+        throw Error('Owned target selection did not identify a clean alias');
       }
 
-      const observations = [];
-
-      const aliases = await readDomainStorageMany(targets, 16, aliasOffset);
-
-      for (const [index, target] of targets.entries()) {
-        const aliased = aliases[index];
-        const selectedAlias = Boolean(aliased.bytes?.equals(primeBytes));
-        const unchanged = Boolean(aliased.bytes?.equals(aliasControl.bytes));
-
-        observations.push({index, target, result: aliased.result,
-          observedHex: aliased.bytes?.toString('hex'),
-          selectedAlias, unchanged});
-      }
+      const observations = await observeTargetAliases();
 
       const selected = observations.filter(item => item.selectedAlias);
       const ordinaryOrSelected = observations.every(item =>
         item.selectedAlias || item.unchanged);
 
       (report.targetSelection ||= []).push({attempt: currentAttempt,
-        sequence: sequence - 1,
         owners: observations.length,
-        phaseAttempt: 0,
         selected: selected.map(item => item.index),
         ordinary: observations.filter(item => item.unchanged).length,
         evidence: {
@@ -363,90 +402,27 @@ async function run(context) {
         throw Error('Owned target selection produced ambiguous cache state');
       }
 
-      if (copied.deferredVerification && selected.length === 1) {
-        check(report.placementUncertain === true &&
-          report.deferredFieldCopyVerification?.profile ===
-            'cache-combined-leak-select-target-' + currentAttempt,
-        'Target selection lost its deferred semantic marker');
-        const finalBackground = await stabilizePlacement(
-          'target-selection-semantic-commit', {
-            ...backgroundOptions(reservationGroup.backgroundDelta),
-            acceptKnownTransition: true,
-            settlement: {intervalMs: 10, durationMs: 15000},
-          });
-
-        check(knownBackground(finalBackground.backgroundDelta),
-          'Target-selection semantic commit ended in an unknown background state');
-        report.resolvedTargetSelectionFieldCopyVerification = {
-          ...copied.deferredVerification,
-          finalBackground,
-          semanticVerification: 'exactly-one-owned-target',
-        };
-        const interference = {
-          stage: 'target-selection-semantic-commit',
-          expectedFree: copied.baseline.originalBeforeFree,
-          observedFree: finalBackground.beforeFree,
-          delta: finalBackground.backgroundDelta - backgroundBeforeCopy,
-          observedDuringCopyDelta: copied.deferredVerification.delta,
-          previousBackgroundDelta: backgroundBeforeCopy,
-          backgroundDelta: finalBackground.backgroundDelta,
-          knownBcatTransition: true,
-          copySemanticallyVerified: true,
-          action: 'cleanup-and-restart-stage2',
-        };
-
-        report.allocatorInterference = interference;
-        report.targetSelectionTerminal = {
-          afterSequence: sequence - 1,
-          owners: targets.length,
-          reason: 'known-background-transition-after-verified-copy',
-          semanticVerification: 'exactly-one-owned-target',
-          action: 'cleanup-and-restart-stage2',
-          replaySafe: true,
-        };
-        delete report.deferredFieldCopyVerification;
-        delete report.placementUncertain;
-        await save();
-
-        const error = Error(
-          'Known FS allocator activity overlapped target selection');
-
-        error.stage2AllocatorInterference = interference;
-        throw error;
-      }
-
       if (selected.length === 1) selectedOwner = selected[0];
       else {
         report.placementUncertain = true;
         report.targetSelectionTerminal = {
-          afterSequence: sequence - 1,
           owners: targets.length,
           reason: 'ordinary-after-accepted-writes',
           action: 'clean-reboot-required',
         };
         await save();
-        break;
+        throw Error('Owned target selection did not identify a clean alias');
       }
-    }
-
-    if (!selectedOwner) {
-      if (!report.placementUncertain && state.cacheNeedsRestore)
-        await restoreAliases([...targets]);
-      await save();
-
-      throw Error('Owned target selection did not identify a clean alias');
     }
 
     const selectedTarget = targets[selectedOwner.index];
 
-    for (const target of [...targets]) {
-      if (target === selectedTarget) continue;
-      if (!target.selectionOnly) storages.push(await takeTarget(target));
-    }
+    check(selectedTarget?.role === 'target' && selectedOwner.index === 0 &&
+      targets.length === 2 && targets[1]?.role === 'pin',
+    'One-Path selection did not identify the intended target');
     state.candidateHandle = await takeTarget(selectedTarget);
     state.restoreCandidate = restoreAlias;
     await save();
-    await protectCandidatePlacement();
   }
 
   await selectTargetOwner();
@@ -455,21 +431,17 @@ async function run(context) {
     // Keep this entry clean: its original allocation size is not yet
     // read from native memory, so no content Flush is appropriate.
     state.restoreCandidate = async () => {
-      {
-        const invalidated = await storageRequest(
-          'Invalidate the widened clean cache', state.candidateHandle, 5,
-          Buffer.concat([u64(2), u64(0), u64(storageSize)]));
+      const invalidated = await storageRequest(
+        'Invalidate the widened clean cache', state.candidateHandle, 5,
+        Buffer.concat([u64(2), u64(0), u64(storageSize)]));
 
-        check(!invalidated.result, 'Widened cache invalidation failed');
-        const restored = await readStorage(state.candidateHandle,
-          cacheReadSize, 0,
-          outputPoison, 0);
+      check(!invalidated.result, 'Widened cache invalidation failed');
+      const restored = await readStorage(state.candidateHandle,
+        cacheReadSize, 0, outputPoison, 0);
 
-        check(!restored.result &&
-          await nativeHash(s, output, cacheReadSize) === controlSha256,
-        'Content differs after widened cache invalidation');
-      }
-
+      check(!restored.result &&
+        await nativeHash(s, output, cacheReadSize) === controlSha256,
+      'Content differs after widened cache invalidation');
       state.cacheNeedsRestore = false;
       await save();
     };
@@ -477,12 +449,14 @@ async function run(context) {
     state.cacheNeedsRestore = true;
     await save();
     const beforeRelease = await readStorage(state.candidateHandle,
-      cacheReadSize, leakOffset, outputPoison, 0);
+      cacheReadSize, aliasOffset, outputPoison, 0);
     let prefixMatches = false, firstDifference = null;
 
     if (!beforeRelease.result) {
-      const prefixSha256 = await nativeHash(s, output, 0x4000);
-      const fullSha256 = await nativeHash(s, output, cacheReadSize);
+      const [prefixSha256, fullSha256] = await nativeHashMany(s, [
+        {buffer: output, count: 0x4000},
+        {buffer: output, count: cacheReadSize},
+      ]);
 
       prefixMatches = prefixSha256 === controlPrefixSha256;
       firstDifference = fullSha256 !== controlSha256 ? 0x4000 : -1;
@@ -492,32 +466,29 @@ async function run(context) {
     // matching first block and a later real difference.
     check(!beforeRelease.result && prefixMatches && firstDifference >= 0x4000,
       'Neighbor release did not produce the qualified native over-read');
-    await protectCandidatePlacement();
     const discovery = await require('./stage2-native-link-discovery.cjs').discover({
       s, live, native, synchronous, code, domain, bulk,
       label, report, storage, storages, originalRom,
       candidateHandle: state.candidateHandle,
       storageSize: Number(storageSize),
-      output, cacheReadSize, leakOffset, poison: outputPoison,
+      output, cacheReadSize, leakOffset: aliasOffset, poison: outputPoison,
       controlPrefixSha256, controlSnapshot, rootHandle: root,
       normalizationOwnerLimit, normalizationObjectsPerDomain,
       rollingSnapshot: b + 0xd00000,
       priorFailureSnapshot: b + 0xe00000,
       normalizationOutput: b + DIRTY_BANK_OFFSETS.normalizationOutput,
+      expectedFree: reservationGroup.heldFree,
       readStorage, invalidateStorage: (target, operation) => storageRequest(
         operation, target, 5,
         Buffer.concat([u64(2), u64(0), u64(storageSize)])),
-      settledMemory, nativeHash, memorySettlePolls, memorySettleIntervalMs,
+      settledMemory, nativeHash, memorySettleIntervalMs,
       addressPlanner,
       borrowedOwners: borrowedNativeLinkOwners?.() || [],
-      initialBackgroundState: reservationGroup.backgroundDelta,
-      forceNormalizer:
-        process.env.NS2_STAGE2_FORCE_NATIVE_LINK_NORMALIZER === '1',
       save, hash,
     });
 
     const liveAlias = await readStorage(state.candidateHandle, 16,
-      leakOffset);
+      aliasOffset);
 
     check(!liveAlias.result && liveAlias.bytes.equals(primeBytes),
       'The widened cache entry changed before final-header installation');
@@ -528,25 +499,8 @@ async function run(context) {
   }
 
   const nativeLinkDiscovery = await discoverNativeLink();
-  let candidates = nativeLinkDiscovery.candidates;
-  const nativeLinkRefill = await refillNativeLinkRelease({
-    acceptKnownBackgroundTransition: true,
-  });
-
-  if (nativeLinkRefill.backgroundTransition) {
-    const interference = {
-      stage: 'native-link-refill',
-      ...nativeLinkRefill.backgroundTransition,
-      action: 'cleanup-and-restart-stage2',
-    };
-    const error = Error(
-      'Known FS allocator activity overlapped native-link refill');
-
-    report.allocatorInterference = interference;
-    await save();
-    error.stage2AllocatorInterference = interference;
-    throw error;
-  }
+  const candidates = nativeLinkDiscovery.candidates;
+  const nativeLinkRefill = await refillNativeLinkRelease();
 
   report.nativeLinkRefill = nativeLinkRefill;
 
@@ -586,7 +540,7 @@ async function run(context) {
   await installSignedHeader();
 
   async function publishRetainedChannel() {
-    const address = report.cacheAddress, length = 0x4000;
+    const address = report.cacheAddress;
 
     let memoryContext;
 
@@ -594,62 +548,19 @@ async function run(context) {
       const cleanup = address.cleanup ||= {attempts: []};
 
       for (let attempt = 1; attempt <= 4; attempt++) {
-        for (let transition = 1; transition <= 4; transition++) {
-          try {
-            cleanup.stabilization = await stabilizePlacement(
-              'retire-address-entry', backgroundOptions(
-                reservationGroup.backgroundDelta));
-            break;
-          } catch (error) {
-            const evidence = error.stage2AllocatorInterference;
-
-            if (!evidence?.knownBackgroundTransition || transition === 4)
-              throw error;
-            (cleanup.backgroundTransitions ||= []).push({...evidence});
-          }
-        }
+        cleanup.stabilization = await stabilizePlacement(
+          'retire-address-entry');
 
         try {
-          const result = await copyField({
+          const result = await copyFields({
             name: 'retire-address-entry',
-            tail: Buffer.alloc(0x10, 'B'),
-            copies: 1,
-            auditLastWaveSummary: true,
+            tails: [Buffer.alloc(0x10, 'B')],
             completion: {kind: 'selection', offset: addressPlan.readOffset,
               expected: Buffer.from(address.controlPrefixHex, 'hex'),
               attempts: 10},
-            deferRestorationDeltaToSemanticVerification:
-              oppositeBackgroundDelta(reservationGroup.backgroundDelta),
           });
 
           cleanup.attempts.push({attempt, accepted: result.accepted});
-          if (result.deferredVerification) {
-            check(report.placementUncertain === true &&
-              report.deferredFieldCopyVerification?.profile ===
-                'cache-retire-address-entry',
-            'Address cleanup lost its deferred semantic marker');
-            const finalBackground = await stabilizePlacement(
-              'retire-address-entry-semantic-commit', {
-                ...backgroundOptions(reservationGroup.backgroundDelta),
-                acceptKnownTransition: true,
-                settlement: {intervalMs: 10, durationMs: 15000},
-              });
-
-            check(knownBackground(finalBackground.backgroundDelta),
-              'Address cleanup ended in an unknown background state');
-            cleanup.resolvedFieldCopyVerification = {
-              ...result.deferredVerification,
-              finalBackground,
-              semanticVerification: 'exact-restored-control-prefix',
-            };
-            delete report.deferredFieldCopyVerification;
-            delete report.placementUncertain;
-          }
-          if (report.allocatorInterference?.knownBackgroundTransition) {
-            report.allocatorInterference.recovered = true;
-            report.allocatorInterference.action =
-              'continued-cleanup-after-known-background-transition';
-          }
           return;
         } catch (error) {
           cleanup.attempts.push({attempt, error: error.message,
@@ -675,7 +586,7 @@ async function run(context) {
 
         return;
       }
-      if (deferredSignedBootstrap && !address.install.triggered) {
+      if (!address.install.triggered) {
         state.cacheNeedsRestore = false;
         await save();
         return;
@@ -686,26 +597,10 @@ async function run(context) {
       await save();
     };
 
-    const deferredSignedBootstrap = address.install?.deferred === true;
-
-    state.cacheNeedsRestore = !deferredSignedBootstrap;
-    address.readResults = [0];
-    if (deferredSignedBootstrap) {
-      address.qualification = 'deferred-fused-transaction';
-      address.readVerified = false;
-    } else {
-      address.outputSha256 = address.finalDigest;
-      address.qualification = 'on-device-hash';
-      address.differsFromContent = address.outputSha256 !==
-        address.controlSha256;
-      address.differsFromPoison = address.outputSha256 !==
-        hash(Buffer.alloc(length, 0xa5));
-      address.readVerified = address.readResults[0] === 0 &&
-        address.differsFromContent && address.differsFromPoison;
-    }
+    state.cacheNeedsRestore = false;
+    address.qualification = 'deferred-fused-transaction';
+    address.readVerified = false;
     await save();
-    check(deferredSignedBootstrap || address.readVerified,
-      'The native address read did not pass its poison and content controls');
     address.writeQualification = 'retained-promotion';
     const controller = require("./fs-memory-control.cjs");
     const nativeJournal = path.join(__dirname,
@@ -752,7 +647,7 @@ async function run(context) {
 
     memoryContext = {s, live, report, file, label,
       storageSize: Number(storageSize), initialPlan: addressPlan,
-      copyField, copyFields,
+      copyFields,
       readStorage, candidateHandle: state.candidateHandle,
       input: b + 0xb0000, put, runControl, nativeJournal,
       save: retainedSave, saveNativeRequest, stopStage2Workers,
@@ -762,13 +657,15 @@ async function run(context) {
     await controller.serve(memoryContext);
     if (state.abandoned) throw new StopRequested();
     await state.restoreCandidate();
+    return memoryContext.transferredHandles?.has(state.candidateHandle) === true;
   }
 
-  await publishRetainedChannel();
+  const candidateTransferred = await publishRetainedChannel();
 
-  await s.close(state.candidateHandle);
+  if (!candidateTransferred) await s.close(state.candidateHandle);
+  else check(!s.handles.has(state.candidateHandle),
+    'Transferred retained storage remained locally owned');
   state.candidateHandle = null;
-  report.cacheAddress.backingAudit = {performed: false};
 }
 
 module.exports = {run};

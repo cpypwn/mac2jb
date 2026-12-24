@@ -7,6 +7,8 @@ const domainWire = require('../../shared/domain.cjs');
 const {packet} = require('../../shared/ipc.cjs');
 const functions = require('../../shared/sdk-functions.json');
 const {SENTINEL} = require('../../shared/frames.cjs');
+const {CLAIM_ACCOUNTING, FINAL_ACCOUNTING, expectedGuardResults} =
+  require('./stage2-placement-accounting.cjs');
 const R = stage2Reservation.STATE;
 const OUTCOME = Object.freeze({
   ABORTED_BEFORE_COPY: 1,
@@ -17,6 +19,7 @@ const OUTCOME = Object.freeze({
 const OUTCOME_BYTES = 48;
 const ORDINARY_COMMIT_DIRTY_BLOCKS = 8;
 const RETAINED_COMMIT_DIRTY_BLOCKS = 64;
+const COMMIT_FILE_BYTES = 0x800000;
 const DIRTY_BANK_PAGE_CAPACITY = 64;
 const DIRTY_BANK_OFFSETS = Object.freeze({
   normalizationOutput: 0x203c000,
@@ -31,17 +34,18 @@ function create(context) {
   const {
     s, live, code, events, b, root, saved,
     writeData, filename, plannerCycle, commitWrites,
-    fieldCopyAttemptFactor, maxFieldSequence, maxFieldCopies,
+    fieldCopyAttemptFactor, maxFieldSequence,
     reservationAccountingPollDelayMs,
-    memorySettleIntervalMs,
-    call, memorySettlePolls,
+    memorySettlePolls, memorySettleIntervalMs,
+    call,
     raceLayout,
   } = context;
   check(commitWrites.length <= DIRTY_BANK_PAGE_CAPACITY,
     'field-copy dirty bank capacity exceeded');
+  check(Number.isInteger(memorySettlePolls) && memorySettlePolls >= 2 &&
+    Number.isInteger(memorySettleIntervalMs) && memorySettleIntervalMs >= 1,
+  'post-wave settlement needs at least two bounded samples');
   const allocatorPollIntervalNs = 1_000_000;
-  const allocatorPollLimit = Math.ceil(
-    memorySettlePolls * memorySettleIntervalMs / 2);
   const {
     field: fieldMachineGeometry, gates, completionGates,
     pool: {resultBanks: poolResultBanks,
@@ -54,9 +58,12 @@ function create(context) {
       gather: makeWaveSummaryCalls},
     memory: {request: memoryRequest, template: memoryTemplate},
     guard: {completedFlag, completedDecision,
+      resetExpectedFree, resetAccountingCharge,
+      claimExpectedFree, claimExpectedTransientD0, claimAccountingCharge,
       guardExpectedFree, guardExpectedTransient70,
-      guardExpectedTransientB0, guardAccountingCharge,
-      guardAccountingResultOffset},
+      guardExpectedTransientB0, guardExpectedTransientD0,
+      guardAccountingCharge,
+      claimAccountingResultOffset, guardAccountingResultOffset},
     requests: {addresses: requests, indices: requestIndex, triggerInput,
       compoundTriggerFlag, compoundTriggerRunFlag,
       compoundTriggerInputs, compoundTriggerRequests,
@@ -64,8 +71,7 @@ function create(context) {
       reservationReleaseBase, reservationReleaseTemplate},
   } = raceLayout;
   const dirtyBytes = commitWrites.length * 4096;
-  const outcomeBytes = maxFieldSequence * maxFieldCopies *
-    fieldCopyAttemptFactor * OUTCOME_BYTES;
+  const outcomeBytes = maxFieldSequence * fieldCopyAttemptFactor * OUTCOME_BYTES;
 
   check(b + DIRTY_BANK_OFFSETS.normalizationOutput + 16 <=
       fieldMachineGeometry.waveOutcomes &&
@@ -89,8 +95,6 @@ function create(context) {
     const sdk = (name, args) => call(functions[name].offset, args);
     const reservation = stage2Reservation.build({sdk: live.sdk, code, functions,
       stateBase, rootHandle: root, addresses: reservationBase.addresses,
-      closeCurrent: false, reuseCurrent: true, wrapCurrent: false,
-      synchronizeCurrent: true,
       synchronizer: stage2Reservation.TARGET_ADJACENT_SYNCHRONIZER,
       releaseRequestBase: reservationReleaseBase,
       releaseRequestTemplate: reservationReleaseTemplate,
@@ -153,15 +157,27 @@ function create(context) {
       rop('store64', [at('completionPollsRemaining'), SENTINEL, 0, 0]),
       rop('store64', [at('completionResultSource'), poolResultBanks[physical], 0, 0]),
       sdk('memset', [completedFlag, 0, 32, 0]),
+      summaryCopy(resetExpectedFree, at('beforeFree'), 8),
+      rop('addMemory64', [resetExpectedFree,
+        -resetAccountingCharge, 0, 0]),
+      summaryCopy(claimExpectedFree, at('beforeFree'), 8),
+      rop('addMemory64', [claimExpectedFree,
+        -claimAccountingCharge, 0, 0]),
+      summaryCopy(claimExpectedTransientD0, at('beforeFree'), 8),
+      rop('addMemory64', [claimExpectedTransientD0,
+        -claimAccountingCharge - CLAIM_ACCOUNTING.allowedExtras[1], 0, 0]),
       summaryCopy(guardExpectedFree, at('beforeFree'), 8),
       rop('addMemory64', [guardExpectedFree,
         -guardAccountingCharge, 0, 0]),
       summaryCopy(guardExpectedTransient70, at('beforeFree'), 8),
       rop('addMemory64', [guardExpectedTransient70,
-        -guardAccountingCharge - 0x70, 0, 0]),
+        -guardAccountingCharge - FINAL_ACCOUNTING.allowedExtras[1], 0, 0]),
       summaryCopy(guardExpectedTransientB0, at('beforeFree'), 8),
       rop('addMemory64', [guardExpectedTransientB0,
-        -guardAccountingCharge - 0xb0, 0, 0]),
+        -guardAccountingCharge - FINAL_ACCOUNTING.allowedExtras[2], 0, 0]),
+      summaryCopy(guardExpectedTransientD0, at('beforeFree'), 8),
+      rop('addMemory64', [guardExpectedTransientD0,
+        -guardAccountingCharge - FINAL_ACCOUNTING.allowedExtras[3], 0, 0]),
       copy(requests[requestIndex.commit],
         fieldMachineGeometry.requestTemplate, requestBytes),
       copy(triggerInput, {state64: R.payloadPointer}, 0x800),
@@ -196,7 +212,7 @@ function create(context) {
         waveSummaryBase + waveLayout.byRole.guard0.startOffset, 8),
       rop('addMemory64', [at('outcomePointer'), 8, 0, 0]),
       summaryCopy({state64: R.outcomePointer},
-        waveSummaryBase + waveLayout.byRole.guard1.startOffset, 8),
+        waveSummaryBase + waveLayout.byRole.guard2.startOffset, 8),
       rop('addMemory64', [at('outcomePointer'), 8, 0, 0]),
       summaryCopy({state64: R.outcomePointer},
         waveSummaryBase + waveLayout.byRole.release.endOffset, 8),
@@ -238,52 +254,32 @@ function create(context) {
       rop('identity64', [1, 0, 0, 0]), target, target, prefix);
     const recordOutcome = value => rop('store64',
       [{state64: R.outcomePointer}, value, 0, 0]);
-    const settleSample = index => [
+    const settleSample = [
       summaryCopy(memoryRequest, memoryTemplate, 4096),
       saveTo(sdk('send', [memoryRequest, 4096, root, 0]),
-      waveSummaryBase + memoryTransportSummaryOffset + index * 8),
+      waveSummaryBase + memoryTransportSummaryOffset),
     ];
     const settleMemory = [
-      rop('sleep', [allocatorPollIntervalNs, 0, 0, 0]),
-      ...settleSample(0),
-      summaryCopy(at('baselinePrevious'),
-        memoryRequest + stage2Reservation.MEMORY_FREE, 8),
-      summaryCopy(at('invalidReason'), memoryRequest + 24, 4),
-      rop('sleep', [allocatorPollIntervalNs, 0, 0, 0]),
-      ...settleSample(1),
+      rop('sleep', [memorySettleIntervalMs * 1000000, 0, 0, 0]),
+      ...settleSample,
       summaryCopy(waveSummaryBase + memorySummaryOffset,
         memoryRequest, 256),
       summaryCopy(at('observedFree'),
         memoryRequest + stage2Reservation.MEMORY_FREE, 8),
       rop('incrementMemory64', [at('settlePollsUsed'), 0, 0, 0])];
-    const settleConditions = [
-      ...[0, 1].map(index => rop('memoryZero64',
-        [waveSummaryBase + memoryTransportSummaryOffset + index * 8, 0, 0, 0])),
-      rop('memoryZero64', [at('invalidReason'), 0, 0, 0]),
+    const settleTransportChecks = [
+      rop('memoryZero64',
+        [waveSummaryBase + memoryTransportSummaryOffset, 0, 0, 0]),
       rop('equal64',
         [{u32: waveSummaryBase + memorySummaryOffset + 24}, 0, 0, 0]),
+    ];
+    const settleBaselineChecks = [
       rop('memoryEqual64',
         [at('baselinePrevious'), at('waveBefore'), 0, 0]),
       rop('memoryEqual64',
         [waveSummaryBase + memorySummaryOffset + 72,
           at('waveBefore'), 0, 0]),
     ];
-    const transitionSettleConditions = [
-      ...settleConditions.slice(0, 4),
-      rop('memoryNonzero64',
-        [at('deferredRestorationExpectedFree'), 0, 0, 0]),
-      rop('memoryEqual64',
-        [at('baselinePrevious'),
-          at('deferredRestorationExpectedFree'), 0, 0]),
-      rop('memoryEqual64',
-        [at('observedFree'),
-          at('deferredRestorationExpectedFree'), 0, 0]),
-    ];
-    const conditionStart = settleMemory.length;
-
-    settleMemory.push(...settleConditions);
-    const combined = combine(settleMemory,
-      settleConditions.map((_, index) => conditionStart + index));
     const replyResult = role => waveSummaryBase +
       waveLayout.byRole[role].replyOffset + 24;
     const compoundRoles = waveLayout.ipc
@@ -296,8 +292,11 @@ function create(context) {
       ['trigger', 'endOffset', 'guard0', 'endOffset'],
       ['guard1', 'startOffset', 'trigger', 'startOffset'],
       ['trigger', 'endOffset', 'guard1', 'endOffset'],
+      ['guard2', 'startOffset', 'trigger', 'startOffset'],
+      ['trigger', 'endOffset', 'guard2', 'endOffset'],
       ['release', 'endOffset', 'guard0', 'startOffset'],
       ['release', 'endOffset', 'guard1', 'startOffset'],
+      ['release', 'endOffset', 'guard2', 'startOffset'],
     ].map(([leftRole, leftField, rightRole, rightField]) =>
       less(waveSummaryBase + waveLayout.byRole[leftRole][leftField],
         waveSummaryBase + waveLayout.byRole[rightRole][rightField]));
@@ -323,13 +322,18 @@ function create(context) {
       zero64(waveSummaryBase + memoryTransportSummaryOffset + 8),
       equal32(waveSummaryBase + memorySummaryOffset + 24, 0),
     ];
-    const outcomeChecks = [
+    const commonOutcomeChecks = [
       ...['commit', 'release',
-        'guardAccountingReset', 'guardAccounting']
+        'guardAccountingReset', 'claimAccounting', 'guardAccounting']
         .map(role => equal32(replyResult(role), 0)),
-      ...['guard0', 'guard1']
-        .map(role => equal32(replyResult(role), 0x202)),
     ];
+    const guardOutcomeChecks = claimRejected => Object.entries(
+      expectedGuardResults(claimRejected))
+      .map(([role, result]) => equal32(replyResult(role), result));
+    const outcomeChecks = [...commonOutcomeChecks,
+      ...guardOutcomeChecks(false)];
+    const claimAbortOutcomeChecks = [...commonOutcomeChecks,
+      ...guardOutcomeChecks(true)];
     const canonicalResult = (role, expected) => {
       const prefix = [];
       const result = append(prefix, 'load32', [replyResult(role), 0, 0, 0]);
@@ -346,8 +350,7 @@ function create(context) {
         [at('payloadPointer'), 0x800, 0, 0]),
       rop('addMemory64',
         [at('descriptorPointer'), 8, 0, 0]),
-      summaryCopy(at('acceptedRemaining'),
-        at('copiesPerField'), 8),
+      rop('store64', [at('acceptedRemaining'), 1, 0, 0]),
     ];
     const semanticReadPrefix = () => [
       sdk('memset',
@@ -384,6 +387,10 @@ function create(context) {
     phaseTransitionBlocks['selection-read'] = branch({result: selectionTarget},
       'selection-nontarget', 'accepted', selectionPrefix);
     phaseTransitionBlocks['selection-nontarget'] = branch(
+      rop('memoryNonzero64',
+        [at('terminalReadAfterReservationMissUsed'), 0, 0, 0]),
+      'selection-retryable', 'semantic-terminal-read-failed');
+    phaseTransitionBlocks['selection-retryable'] = branch(
       rop('memoryNonzero64', [at('selectionReadable'), 0, 0, 0]),
       'phase-invalid', 'selection-budget');
     phaseTransitionBlocks['selection-budget'] = branch(
@@ -393,6 +400,10 @@ function create(context) {
       rop('store64', [at('fieldsRemaining'), 1, 0, 0]),
       rop('store64', [at('acceptedRemaining'), 1, 0, 0]),
     ], 'select-generation');
+    // Retained conversion is already on its final qualified copy. If only
+    // the reservation rebuilt for semantic readback was disturbed, one read
+    // may still prove the completed transaction. It must never enter the
+    // ordinary selection-retry path or launch another malformed wave.
     phaseTransitionBlocks['phase-invalid'] = jump([
       rop('store64', [at('seriesTerminal'), 5, 0, 0]),
     ], 'phase-invalid-done');
@@ -477,30 +488,25 @@ function create(context) {
       return block('open-temporary');
     };
 
-    if (reservation.synchronization) {
-      blocks['phase-complete'] = branch(
-        rop('memoryNonzero64', [at('keepReservationPage'), 0, 0, 0]),
-        'phase-complete-rebuild', 'phase-complete-after-rebuild');
-      blocks['phase-complete-rebuild'] = jump([
-        rop('store64', [at('reservationRebuildMatched'), 0, 0, 0]),
-        ...reservation.before,
-      ],
-        addSynchronizedRebuild('semantic-rebuild',
-          'semantic-rebuild-check'));
-    } else {
-      blocks['phase-complete'] = branch(
-        rop('memoryNonzero64', [at('keepReservationPage'), 0, 0, 0]),
-        'phase-complete-rebuild', 'phase-complete-after-rebuild');
-      blocks['phase-complete-rebuild'] = jump(reservation.before,
-        'semantic-rebuild-open-temporary');
-      addRebuildLoop('semantic-rebuild-open-temporary', reservation.loop,
-        'semantic-rebuild-after');
-      blocks['semantic-rebuild-after'] = jump(reservation.after,
-        'semantic-rebuild-check');
-    }
+    blocks['phase-complete'] = jump([
+      rop('store64', [at('reservationRebuildMatched'), 0, 0, 0]),
+      ...reservation.before,
+    ], addSynchronizedRebuild('semantic-rebuild', 'semantic-rebuild-check'));
     blocks['semantic-rebuild-check'] = combinedBranch(reservation.checks,
       'invalid-terminal-reservation', 'semantic-rebuild-accounting');
-    blocks['semantic-rebuild-accounting'] = branch(
+    blocks['semantic-rebuild-accounting'] = combinedBranch(
+      reservation.lowWaterChecks, 'semantic-rebuild-low-water-miss',
+      'semantic-rebuild-total-accounting');
+    blocks['semantic-rebuild-low-water-miss'] = branch(
+      rop('memoryNonzero64',
+        [at('terminalReadAfterReservationMissAllowed'), 0, 0, 0]),
+      'invalid-reservation-low-water', 'semantic-rebuild-terminal-read');
+    blocks['semantic-rebuild-terminal-read'] = jump([
+      rop('store64',
+        [at('terminalReadAfterReservationMissUsed'), 1, 0, 0]),
+      rop('decrementMemory64', [at('phaseRemaining'), 0, 0, 0]),
+    ], 'selection-read');
+    blocks['semantic-rebuild-total-accounting'] = branch(
       reservation.rebuildCheck, 'semantic-rebuild-budget',
       'semantic-rebuild-local-qualified');
     blocks['semantic-rebuild-local-qualified'] = jump([
@@ -535,41 +541,30 @@ function create(context) {
 
     blocks['baseline-start'] = jump([
       summaryCopy(at('allocationCheck'), at('heldFree'), 8),
-      rop('store64', [at('completionPollsRemaining'), allocatorPollLimit, 0, 0]),
-      rop('store64', [at('baselinePrevious'), SENTINEL, 0, 0]),
       rop('store64', [at('baselineSamples'), 0, 0, 0]),
       rop('store64', [at('settlePollsUsed'), 0, 0, 0]),
-    ], 'baseline-sample');
-    blocks['baseline-sample'] = branch({result: baselineResult},
+    ], 'baseline-reset');
+    blocks['baseline-reset'] = branch({result: baselineResult},
+      'invalid-baseline-transport', 'baseline-capture', baselineCalls);
+    blocks['baseline-capture'] = jump([
+      summaryCopy(at('baselinePrevious'), at('observedFree'), 8),
+    ], 'baseline-verify');
+    blocks['baseline-verify'] = branch({result: baselineResult},
       'invalid-baseline-transport', 'baseline-compare', baselineCalls);
-    // A temporary FS allocation can remain unchanged for several samples and
-    // retire during the first wave.  Require two consecutive observations of
-    // the reservation value established by our own transaction; arbitrary
-    // short-term stability is not evidence of a durable baseline.
     blocks['baseline-compare'] = combinedBranch([
       rop('memoryEqual64',
-        [at('observedFree'), at('baselinePrevious'), 0, 0]),
+        [at('baselinePrevious'), at('heldFree'), 0, 0]),
       rop('memoryEqual64',
         [at('observedFree'), at('heldFree'), 0, 0]),
-    ], 'baseline-update', 'baseline-ready');
-    blocks['baseline-update'] = branch(
-      rop('memoryZero64', [at('completionPollsRemaining'), 0, 0, 0]),
-      'baseline-sample', 'invalid-baseline-quiescence', [
-        summaryCopy(at('baselinePrevious'), at('observedFree'), 8),
-        rop('decrementMemory64', [at('completionPollsRemaining'), 0, 0, 0]),
-      ]);
-    blocks['baseline-ready'] = branch(
-      rop('memoryNonzero64', [at('keepReservationPage'), 0, 0, 0]),
-      'baseline-ready-releasable', 'select-generation', [
+    ], 'invalid-baseline-quiescence', 'baseline-ready');
+    blocks['baseline-ready'] = jump([
       summaryCopy(at('heldFree'), at('observedFree'), 8),
       summaryCopy(at('beforeFree'), at('observedFree'), 8),
       rop('store64', [at('settlePollsUsed'), 0, 0, 0]),
-    ]);
-    blocks['baseline-ready-releasable'] = jump([
       rop('addMemory64', [at('beforeFree'),
         stage2Reservation.RESERVATION_BYTES, 0, 0]),
     ], 'select-generation');
-    const maxWaves = maxFieldSequence * maxFieldCopies * fieldCopyAttemptFactor;
+    const maxWaves = maxFieldSequence * fieldCopyAttemptFactor;
     const visits = [Math.ceil(maxWaves / 2), Math.floor(maxWaves / 2)];
 
     for (let generation = 0; generation < 2; generation++) {
@@ -578,17 +573,7 @@ function create(context) {
       const preclose = 'preclose-' + suffix;
       const precloseNext = 'preclose-next-' + suffix;
       const precloseBarrier = 'preclose-barrier-' + suffix;
-      const precloseAccountingInit = 'preclose-accounting-init-' + suffix;
-      const precloseAccountingSample = 'preclose-accounting-sample-' + suffix;
-      const precloseAccountingValid = 'preclose-accounting-valid-' + suffix;
-      const precloseAccountingCompare = 'preclose-accounting-compare-' + suffix;
-      const precloseAccountingBudget = 'preclose-accounting-budget-' + suffix;
-      const precloseAccountingSettled = 'preclose-accounting-settled-' + suffix;
-      const extendedCommit = 'extended-commit-' + suffix;
       const releasePrepared = 'release-prepared-' + suffix;
-      const releaseMode = 'release-mode-' + suffix;
-      const releaseReleasable = 'release-releasable-' + suffix;
-      const releaseHeld = 'release-held-' + suffix;
 
       const releasePrefix = [
         rop('addMemory64', [at('outcomePointer'), OUTCOME_BYTES, 0, 0]),
@@ -596,31 +581,16 @@ function create(context) {
         ...beforeRelease(generation),
       ];
 
-      if (ordinaryCommitWrites < commitWrites.length) {
-        blocks[release] = branch(
-          rop('memoryNonzero64', [at('extendedCommit'), 0, 0, 0]),
-          releasePrepared, extendedCommit, releasePrefix);
-        blocks[extendedCommit] = jump(
-          dirtyWrites(ordinaryCommitWrites, commitWrites.length),
-          releasePrepared);
-        blocks[extendedCommit].maxVisits = visits[generation];
-      } else {
-        blocks[release] = jump(releasePrefix, releasePrepared);
-      }
+      blocks[release] = jump([
+        ...releasePrefix,
+        ...dirtyWrites(ordinaryCommitWrites, commitWrites.length),
+      ], releasePrepared);
       blocks[releasePrepared] = jump([
         ...afterDirtyWrites,
-      ], releaseMode);
-      blocks[releaseMode] = branch(
-        rop('memoryNonzero64', [at('keepReservationPage'), 0, 0, 0]),
-        releaseReleasable, releaseHeld);
-      blocks[releaseReleasable] = jump([
         rop('store64', [at('devicePointer'), reservationReleaseBase, 0, 0]),
         rop('store64', [at('deviceRemaining'),
           stage2Reservation.OBJECT_COUNT, 0, 0]),
       ], preclose);
-      // Releasable waves retire every child here, before any Commit or guard
-      // worker can run. Generic held mode leaves the current group intact.
-      blocks[releaseHeld] = jump([], precloseAccountingInit);
       blocks[releasePrepared].maxVisits = visits[generation];
       blocks[preclose] = branch(
         zero64(at('transport') + stage2Reservation.TRANSPORT.closeOwner),
@@ -648,48 +618,13 @@ function create(context) {
         [precloseTransport, precloseResult]);
 
       blocks[precloseBarrier] = branch({result: precloseValid},
-        'invalid-wave-transport', precloseAccountingInit,
+        'invalid-wave-transport', 'launch-' + suffix,
         precloseBarrierCalls);
-      blocks[precloseAccountingInit] = jump([
-        summaryCopy(at('allocationCheck'), at('beforeFree'), 8),
-        rop('store64', [at('completionPollsRemaining'), 100, 0, 0]),
-      ], precloseAccountingSample);
-      blocks[precloseAccountingSample] = jump([
-        rop('sleep', [1000000, 0, 0, 0]),
-        summaryCopy(reservationBase.addresses.memory,
-          reservationBase.addresses.memoryTemplate, 4096),
-        saveTo(sdk('send', [reservationBase.addresses.memory, 4096, root, 0]),
-          at('transport') + stage2Reservation.TRANSPORT.before0),
-        summaryCopy(at('observedFree'), reservationBase.addresses.memory +
-          stage2Reservation.MEMORY_FREE, 8),
-        rop('decrementMemory64',
-          [at('completionPollsRemaining'), 0, 0, 0]),
-      ], precloseAccountingValid);
-      blocks[precloseAccountingValid] = combinedBranch([
-        zero64(at('transport') + stage2Reservation.TRANSPORT.before0),
-        equal32(reservationBase.addresses.memory + 24, 0),
-      ], 'invalid-baseline-transport', precloseAccountingCompare);
-      blocks[precloseAccountingCompare] = branch(
-        rop('memoryEqual64',
-          [at('observedFree'), at('allocationCheck'), 0, 0]),
-        precloseAccountingBudget, precloseAccountingSettled);
-      blocks[precloseAccountingBudget] = branch(
-        rop('memoryZero64',
-          [at('completionPollsRemaining'), 0, 0, 0]),
-        precloseAccountingSample, 'invalid-baseline-quiescence');
-      // The accounting request proves the child closes completed, but its own
-      // request-local allocation can retire after the reply. Keep that known
-      // observer effect outside the guard/trigger allocation window.
       const launch = 'launch-' + suffix;
 
-      blocks[precloseAccountingSettled] = jump([
-        // The trigger worker keeps the same synchronous control request and
-        // schedule, but allocator ownership is already in its proved state.
+      blocks[launch] = jump([
         copy(reservationBase.addresses.wrap,
           reservationBase.addresses.wrapTemplate, 4096),
-        rop('sleep', [memorySettleIntervalMs * 1000000, 0, 0, 0]),
-      ], launch);
-      blocks[launch] = jump([
         summaryCopy(at('completionPollsRemaining'),
           at('completionPollLimit'), 8),
         call(events.code.signal.offset,
@@ -740,40 +675,25 @@ function create(context) {
         rop('store32', [at('startGeneration'), generation, 0, 0]),
         rop('decrementMemory64', [at('waveRemaining'), 0, 0, 0]),
       ], 'check-0');
-      if (reservation.synchronization) {
-        const rebuild = 'retry-rebuild-start-' + suffix;
+      const rebuild = 'retry-rebuild-start-' + suffix;
 
-        blocks['reject-' + suffix] = branch(
-          rop('memoryNonzero64', [at('keepReservationPage'), 0, 0, 0]),
-          rebuild, 'retry-budget-' + suffix);
-        blocks[rebuild] = jump(reservation.before,
-          addSynchronizedRebuild('retry-rebuild-' + suffix,
-            'retry-check-' + suffix + '-0'));
-      } else {
-        const rebuild = 'retry-rebuild-start-' + suffix;
-
-        blocks['reject-' + suffix] = branch(
-          rop('memoryNonzero64', [at('keepReservationPage'), 0, 0, 0]),
-          rebuild, 'retry-budget-' + suffix);
-        blocks[rebuild] = jump(reservation.before,
-          'retry-loop-' + suffix);
-        blocks['retry-loop-' + suffix] = branch(reservation.loop.test,
-          'retry-after-' + suffix, 'retry-loop-' + suffix,
-          reservation.loop.prefix);
-        blocks['retry-after-' + suffix] = jump(reservation.after,
-          'retry-check-' + suffix + '-0');
-      }
-      const retryChecks = [reservation.checks,
+      blocks[rebuild] = jump([
+        rop('store64', [at('reservationRebuildMatched'), 0, 0, 0]),
+        ...reservation.before,
+      ], addSynchronizedRebuild('retry-rebuild-' + suffix,
+        'retry-check-' + suffix + '-0'));
+      const retryChecks = [reservation.checks, reservation.lowWaterChecks,
         [reservation.rebuildCheck, reservation.expectedCheck]];
 
       retryChecks.forEach((checks, index) => {
         const name = 'retry-check-' + suffix + '-' + index;
 
         blocks[name] = combinedBranch(checks,
-          index ? 'retry-rebuild-budget-' + suffix :
-            'invalid-reservation-' + suffix,
-          index ? 'retry-budget-' + suffix :
-            'retry-check-' + suffix + '-1');
+          index === 2 ? 'retry-rebuild-budget-' + suffix :
+            index === 1 ? 'invalid-reservation-low-water' :
+              'invalid-reservation-' + suffix,
+          index === 2 ? 'retry-budget-' + suffix :
+            'retry-check-' + suffix + '-' + (index + 1));
       });
       blocks['retry-rebuild-budget-' + suffix] = branch(
         rop('memoryZero64',
@@ -782,71 +702,59 @@ function create(context) {
         'reservation-accounting-poll-exhausted');
       addReservationPoll('retry-accounting-poll-' + suffix,
         'retry-budget-' + suffix);
-      blocks['accept-' + suffix] = branch(
-        rop('memoryZero64', [at('acceptedRemaining'), 0, 0, 0]),
-        'reject-' + suffix, 'sequence-' + suffix,
-        [rop('decrementMemory64', [at('acceptedRemaining'), 0, 0, 0])]);
+      blocks['accept-' + suffix] = jump([
+        rop('decrementMemory64', [at('acceptedRemaining'), 0, 0, 0]),
+      ], 'sequence-' + suffix);
       blocks['sequence-' + suffix] = branch(
         rop('memoryZero64', [at('fieldsRemaining'), 0, 0, 0]),
         'sequence-advance-' + suffix, 'phase-complete',
         [rop('decrementMemory64', [at('fieldsRemaining'), 0, 0, 0])]);
       blocks['sequence-advance-' + suffix] = jump(sequenceAdvanceCalls,
-        'reject-' + suffix);
+        rebuild);
       blocks['retry-budget-' + suffix] = branch(
         rop('memoryZero64', [at('waveRemaining'), 0, 0, 0]),
         generation ? 'release-a' : 'release-b', 'budget-exhausted');
     }
 
-    blocks['check-0'] = combinedBranch(transportChecks,
-      'invalid-wave-transport',
-      ordinaryCommitWrites < commitWrites.length ?
-        'check-extended-commit-select' : 'check-1');
-    if (ordinaryCommitWrites < commitWrites.length) {
-      blocks['check-extended-commit-select'] = branch(
-        rop('memoryNonzero64', [at('extendedCommit'), 0, 0, 0]),
-        'check-1', 'check-extended-commit');
-      blocks['check-extended-commit'] = combinedBranch(
-        dirtyTransportChecks(ordinaryCommitWrites, commitWrites.length),
-        'invalid-wave-transport', 'check-1');
-    }
+    blocks['check-0'] = combinedBranch([
+      ...transportChecks,
+      ...dirtyTransportChecks(ordinaryCommitWrites, commitWrites.length),
+    ], 'invalid-wave-transport', 'check-1');
     // Prove a guard-requested empty-path abort before requiring the allocator
     // to return to its prior baseline. A persistent background allocation can
     // prevent settlement without changing the fact that no malformed copy was
     // sent. The ordinary post-settlement outcome checks deliberately repeat
-    // this validation before selecting the retry path.
+    // this validation before terminating the attempt as placement interference.
     blocks['check-1'] = jump([], 'pre-settle-guard-completed');
-    // Take fresh samples after every worker has completed before rebuilding
-    // the reservation. Deferred request teardown can otherwise occupy its
-    // page and move the next generation elsewhere.
+    // The protected copy is already complete. Ignore transient interval minima
+    // while waiting for two consecutive reports at the pinned absolute
+    // baseline; only then may the central-page reservation be rebuilt.
     blocks['settle-entry'] = jump([
-      rop('store64', [at('completionPollsRemaining'), allocatorPollLimit, 0, 0]),
+      rop('store64', [at('baselinePrevious'), 0, 0, 0]),
+      rop('store64',
+        [at('postWaveSettlePollsRemaining'), memorySettlePolls - 1, 0, 0]),
     ], 'settle');
-    const settlePrefix = [...settleMemory];
-
-    append(settlePrefix, 'decrementMemory64',
-      [at('completionPollsRemaining'), 0, 0, 0]);
-    blocks.settle = branch({result: combined},
-      'settle-transition-check', 'check-2', settlePrefix);
-    blocks['settle-transition-check'] = combinedBranch(
-      transitionSettleConditions, 'settle-budget',
-      'settle-transition-adopt');
-    blocks['settle-transition-adopt'] = jump([
-      summaryCopy(at('beforeFree'),
-        at('deferredRestorationExpectedFree'), 8),
-      summaryCopy(at('expectedBeforeFree'),
-        at('deferredRestorationExpectedFree'), 8),
-      summaryCopy(at('heldFree'),
-        at('deferredRestorationHeldFree'), 8),
-      rop('store64', [at('deferredRestorationObserved'), 1, 0, 0]),
-    ], 'check-2');
-    blocks['settle-budget'] = branch(
-      rop('memoryZero64', [at('completionPollsRemaining'), 0, 0, 0]),
-      'settle', 'invalid-memory-restoration');
+    blocks.settle = jump(settleMemory, 'settle-transport');
+    blocks['settle-transport'] = combinedBranch(settleTransportChecks,
+      'invalid-memory-restoration', 'settle-baseline');
+    blocks['settle-baseline'] = combinedBranch(settleBaselineChecks,
+      'settle-retry', 'check-2');
+    blocks['settle-retry'] = branch(
+      rop('memoryZero64',
+        [at('postWaveSettlePollsRemaining'), 0, 0, 0]),
+      'settle-record', 'invalid-memory-restoration', [
+        summaryCopy(at('baselinePrevious'), at('observedFree'), 8),
+      ]);
+    blocks['settle-record'] = jump([
+        rop('decrementMemory64',
+          [at('postWaveSettlePollsRemaining'), 0, 0, 0]),
+    ], 'settle');
     blocks['check-2'] = combinedBranch(outcomeChecks,
       'invalid-wave-outcome', 'outcome-guard-completed');
     const guardDecisions = [
       ['completed', waveSummaryBase + guardSummaryOffset +
         completedDecision - completedFlag],
+      ['claim-accounting', waveSummaryBase + claimAccountingResultOffset],
       ['guard-accounting', waveSummaryBase + guardAccountingResultOffset],
     ];
 
@@ -881,7 +789,7 @@ function create(context) {
       if (includeTiming) {
         const last = waveLayout.byRole[compoundRoles.at(-1)];
 
-        for (const role of ['commit', 'guard0', 'guard1'])
+        for (const role of ['commit', 'guard0', 'guard1', 'guard2'])
           results.push(append(prefix, 'memoryLessThan64',
             [waveSummaryBase + last.endOffset,
               waveSummaryBase + waveLayout.byRole[role].endOffset, 0, 0]));
@@ -891,20 +799,21 @@ function create(context) {
     };
     const compoundAbort = compoundCheck(0x2eea02, false);
     const compoundNormal = compoundCheck(0x2eec02, true);
-    const preSettleGuardDecisions = [
-      ['completed', waveSummaryBase + guardSummaryOffset +
-        completedDecision - completedFlag],
-      ['guard-accounting', waveSummaryBase + guardAccountingResultOffset],
-    ];
-
-    preSettleGuardDecisions.forEach(([name, decision], index) => {
-      blocks['pre-settle-guard-' + name] = branch(
-        rop('memoryNonzero32', [decision, 0, 0, 0]),
-        index + 1 < preSettleGuardDecisions.length ?
-          'pre-settle-guard-' + preSettleGuardDecisions[index + 1][0] :
-          'settle-entry',
-        'pre-settle-abort-check');
-    });
+    blocks['pre-settle-guard-completed'] = branch(
+      rop('memoryNonzero32',
+        [waveSummaryBase + claimAccountingResultOffset, 0, 0, 0]),
+      'pre-settle-guard-completed-flag', 'pre-settle-claim-abort-check');
+    blocks['pre-settle-guard-completed-flag'] = branch(
+      rop('memoryNonzero32', [waveSummaryBase + guardSummaryOffset +
+        completedDecision - completedFlag, 0, 0, 0]),
+      'pre-settle-guard-accounting', 'pre-settle-abort-check');
+    blocks['pre-settle-guard-accounting'] = branch(
+      rop('memoryNonzero32',
+        [waveSummaryBase + guardAccountingResultOffset, 0, 0, 0]),
+      'settle-entry', 'pre-settle-abort-check');
+    blocks['pre-settle-claim-abort-check'] = combinedBranch(
+      claimAbortOutcomeChecks,
+      'invalid-wave-outcome', 'pre-settle-trigger-abort');
     blocks['pre-settle-abort-check'] = combinedBranch(outcomeChecks,
       'invalid-wave-outcome', 'pre-settle-trigger-abort');
     addCanonicalCheck('pre-settle-trigger-abort', 'trigger', 0x2eea02,
@@ -916,7 +825,7 @@ function create(context) {
       'invalid-wave-outcome', 'pre-settle-safe-abort', compoundAbort.prefix);
     blocks['pre-settle-safe-abort'] = jump([
       recordOutcome(OUTCOME.ABORTED_BEFORE_COPY),
-    ], 'settle-entry');
+    ], 'pre-copy-interference');
 
     addCanonicalCheck('outcome-trigger-abort', 'trigger', 0x2eea02,
       'invalid-wave-outcome', 'outcome-compound-abort-select');
@@ -927,18 +836,11 @@ function create(context) {
       'invalid-wave-outcome', 'outcome-safe-abort', compoundAbort.prefix);
     addCanonicalCheck('outcome-trigger-normal', 'trigger', 0x2eec02,
       'invalid-wave-outcome', 'check-3');
+    // A failed placement predicate invalidates this released reservation.
+    // Do not rebuild locally or admit another wave from the same attempt.
     blocks['outcome-safe-abort'] = jump([
       recordOutcome(OUTCOME.ABORTED_BEFORE_COPY),
-    ], 'outcome-safe-abort-reservation-mode');
-    // Once a released reservation observes an exact background transition,
-    // aggregate accounting no longer proves its former page stayed free.
-    blocks['outcome-safe-abort-reservation-mode'] = branch(
-      rop('memoryNonzero64', [at('keepReservationPage'), 0, 0, 0]),
-      'outcome-safe-abort-transition-check', 'reject-select');
-    blocks['outcome-safe-abort-transition-check'] = branch(
-      rop('memoryNonzero64',
-        [at('deferredRestorationObserved'), 0, 0, 0]),
-      'reject-select', 'pre-copy-background-transition');
+    ], 'pre-copy-interference');
 
     blocks['check-3'] = branch(zero64(compoundTriggerRunFlag),
       'check-compound-normal', 'check-timing');
@@ -955,19 +857,15 @@ function create(context) {
     blocks['completion-timeout'] = terminal(3, [rop('memcpy',
       [at('completionResults'), {state64: R.completionResultSource},
         poolResultBytes, 0])]);
-    blocks['reject-select'] = selectGeneration('reject-a', 'reject-b');
+    blocks['reject-select'] = selectGeneration(
+      'retry-rebuild-start-a', 'retry-rebuild-start-b');
     blocks['accept-select'] = selectGeneration('accept-a', 'accept-b');
 
-    blocks.accepted = branch(
-      rop('memoryNonzero64',
-        [at('deferredRestorationObserved'), 0, 0, 0]),
-      'accepted-normal', 'semantic-verification-required');
-    blocks['accepted-normal'] = jump([
+    blocks.accepted = jump([
       rop('store64', [at('seriesTerminal'), 1, 0, 0]),
     ], 'accepted-done');
     blocks['accepted-done'] = terminal(1);
-    blocks['semantic-verification-required'] = terminal(9);
-    blocks['pre-copy-background-transition'] = terminal(10);
+    blocks['pre-copy-interference'] = terminal(9);
     blocks['phase-invalid-done'] = terminal(5);
 
     blocks['invalid-baseline-quiescence'] = terminal(6);
@@ -981,6 +879,8 @@ function create(context) {
       ['invalid-reservation-a', 4],
       ['invalid-reservation-b', 5],
       ['invalid-terminal-reservation', 4],
+      ['invalid-reservation-low-water', 6],
+      ['semantic-terminal-read-failed', 7],
     ].forEach(([name, reason]) => {
       blocks[name] = terminal(2, [
         rop('store64', [at('invalidReason'), reason, 0, 0]),
@@ -1004,4 +904,5 @@ function create(context) {
 
 module.exports = {create, OUTCOME, OUTCOME_BYTES,
   ORDINARY_COMMIT_DIRTY_BLOCKS, RETAINED_COMMIT_DIRTY_BLOCKS,
+  COMMIT_FILE_BYTES,
   DIRTY_BANK_PAGE_CAPACITY, DIRTY_BANK_OFFSETS};
