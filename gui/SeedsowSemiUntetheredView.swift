@@ -23,8 +23,6 @@ enum ArtemisGame: String, CaseIterable, Identifiable {
         }
     }
 
-    var supportsSeedsowFS: Bool { self == .seedsow }
-
     var httpModeInstruction: String {
         switch self {
         case .seedsow:

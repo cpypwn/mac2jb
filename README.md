@@ -54,7 +54,7 @@ Offline Ethernet settings to stop and restore it manually when finished.
 ## install kaiHEN
 
 mac2jb places kaiHEN first, with four entry points: **Civilization VII**,
-**Artemis Launcher**, **SmileBASIC 4**, and **Minecraft**. choose the matching button on the
+the **Artemis games**, **SmileBASIC 4**, and **Minecraft**. choose the matching button on the
 main screen under **kaiHEN installer**. **Upstream updates** checks the [kaiHEN releases](https://github.com/ouncebrew/kaihen/releases)
 and other bundled components.
 
@@ -69,56 +69,48 @@ uses the pinned release instead and says so in the activity log.
 
 ### Civilization VII
 
-the [Civ7 kaiHEN host](https://github.com/s8n/civ7-fs-kaihen) uses the
-saved CivSwitch Remote JS Loader. select **Jailbreak with CivSwitch** under Civilization VII,
-enter the Switch IPv4 address, and open the saved loader with **Load Game**.
-if this is the first run, use **Open first-time setup**. before sending the loader
-through the game's chat screen, switch the on-screen keyboard to english (qwerty),
-without a pinyin/ime candidate bar. then install its boot trigger. leave an SD card
-in the Switch; the host transfers kaiHEN files after FS succeeds. confirm that
-the loader is open, and choose **Jailbreak with CivSwitch**. wait
-for the HEN PID and completion message before leaving the game.
+select **Jailbreak with CivSwitch** under Civilization VII, enter the Switch
+IPv4 address, and open the saved CivSwitch Remote JS Loader with **Load Game**.
+if this is the first run, use **Open first-time setup**; before sending the
+loader through the game's chat screen, switch the on-screen keyboard to english
+(qwerty), without a pinyin/ime candidate bar, then install its boot trigger.
+confirm that the loader is open, and choose **Jailbreak with CivSwitch**.
 
-to use [Nerisma's CivSwitchFS](https://github.com/ItsNerisma/CivSwitchFS) instead, choose it as the
-CivSwitch host in developer options. **Jailbreak with CivSwitch** and **Run CivSwitchFS** then run
-CivSwitchFS on its own. when it succeeds, **Install kaiHEN** is optional: it copies the kaiHEN
-20261201.1 files to the inserted SD card and starts kaiHEN.
-
-the **Semi-untethered · experimental** option in the Civilization VII setup
-window installs a persistent kaiHEN trigger. later **Load Game** launches can
-run without the Mac host. it reads kaiHEN from the SD card and accepts only
-the files from the [kaiHEN 20261201.1 release](https://github.com/ouncebrew/kaihen/releases/tag/20261201.1):
+this installs a persistent, semi-untethered kaiHEN trigger: later **Load Game**
+launches boot kaiHEN without the Mac host. it reads kaiHEN from the SD card.
+by default it installs s8n's trigger save and accepts only the files from the
+[kaiHEN 20261201.1 release](https://github.com/ouncebrew/kaihen/releases/tag/20261201.1):
 copy that release's `sdcard/` folder to the card's root, then copy its
-`bootstrap.bin` to `/kaihen/bin/bootstrap.bin` on the card. the standard
-jailbreaks install the same release with **Pinned (reviewed)**; with **Latest
-release** they can install a newer one, so copy the files again after using one.
+`bootstrap.bin` to `/kaihen/bin/bootstrap.bin` on the card. to use
+[SeanHeuc's Civ-Autoloader](https://github.com/SeanHeuc/Civ-Autoloader) 1.5
+instead, choose it under **Semi-untethered** in developer options; it needs
+kaiHEN 20261127.1 or newer, with `bootstrap.bin` in `/kaihen`.
 
-to use [SeanHeuc's Civ-Autoloader](https://github.com/SeanHeuc/Civ-Autoloader) 1.5 instead, choose it
-under **Semi-untethered** in developer options. it installs Civ-Autoloader's save through the same
-loader, and **Load Game** then runs CivSwitchFS and boots kaiHEN on its own. it needs kaiHEN
-20261127.1 or newer on the card: copy the release's `sdcard/` folder to the card's root, then copy
-its `bootstrap.bin` to `/kaihen/bootstrap.bin`.
+the tethered FS path — the [Civ7 kaiHEN host](https://github.com/s8n/civ7-fs-kaihen)
+and [Nerisma's CivSwitchFS](https://github.com/ItsNerisma/CivSwitchFS), which run
+kaiHEN from the Mac each launch — stays available in developer options under
+**CivSwitch host** (**Run kaiHEN** / **Run CivSwitchFS**).
 
-### Artemis Launcher
+### Seedsow Lullaby / Hamidashi Creative Demo / Jinki: Resurrection
 
-select **Jailbreak with Artemis** to open the Artemis Launcher window, then pick
-the game from the **Game** menu: **Seedsow Lullaby**, **Hamidashi Creative Demo**,
-or **Jinki: Resurrection**. open the game's Artemis launcher save and enter HTTP
+select **Jailbreak with Artemis FS** to open the window, then pick the game from
+the **Game** menu: **Seedsow Lullaby**, **Hamidashi Creative Demo**, or
+**Jinki: Resurrection**. open the game's Artemis launcher save and enter HTTP
 mode (press **Y**; on Jinki: Resurrection, hold **Minus** for recovery mode).
 enter the Switch IPv4 address in mac2jb, confirm that HTTP mode is open, then
-upload. keep the game and mac2jb open while the host runs.
+upload. keep the game and mac2jb open while it runs.
 
-Seedsow Lullaby also offers **Jailbreak with Seedsow FS**, which transfers kaiHEN
-files to the inserted SD card after FS succeeds.
-
-the **Semi-untethered · experimental** option uploads the selected game's Lua
-save scripts over HTTP, using the
+this is the semi-untethered path: it uploads the selected game's Lua save
+scripts over HTTP, using the
 [Seedsow uploader](https://gitlab.com/rushinz/seedsow-semi-untethered),
 [Hamidashi uploader](https://github.com/leanne-purple/hamidashi-semi-untethered),
-or [Jinkies uploader](https://github.com/cpypwn/Jinkies).
-it requires an existing Artemis save in HTTP mode and kaiHEN files on the SD card.
-back up the save before uploading.
-uploading its scripts does not verify FS escalation.
+or [Jinkies uploader](https://github.com/cpypwn/Jinkies). later launches boot
+kaiHEN from the save without the Mac. it requires an existing Artemis save in
+HTTP mode and kaiHEN files on the SD card. back up the save before uploading.
+
+the tethered FS path — [Malev0's Seedsow FS kaiHEN](https://github.com/Malev0/seedsow-fs-kaihen),
+which runs kaiHEN from the Mac each launch for Seedsow Lullaby — stays available
+in developer options under **Seedsow Lullaby (FS)**.
 
 ### SmileBASIC 4
 

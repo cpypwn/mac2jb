@@ -467,10 +467,12 @@ struct ContentView: View {
                     }
                     Divider().overlay(.white.opacity(0.04))
                     VStack(alignment: .leading, spacing: 10) {
-                        Text("Artemis Launcher").font(.system(size: 16, weight: .semibold))
+                        Text("Seedsow Lullaby / Hamidashi Creative Demo / Jinki: Resurrection")
+                            .font(.system(size: 16, weight: .semibold))
+                            .fixedSize(horizontal: false, vertical: true)
                         Text("Use the Artemis loader’s HTTP mode to run kaiHEN")
                             .font(.system(size: 12)).foregroundStyle(Mac2jbTheme.muted)
-                        Button("Jailbreak with Artemis") { showSeedsowKaiHENSetup = true }
+                        Button("Jailbreak with Artemis FS") { showSeedsowKaiHENSetup = true }
                             .buttonStyle(PrimaryActionStyle(large: true))
                             .disabled(configurationLocked || updater.blocksNewSession)
                     }
@@ -1400,30 +1402,16 @@ struct ContentView: View {
 
     private var civSwitchKaiHENSection: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text(civSwitchHost == .nerisma
-                 ? "Runs Nerisma’s CivSwitchFS first. When it succeeds, you can install kaiHEN with an SD card inserted. Requires firmware 23.0.1 and a physical Civilization VII v1.0.0 cartridge."
-                 : "Keep an SD card inserted. mac2jb transfers the files during the jailbreak. Requires firmware 23.0.1 and a physical Civilization VII v1.0.0 cartridge.")
+            Text("Installs the semi-untethered save so Civilization VII boots kaiHEN without the Mac. Requires firmware 23.0.1 and a physical Civilization VII v1.0.0 cartridge; keep an SD card inserted with the kaiHEN files. Choose the semi-untethered source in developer options.")
                 .font(.system(size: 12)).foregroundStyle(Mac2jbTheme.muted)
                 .fixedSize(horizontal: false, vertical: true)
             Button("Jailbreak with CivSwitch") {
-                let address = civSwitchConsoleAddress.trimmingCharacters(in: .whitespacesAndNewlines)
-                if civSwitchHost == .nerisma {
-                    nerisma.start(consoleAddress: address, runtimeRoot: model.runtime?.root)
-                    if nerisma.phase != .idle { showCivSwitchSetup = false }
-                } else {
-                    kaiHEN.start(consoleAddress: address, runtimeRoot: model.runtime?.root)
-                    if kaiHEN.phase != .idle { showCivSwitchSetup = false }
-                }
-            }
-            .buttonStyle(PrimaryActionStyle())
-            .disabled(!civLoaderConfirmed || !civSwitchAddressValid || model.runtime == nil || configurationLocked || updater.blocksNewSession)
-            Button("Semi-untethered · experimental") {
                 civKaiHEN.startInstall(
                     consoleAddress: civSwitchConsoleAddress.trimmingCharacters(in: .whitespacesAndNewlines),
                     runtimeRoot: model.runtime?.root, source: civSemiSource)
                 if civKaiHEN.phase != .idle { showCivSwitchSetup = false }
             }
-            .buttonStyle(.bordered)
+            .buttonStyle(PrimaryActionStyle())
             .disabled(!civLoaderConfirmed || !civSwitchAddressValid || model.runtime == nil ||
                       configurationLocked || updater.blocksNewSession)
             if civSemiSource == .civAutoloader {
@@ -1476,10 +1464,10 @@ struct ContentView: View {
     }
 
     private var seedsowKaiHENSetup: some View {
-        sheetFrame(title: "Artemis Launcher", subtitle: "Run kaiHEN through the Artemis loader.",
+        sheetFrame(title: artemisGame.displayName, subtitle: "Install the semi-untethered jailbreak save.",
                    compact: true,
                    close: { showSeedsowKaiHENSetup = false },
-                   closeDisabled: seedsowKaiHEN.isRunning || seedsowSemiUntethered.isRunning) {
+                   closeDisabled: seedsowSemiUntethered.isRunning) {
             VStack(alignment: .leading, spacing: 14) {
                 HStack(spacing: 8) {
                     Text("Game").font(.system(size: 11, weight: .medium))
@@ -1492,7 +1480,7 @@ struct ContentView: View {
                     }
                     .menuStyle(.button).menuIndicator(.hidden)
                     .buttonStyle(.plain)
-                    .disabled(configurationLocked || seedsowKaiHEN.isRunning || seedsowSemiUntethered.isRunning)
+                    .disabled(configurationLocked || seedsowSemiUntethered.isRunning)
                 }
                 Text("\(artemisGame.httpModeInstruction) Keep the game open and the Switch and Mac on the same network.")
                     .font(.system(size: 12)).foregroundStyle(Mac2jbTheme.muted)
@@ -1503,15 +1491,6 @@ struct ContentView: View {
                     .font(.system(size: 12, weight: .medium))
                     .foregroundStyle(ink)
                     .disabled(configurationLocked)
-                if artemisGame.supportsSeedsowFS {
-                    Button("Jailbreak with Seedsow FS") {
-                        seedsowKaiHEN.start(consoleAddress: civSwitchConsoleAddress.trimmingCharacters(in: .whitespacesAndNewlines),
-                                             runtimeRoot: model.runtime?.root)
-                        if seedsowKaiHEN.phase != .idle { showSeedsowKaiHENSetup = false }
-                    }
-                    .buttonStyle(PrimaryActionStyle())
-                    .disabled(!seedsowHTTPConfirmed || !civSwitchAddressValid || model.runtime == nil || configurationLocked || updater.blocksNewSession)
-                }
                 SeedsowSemiUntetheredView(
                     model: seedsowSemiUntethered,
                     runtimeRoot: model.runtime?.root,
@@ -1520,7 +1499,7 @@ struct ContentView: View {
                     address: $civSwitchConsoleAddress)
             }
         }
-        .interactiveDismissDisabled(seedsowKaiHEN.isRunning || seedsowSemiUntethered.isRunning)
+        .interactiveDismissDisabled(seedsowSemiUntethered.isRunning)
     }
 
     private var mcSwitchKaiHENSetup: some View {
@@ -1647,8 +1626,8 @@ struct ContentView: View {
                         .disabled(configurationLocked || updater.blocksNewSession)
                     }
                     Text(civSwitchHost == .nerisma
-                         ? "Nerisma runs CivSwitchFS. kaiHEN is an optional install after it succeeds. Jailbreak with CivSwitch also uses this host."
-                         : "s8n runs kaiHEN through civ7-fs-kaihen. Jailbreak with CivSwitch also uses this host.")
+                         ? "Nerisma runs CivSwitchFS. kaiHEN is an optional install after it succeeds. This is the tethered FS fallback; the main Jailbreak with CivSwitch button installs the semi-untethered save."
+                         : "s8n runs kaiHEN through civ7-fs-kaihen. This is the tethered FS fallback; the main Jailbreak with CivSwitch button installs the semi-untethered save.")
                         .font(.system(size: 11)).foregroundStyle(Mac2jbTheme.muted)
                     civSwitchAddressField
                     Toggle("Load Game opened the CivSwitch JS loader", isOn: $civLoaderConfirmed)
@@ -1725,6 +1704,29 @@ struct ContentView: View {
                          : "Installs s8n’s kaiHEN trigger save. Load Game then runs kaiHEN. mac2jb backs up your saves first.")
                         .font(.system(size: 11)).foregroundStyle(Mac2jbTheme.muted)
                         .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            panel {
+                VStack(alignment: .leading, spacing: 12) {
+                    Text("Seedsow Lullaby (FS)").font(.system(size: 15, weight: .semibold))
+                    Text("Runs Malev0’s Seedsow FS kaiHEN from the Mac each launch. Open the Artemis launcher save in Seedsow Lullaby and press Y for HTTP mode. Keep an SD card inserted; mac2jb transfers the kaiHEN files after FS succeeds.")
+                        .font(.system(size: 11)).foregroundStyle(Mac2jbTheme.muted)
+                        .fixedSize(horizontal: false, vertical: true)
+                    civSwitchAddressField
+                    Toggle("Artemis loader HTTP mode is open after pressing Y", isOn: $seedsowHTTPConfirmed)
+                        .toggleStyle(.checkbox).font(.system(size: 12)).disabled(configurationLocked)
+                    HStack(spacing: 16) {
+                        Button("Jailbreak with Seedsow FS") {
+                            seedsowKaiHEN.start(consoleAddress: civSwitchConsoleAddress.trimmingCharacters(in: .whitespacesAndNewlines),
+                                                runtimeRoot: model.runtime?.root)
+                        }
+                        .disabled(!seedsowHTTPConfirmed || !civSwitchAddressValid || model.runtime == nil ||
+                                  configurationLocked || updater.blocksNewSession)
+                        if seedsowKaiHEN.isRunning {
+                            Button(seedsowKaiHEN.phase == .stopping ? "Stopping…" : "Stop", role: .destructive) { seedsowKaiHEN.stop() }
+                                .disabled(seedsowKaiHEN.phase == .stopping)
+                        }
+                    }
                 }
             }
             panel { keyboardControls }.id("keyboard-controls")
