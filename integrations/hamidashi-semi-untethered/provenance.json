@@ -1,0 +1,24 @@
+{
+  "source": "https://github.com/leanne-purple/hamidashi-semi-untethered",
+  "commit": "d3109af9a2f8027d6ce5181b26693445cc7f0e88",
+  "game": "Hamidashi Creative Demo",
+  "titleId": "0100848014154000",
+  "license": "GPL-2.0",
+  "files": {
+    "lua/core2.lua": "e284bdfa2edf1877447df92281d991e2e0cf87b232eff45b48d7ec26609f5d07",
+    "lua/exploita2.lua": "d409e3482d7979f6c0dcc6b4aefce79600ae507c7a721e751ba0e85609ba3aed",
+    "lua/inject2.lua": "5d3b0dcfcdc389f57e6693f562e605f3e7c6a4abb4e7af0317fff31ad7cc6fd2",
+    "lua/s2_fs.lua": "6adeb7ee2c0c7214e049b24edf0d097c7eabe84cd84b19ccc41f5580be2340b3",
+    "lua/s2_fshlp.lua": "668f694bc3579dc1856d144fbcf70c658b76d9854ca796f2d00d6caf10ca408f",
+    "lua/s2_kaihen.lua": "87d8ef6226743d9a050acc63e31e872f455065253c9fc385b2626c44858f6ead",
+    "lua/s2_kh_ro.lua": "8c8f81ba41fe2fff8a1a37e4dd2d83cccfdfbde76926028c0ee5b801b0402550",
+    "lua/s2_main.lua": "04a75c3c68c739cf7a839e7f0f4bde0ab986b255acd2dd785be31bba17c02d2b",
+    "lua/s2_prim.lua": "f67784dcd35d544fc535eaba758817dce385e748147bf347a3737ef903784378",
+    "lua/s2_promote.lua": "4a482fb38bde3d9f5dcbe675742329f2b3a9e812e72f1e940d66490b9bc2b74e",
+    "lua/s2_race.lua": "786ad626b3ab3cdc515be05fc9a97de4c4da9b51ce6c820e595a79a0b4fb9bbe",
+    "lua/s2_rt.lua": "cb3056127c882bf3e2b7b086073102a3e83a47c1b221649df4e7a0dcd11f6012",
+    "lua/s2_scan.lua": "d576a872f2d8639511884f77985ff890e3376ef608b088f60f2fa67a3c6b958e",
+    "lua/s2_wave.lua": "40e2b2d8a30f47bb0a6bb18242252e949ddb3452d9b918f293497b4672efe04b",
+    "tools/upload-semi-untethered.cjs": "886a0b20791178844111f729fbd27f8964f143bb66b70aa13ed76cac1dfe4f53"
+  }
+}

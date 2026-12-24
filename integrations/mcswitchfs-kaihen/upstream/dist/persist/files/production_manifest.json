@@ -1,0 +1,30 @@
+{
+    "format_version": 2,
+    "header": {
+        "description": "Payload runner pack",
+        "name": "Payload runner",
+        "uuid": "555251d1-365e-45ea-a334-ec71dd3d0f0c",
+        "version": [0, 0, 1],
+        "min_engine_version": [ 1, 26, 50 ]
+    },
+    "modules": [
+        {
+            "description": "Payload runner pack",
+            "type": "resources",
+            "uuid": "a41c65ca-f10d-4338-b559-8ee98d50d572",
+            "version": [0, 0, 1]
+        }
+    ],
+    "subpacks": [
+        {
+            "folder_name": "net",
+            "name": "Remote JS Loader (bedROP)",
+            "memory_tier": 0
+        },
+        {
+            "folder_name": "kaihen",
+            "name": "kaiHEN (MCSwitchFS)",
+            "memory_tier": 1
+        }
+    ]
+}

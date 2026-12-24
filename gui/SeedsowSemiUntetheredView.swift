@@ -2,6 +2,46 @@ import Combine
 import Foundation
 import SwiftUI
 
+enum ArtemisGame: String, CaseIterable, Identifiable {
+    case seedsow, hamidashi, jinki
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .seedsow: return "Seedsow Lullaby"
+        case .hamidashi: return "Hamidashi Creative Demo"
+        case .jinki: return "Jinki: Resurrection"
+        }
+    }
+
+    var uploadScript: String {
+        switch self {
+        case .seedsow: return "integrations/seedsow-semi-untethered/upload.cjs"
+        case .hamidashi: return "integrations/hamidashi-semi-untethered/upload.cjs"
+        case .jinki: return "integrations/jinki-semi-untethered/upload.cjs"
+        }
+    }
+
+    var supportsSeedsowFS: Bool { self == .seedsow }
+
+    var httpModeInstruction: String {
+        switch self {
+        case .seedsow:
+            return "Load your Artemis launcher save in Seedsow Lullaby, then press Y to open HTTP mode."
+        case .hamidashi:
+            return "Launch Hamidashi Creative Demo to the Artemis launcher menu, then press Y to open its HTTP server on port 8080."
+        case .jinki:
+            return "At the Jinki: Resurrection launcher, hold Minus to boot recovery mode, which opens its HTTP server on port 8080."
+        }
+    }
+
+    var httpConfirmLabel: String {
+        self == .jinki ? "Recovery HTTP mode is open after holding Minus"
+                       : "Artemis loader HTTP mode is open after pressing Y"
+    }
+}
+
 @MainActor final class SeedsowSemiUntetheredModel: ObservableObject {
     @Published private(set) var isRunning = false
     @Published private(set) var status = ""
@@ -10,7 +50,7 @@ import SwiftUI
     private var process: Process?
     private var attempt = UUID()
 
-    func start(address: String, runtimeRoot: URL?) {
+    func start(address: String, runtimeRoot: URL?, game: ArtemisGame) {
         guard !isRunning else { return }
         guard CivSwitchModel.validIPv4(address) else {
             status = "Enter a valid Switch IPv4 address"
@@ -21,10 +61,10 @@ import SwiftUI
             return
         }
         let node = runtimeRoot.appendingPathComponent("node")
-        let script = runtimeRoot.appendingPathComponent("integrations/seedsow-semi-untethered/upload.cjs")
+        let script = runtimeRoot.appendingPathComponent(game.uploadScript)
         guard FileManager.default.isExecutableFile(atPath: node.path),
               FileManager.default.fileExists(atPath: script.path) else {
-            status = "The Seedsow uploader is missing from this app"
+            status = "The \(game.displayName) uploader is missing from this app"
             return
         }
 
@@ -40,7 +80,7 @@ import SwiftUI
         attempt = UUID()
         let current = attempt
         activity = ""
-        status = "Uploading Seedsow scripts"
+        status = "Uploading \(game.displayName) scripts"
         isRunning = true
         do { try task.run() }
         catch {
@@ -63,7 +103,7 @@ import SwiftUI
 
     func stop() {
         guard let process, process.isRunning else { return }
-        status = "Stopping Seedsow upload"
+        status = "Stopping upload"
         process.terminate()
     }
 
@@ -86,6 +126,7 @@ struct SeedsowSemiUntetheredView: View {
     @ObservedObject var model: SeedsowSemiUntetheredModel
     let runtimeRoot: URL?
     let canStart: Bool
+    let game: ArtemisGame
     @Binding var address: String
     @State private var confirmUpload = false
 
@@ -118,13 +159,13 @@ struct SeedsowSemiUntetheredView: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .confirmationDialog("Modify the Seedsow save?", isPresented: $confirmUpload,
+        .confirmationDialog("Modify the \(game.displayName) save?", isPresented: $confirmUpload,
                             titleVisibility: .visible) {
             Button("Upload scripts", role: .destructive) {
-                model.start(address: address, runtimeRoot: runtimeRoot)
+                model.start(address: address, runtimeRoot: runtimeRoot, game: game)
             }
         } message: {
-            Text("The uploader writes and replaces Lua files in the current Seedsow save. Back up the save before continuing.")
+            Text("The uploader writes and replaces Lua files in the current \(game.displayName) save. Back up the save before continuing.")
         }
     }
 }

@@ -1,0 +1,23 @@
+{
+  "source": "https://github.com/CanadaBry/MCSwitchFS-kaiHEN",
+  "commit": "e666fa3c57bec4b780134d2b0a198a3056877eec",
+  "release": "v0.1.0",
+  "merged": {
+    "source": "https://github.com/ItsNerisma/CivSwitchFS"
+  },
+  "chainAdaptedFrom": "https://github.com/s8n/CivSwitchFS-kaiHEN",
+  "loader": "https://github.com/falsidge/bedROP",
+  "testedConfiguration": "Switch 2 firmware 23.0.1, Minecraft 1.26.62, kaiHEN 20261201",
+  "kaihenRelease": "https://github.com/s8n/CivSwitchFS-kaiHEN/releases/tag/20261201",
+  "kaihenUpstreamRelease": "https://github.com/ouncebrew/kaihen/releases/tag/20261201",
+  "license": "GPL-2.0",
+  "files": {
+    "dist/persist/persist-send.mjs": "e4d830c8396525b25fcecc8d1eb0c790623c464dfc096cb657b76046fd0b0bfb",
+    "dist/persist/persist_deploy.js": "4a0f787f6b73e3dd3a1b9d043efe2038f57c3065916323bbc2a2c40311b8a0be",
+    "dist/persist/files.json": "82476f8d45dab23261685b1efb6be4cdf0f493c3dc8d193eb3dc4d06e04e4cc5",
+    "dist/persist/files/core.js": "f8fe7e6299ad5273daf99a6ad2aa0112ddad38d9622dd0da2a6e31ada030e382",
+    "dist/persist/files/upgraded_main.js": "35ea323f197bb68f829910be89d44d2d1c37f8176e7ba4d1b2492499ba2ac566",
+    "dist/persist/files/persist.json": "ce6a6f0c25d21f1981a89d8855d8157fe95be9592038e563821e68c15db8629d",
+    "dist/persist/files/production_manifest.json": "bbd3afb96621138d5bd4159cd0b90b63ebea5fee0b28c3d95490026d94bd8b86"
+  }
+}

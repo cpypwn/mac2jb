@@ -1,0 +1,14 @@
+# Node
+node_modules/
+dist/
+.build/
+npm-debug.log*
+
+# Generated compression output
+*.hex
+
+# Logs
+logs/
+
+# Tests
+test-payloads/

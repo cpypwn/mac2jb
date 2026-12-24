@@ -71,6 +71,9 @@ civswitch_tests=(integrations/civswitch/probe.test.cjs integrations/civswitch/in
 "$NODE_BINARY" --test integrations/kaihen/launch.test.cjs integrations/kaihen/ns2jb-launch.test.cjs integrations/kaihen/channel.test.cjs
 "$NODE_BINARY" --test integrations/seedsow-kaihen/launch.test.cjs
 "$NODE_BINARY" integrations/seedsow-semi-untethered/upload.cjs --check
+"$NODE_BINARY" integrations/hamidashi-semi-untethered/upload.cjs --check
+"$NODE_BINARY" integrations/jinki-semi-untethered/upload.cjs --check
+"$NODE_BINARY" integrations/mcswitchfs-kaihen/launch.cjs --check
 "$NODE_BINARY" --test integrations/civswitchfs-kaihen/launch.test.cjs
 "$NODE_BINARY" --test integrations/civswitchfs-nerisma/launch.test.cjs
 "$NODE_BINARY" --test integrations/civ-autoloader/launch.test.cjs
@@ -147,6 +150,9 @@ bash -n "$PAYLOAD/integrations/offline-ethernet/helper.sh"
 perl -c "$PAYLOAD/integrations/offline-ethernet/Responder.pl"
 "$NODE_BINARY" "$PAYLOAD/integrations/civswitch/verify.cjs" --runtime
 "$NODE_BINARY" "$PAYLOAD/integrations/seedsow-semi-untethered/upload.cjs" --check
+"$NODE_BINARY" "$PAYLOAD/integrations/hamidashi-semi-untethered/upload.cjs" --check
+"$NODE_BINARY" "$PAYLOAD/integrations/jinki-semi-untethered/upload.cjs" --check
+"$NODE_BINARY" "$PAYLOAD/integrations/mcswitchfs-kaihen/launch.cjs" --check
 "$NODE_BINARY" --check "$PAYLOAD/integrations/civswitch/install-persistent.cjs"
 "$NODE_BINARY" --check "$PAYLOAD/integrations/civswitch/backup-single.js"
 "$NODE_BINARY" --check "$PAYLOAD/integrations/civswitchfs-kaihen/launch.cjs"

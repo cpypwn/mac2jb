@@ -1,0 +1,22 @@
+{
+  "script": "persist_deploy.js",
+  "marker": "files/persist.json",
+  "files": [
+    {
+      "save": "user0:/games/com.mojang/resource_packs/payload/subpacks/kaihen/hbui/main.js",
+      "local": "files/upgraded_main.js"
+    },
+    {
+      "save": "user0:/games/com.mojang/resource_packs/payload/subpacks/kaihen/hbui/core.js",
+      "local": "files/core.js"
+    },
+    {
+      "save": "user0:/games/com.mojang/resource_packs/payload/subpacks/kaihen/hbui/persist.json",
+      "local": "files/persist.json"
+    },
+    {
+      "save": "user0:/games/com.mojang/resource_packs/payload/manifest.json",
+      "local": "files/production_manifest.json"
+    }
+  ]
+}

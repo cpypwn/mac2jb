@@ -1,0 +1,15 @@
+{
+  "release": "20261201-civswitchfs",
+  "zipName": "kaiHEN-20261201-civswitchfs.zip",
+  "extractDir": "kaiHEN-20261201-civswitchfs",
+  "url": "https://github.com/s8n/CivSwitchFS-kaiHEN/releases/download/20261201/kaiHEN-20261201-civswitchfs.zip",
+  "zipSha256": "4d2c0aa9f242951ce166f915dabf47e8922d2a814051c2a94cff85258a7fe31b",
+  "zipBytes": 21028649,
+  "upstream": {
+    "release": "https://github.com/ouncebrew/kaihen/releases/tag/20261201",
+    "zipName": "kaiHEN-20261201.zip",
+    "zipSha256": "c8d6b891948c9b26c66cdefbe8d4134cce6581b6bca7fe2f770ac54951f56502",
+    "verified": "2026-12-17: all 55 files shared with the upstream zip are byte-identical; this fork adds only kaihen-civswitch.json (the version descriptor), kaihen/payload.js (replaced by our build at staging) and a kaihen/bin/bootstrap.bin copy"
+  },
+  "note": "The pinned kaiHEN release this repository builds against: the s8n/CivSwitchFS-kaiHEN repack of the official ouncebrew kaiHEN 20261201 binaries plus the civswitchfs version descriptor. Bumping it means editing this manifest (url + zipName + hashes together), then re-running the full build and console proof. Never point url at a 'latest' alias or a floating tag: fetch-release.mjs verifies the exact bytes here, so a moved or newer asset fails the check by design (20261201.1 already exists upstream - staying pinned avoids that drift)."
+}

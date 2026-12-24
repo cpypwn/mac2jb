@@ -30,6 +30,7 @@ struct ContentView: View {
     @StateObject private var nerisma = NerismaCivSwitchModel()
     @StateObject private var seedsowKaiHEN = SeedsowKaiHENModel()
     @StateObject private var seedsowSemiUntethered = SeedsowSemiUntetheredModel()
+    @StateObject private var mcSwitch = MCSwitchKaiHENModel()
     @StateObject private var offlineEthernet = OfflineEthernetModel()
     @StateObject private var bundledUpdates = BundledUpdateChecker()
     @AppStorage(KaiHENChannel.defaultsKey) private var kaiHENChannel: KaiHENChannel = .pinned
@@ -39,6 +40,8 @@ struct ContentView: View {
     @State private var smileDirectModeConfirmed = false
     @State private var civLoaderConfirmed = false
     @State private var seedsowHTTPConfirmed = false
+    @State private var artemisGame: ArtemisGame = .seedsow
+    @State private var mcSwitchLoaderConfirmed = false
     @State private var setupReady = false
     @State private var developerReady = false
     @State private var hostOnlyKeepRPC = false
@@ -49,6 +52,7 @@ struct ContentView: View {
     @State private var showBootstrapSetup = false
     @State private var showCivSwitchSetup = false
     @State private var showSeedsowKaiHENSetup = false
+    @State private var showMCSwitchKaiHENSetup = false
     @State private var showKaiHENInstaller = false
     @State private var showOfflineEthernetSetup = false
     @State private var showCivSwitchFirstTime = false
@@ -79,6 +83,7 @@ struct ContentView: View {
         model.sessionCleanupRunning || civSwitch.isRunning ||
         kaiHEN.isRunning || civKaiHEN.isRunning || nerisma.isRunning ||
         seedsowKaiHEN.isRunning || seedsowSemiUntethered.isRunning ||
+        mcSwitch.isRunning ||
         !canConfigure
     }
     private var civSwitchAddressValid: Bool {
@@ -206,6 +211,7 @@ struct ContentView: View {
             nerisma.stop()
             seedsowKaiHEN.stop()
             seedsowSemiUntethered.stop()
+            mcSwitch.stop()
         }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             model.refreshNetworkAddressesIfIdle()
@@ -224,6 +230,7 @@ struct ContentView: View {
             nerisma.stop()
             seedsowKaiHEN.stop()
             seedsowSemiUntethered.stop()
+            mcSwitch.stop()
         }
         .onChange(of: model.phase) { _, phase in
             setupReady = false; developerReady = false; savedConfirmed = false; saveDirectModeReady = false
@@ -290,6 +297,9 @@ struct ContentView: View {
         .onChange(of: showSeedsowKaiHENSetup) { _, shown in
             if shown { seedsowHTTPConfirmed = false }
         }
+        .onChange(of: showMCSwitchKaiHENSetup) { _, shown in
+            if shown { mcSwitchLoaderConfirmed = false }
+        }
         .onChange(of: civSwitch.triggerInstalled) { _, installed in
             if installed { showCivSwitchFirstTime = false }
         }
@@ -304,6 +314,7 @@ struct ContentView: View {
         }
         .sheet(isPresented: $showCivSwitchSetup) { civSwitchSheet }
         .sheet(isPresented: $showSeedsowKaiHENSetup) { seedsowKaiHENSetup }
+        .sheet(isPresented: $showMCSwitchKaiHENSetup) { mcSwitchKaiHENSetup }
         .sheet(isPresented: $showOfflineEthernetSetup) { offlineEthernetSheet }
         .sheet(isPresented: $showBundledUpdates) { bundledUpdatesSheet }
     }
@@ -456,10 +467,10 @@ struct ContentView: View {
                     }
                     Divider().overlay(.white.opacity(0.04))
                     VStack(alignment: .leading, spacing: 10) {
-                        Text("Seedsow Lullaby").font(.system(size: 16, weight: .semibold))
+                        Text("Artemis Launcher").font(.system(size: 16, weight: .semibold))
                         Text("Use the Artemis loader’s HTTP mode to run kaiHEN")
                             .font(.system(size: 12)).foregroundStyle(Mac2jbTheme.muted)
-                        Button("Jailbreak with Seedsow FS") { showSeedsowKaiHENSetup = true }
+                        Button("Jailbreak with Artemis") { showSeedsowKaiHENSetup = true }
                             .buttonStyle(PrimaryActionStyle(large: true))
                             .disabled(configurationLocked || updater.blocksNewSession)
                     }
@@ -474,6 +485,15 @@ struct ContentView: View {
                         }
                         .buttonStyle(PrimaryActionStyle(large: true))
                         .disabled(configurationLocked || updater.blocksNewSession)
+                    }
+                    Divider().overlay(.white.opacity(0.04))
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text("Minecraft").font(.system(size: 16, weight: .semibold))
+                        Text("Use the bedROP Remote JS Loader to run kaiHEN")
+                            .font(.system(size: 12)).foregroundStyle(Mac2jbTheme.muted)
+                        Button("Jailbreak with MCSwitchFS") { showMCSwitchKaiHENSetup = true }
+                            .buttonStyle(PrimaryActionStyle(large: true))
+                            .disabled(configurationLocked || updater.blocksNewSession)
                     }
                 }
                 .padding(.top, 10)
@@ -1456,35 +1476,85 @@ struct ContentView: View {
     }
 
     private var seedsowKaiHENSetup: some View {
-        sheetFrame(title: "Seedsow Lullaby", subtitle: "Run kaiHEN through the Artemis loader.",
+        sheetFrame(title: "Artemis Launcher", subtitle: "Run kaiHEN through the Artemis loader.",
                    compact: true,
                    close: { showSeedsowKaiHENSetup = false },
                    closeDisabled: seedsowKaiHEN.isRunning || seedsowSemiUntethered.isRunning) {
             VStack(alignment: .leading, spacing: 14) {
-                Text("Load the Artemis launcher save in Seedsow Lullaby, then press Y to open HTTP mode. Keep the game open and the Switch and Mac on the same network.")
+                HStack(spacing: 8) {
+                    Text("Game").font(.system(size: 11, weight: .medium))
+                    Menu {
+                        ForEach(ArtemisGame.allCases) { game in
+                            Button(game.displayName) { artemisGame = game }
+                        }
+                    } label: {
+                        MintDropdownLabel(title: artemisGame.displayName)
+                    }
+                    .menuStyle(.button).menuIndicator(.hidden)
+                    .buttonStyle(.plain)
+                    .disabled(configurationLocked || seedsowKaiHEN.isRunning || seedsowSemiUntethered.isRunning)
+                }
+                Text("\(artemisGame.httpModeInstruction) Keep the game open and the Switch and Mac on the same network.")
                     .font(.system(size: 12)).foregroundStyle(Mac2jbTheme.muted)
                     .fixedSize(horizontal: false, vertical: true)
                 civSwitchAddressField
-                Toggle("Artemis loader HTTP mode is open after pressing Y", isOn: $seedsowHTTPConfirmed)
+                Toggle(artemisGame.httpConfirmLabel, isOn: $seedsowHTTPConfirmed)
                     .toggleStyle(.checkbox)
                     .font(.system(size: 12, weight: .medium))
                     .foregroundStyle(ink)
                     .disabled(configurationLocked)
-                Button("Jailbreak with Seedsow FS") {
-                    seedsowKaiHEN.start(consoleAddress: civSwitchConsoleAddress.trimmingCharacters(in: .whitespacesAndNewlines),
-                                         runtimeRoot: model.runtime?.root)
-                    if seedsowKaiHEN.phase != .idle { showSeedsowKaiHENSetup = false }
+                if artemisGame.supportsSeedsowFS {
+                    Button("Jailbreak with Seedsow FS") {
+                        seedsowKaiHEN.start(consoleAddress: civSwitchConsoleAddress.trimmingCharacters(in: .whitespacesAndNewlines),
+                                             runtimeRoot: model.runtime?.root)
+                        if seedsowKaiHEN.phase != .idle { showSeedsowKaiHENSetup = false }
+                    }
+                    .buttonStyle(PrimaryActionStyle())
+                    .disabled(!seedsowHTTPConfirmed || !civSwitchAddressValid || model.runtime == nil || configurationLocked || updater.blocksNewSession)
                 }
-                .buttonStyle(PrimaryActionStyle())
-                .disabled(!seedsowHTTPConfirmed || !civSwitchAddressValid || model.runtime == nil || configurationLocked || updater.blocksNewSession)
                 SeedsowSemiUntetheredView(
                     model: seedsowSemiUntethered,
                     runtimeRoot: model.runtime?.root,
                     canStart: seedsowHTTPConfirmed && !configurationLocked && !updater.blocksNewSession,
+                    game: artemisGame,
                     address: $civSwitchConsoleAddress)
             }
         }
         .interactiveDismissDisabled(seedsowKaiHEN.isRunning || seedsowSemiUntethered.isRunning)
+    }
+
+    private var mcSwitchKaiHENSetup: some View {
+        sheetFrame(title: "Minecraft", subtitle: "Run kaiHEN through MCSwitchFS and the bedROP loader.",
+                   compact: true,
+                   close: { showMCSwitchKaiHENSetup = false },
+                   closeDisabled: mcSwitch.isRunning) {
+            VStack(alignment: .leading, spacing: 14) {
+                Text("Copy the MCSwitchFS SD card tree to the console's microSD card, then launch Minecraft and start the bedROP Remote JS Loader. Wait for its “Awaiting payload” line, then install persistence from here. Keep the Switch and Mac on the same network.")
+                    .font(.system(size: 12)).foregroundStyle(Mac2jbTheme.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+                civSwitchAddressField
+                Toggle("The bedROP Remote JS Loader is awaiting a payload", isOn: $mcSwitchLoaderConfirmed)
+                    .toggleStyle(.checkbox)
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(ink)
+                    .disabled(configurationLocked)
+                Button("Jailbreak with MCSwitchFS") {
+                    mcSwitch.start(address: civSwitchConsoleAddress.trimmingCharacters(in: .whitespacesAndNewlines),
+                                   runtimeRoot: model.runtime?.root)
+                }
+                .buttonStyle(PrimaryActionStyle())
+                .disabled(!mcSwitchLoaderConfirmed || !civSwitchAddressValid || model.runtime == nil ||
+                          mcSwitch.isRunning || configurationLocked || updater.blocksNewSession)
+                if mcSwitch.isRunning {
+                    Button("Stop install", role: .destructive) { mcSwitch.stop() }
+                }
+                MCSwitchKaiHENActivity(model: mcSwitch)
+                Text("Installing writes the persistent payload to the Minecraft save once. After it commits, fully close and reopen Minecraft, then launch with the kaiHEN (MCSwitchFS) subpack selected.")
+                    .font(.system(size: 11)).foregroundStyle(Mac2jbTheme.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .interactiveDismissDisabled(mcSwitch.isRunning)
     }
 
     private var developerOptions: some View {

@@ -11,12 +11,16 @@ an all-in-one ns2 jailbreaking tool for Mac.
   to English (US), and set
   Controllers & Accessories → USB Keyboard to English (US). the Switch and Mac
   must be on the same network so mac2jb can reach the console's IPv4 address.
-- for Seedsow Lullaby: a compatible Artemis launcher save with HTTP mode
+- for the Artemis Launcher (Seedsow Lullaby, Hamidashi Creative Demo, or
+  Jinki: Resurrection): a compatible Artemis launcher save with HTTP mode
   available. keep the Switch and Mac on the same network.
 - for SmileBASIC 4 (ns2jb): a Switch 2 on firmware 23.0.1
   with SmileBASIC full version 4.4.9 or demo 4.4.6. keep the game on internal
   storage with more than 20 mib free in its save. the Switch must use ethernet;
   the Mac may use wi-fi or ethernet. set the Switch's usb keyboard to English (US).
+- for Minecraft (MCSwitchFS): a Switch 2 on firmware 23.0.1 with Minecraft
+  1.26.62 and the bedROP Remote JS Loader installed. keep the Switch and Mac on
+  the same network.
 - for kaiHEN: a Switch SD card formatted FAT32 or exFAT.
 
 [block console updates before testing](https://gitlab.com/a/90dns).
@@ -49,8 +53,8 @@ Offline Ethernet settings to stop and restore it manually when finished.
 
 ## install kaiHEN
 
-mac2jb places kaiHEN first, with three entry points: **Civilization VII**,
-**Seedsow Lullaby**, and **SmileBASIC 4**. choose the matching button on the
+mac2jb places kaiHEN first, with four entry points: **Civilization VII**,
+**Artemis Launcher**, **SmileBASIC 4**, and **Minecraft**. choose the matching button on the
 main screen under **kaiHEN installer**. **Upstream updates** checks the [kaiHEN releases](https://github.com/ouncebrew/kaihen/releases)
 and other bundled components.
 
@@ -95,16 +99,23 @@ loader, and **Load Game** then runs CivSwitchFS and boots kaiHEN on its own. it 
 20261127.1 or newer on the card: copy the release's `sdcard/` folder to the card's root, then copy
 its `bootstrap.bin` to `/kaihen/bootstrap.bin`.
 
-### Seedsow Lullaby
+### Artemis Launcher
 
-select **Jailbreak with Seedsow FS** under Seedsow Lullaby. open your existing Artemis launcher save
-in Seedsow Lullaby and press **Y** to enter HTTP mode. enter the Switch IPv4
-address in mac2jb, confirm that HTTP mode is open, then select **Jailbreak with Seedsow FS**.
-the host transfers kaiHEN files to the inserted SD card after FS succeeds.
-keep Seedsow and mac2jb open while the host runs.
+select **Jailbreak with Artemis** to open the Artemis Launcher window, then pick
+the game from the **Game** menu: **Seedsow Lullaby**, **Hamidashi Creative Demo**,
+or **Jinki: Resurrection**. open the game's Artemis launcher save and enter HTTP
+mode (press **Y**; on Jinki: Resurrection, hold **Minus** for recovery mode).
+enter the Switch IPv4 address in mac2jb, confirm that HTTP mode is open, then
+upload. keep the game and mac2jb open while the host runs.
 
-the **Semi-untethered · experimental** option in the Seedsow setup window uses
-the [Seedsow uploader](https://gitlab.com/rushinz/seedsow-semi-untethered).
+Seedsow Lullaby also offers **Jailbreak with Seedsow FS**, which transfers kaiHEN
+files to the inserted SD card after FS succeeds.
+
+the **Semi-untethered · experimental** option uploads the selected game's Lua
+save scripts over HTTP, using the
+[Seedsow uploader](https://gitlab.com/rushinz/seedsow-semi-untethered),
+[Hamidashi uploader](https://github.com/leanne-purple/hamidashi-semi-untethered),
+or [Jinkies uploader](https://github.com/cpypwn/Jinkies).
 it requires an existing Artemis save in HTTP mode and kaiHEN files on the SD card.
 back up the save before uploading.
 uploading its scripts does not verify FS escalation.
@@ -119,6 +130,19 @@ confirm the USB power direction. with the USB driver loaded, mac2jb types
 `LOAD`, `RUN`, `REMOVE`, and the five-argument `V=START(...)` command. without
 the driver, enter these commands manually. wait for the HEN PID and completion
 message before leaving SmileBASIC.
+
+### Minecraft
+
+[MCSwitchFS-kaiHEN](https://github.com/CanadaBry/MCSwitchFS-kaiHEN) is a
+CivSwitchFS fork ported to Minecraft that chains into kaiHEN. copy the
+MCSwitchFS SD card tree to the console's microSD card, launch Minecraft, and
+start the [bedROP Remote JS Loader](https://github.com/falsidge/bedROP). once it
+is awaiting a payload, select **Jailbreak with MCSwitchFS** under Minecraft,
+enter the Switch IPv4 address, confirm that the loader is ready, then install.
+mac2jb deploys the persistent payload to the Minecraft save once; after it
+commits, fully close and reopen Minecraft and launch with the kaiHEN
+(MCSwitchFS) subpack selected. this is semi-untethered: later launches run from
+the save with no computer needed.
 
 ### after kaiHEN starts
 
@@ -265,9 +289,11 @@ for support, join the [StonedCold Discord server](https://discord.gg/Sy6QUkR5t).
 - [ouncebrew](https://github.com/ouncebrew/kaihen) — kaiHEN.
 - [Gezine](https://github.com/Gezine/CivSwitch) and s8n's [Civ7 host](https://github.com/s8n/civ7-fs-kaihen) and [CivSwitchFS-kaiHEN](https://github.com/s8n/CivSwitchFS-kaiHEN) — the Civilization VII entry point and kaiHEN paths.
 - [Nerisma](https://github.com/ItsNerisma/CivSwitchFS) — CivSwitchFS.
+- [CanadaBry](https://github.com/CanadaBry/MCSwitchFS-kaiHEN) — MCSwitchFS, the Minecraft FS kaiHEN path, and [falsidge](https://github.com/falsidge/bedROP) — the bedROP loader.
 - [SeanHeuc](https://github.com/SeanHeuc/Civ-Autoloader) — Civ-Autoloader.
 - [pepsipu](https://gitlab.com/pepsipu/ns2jb), [kurumuz](https://gitlab.com/kurumuz/ns2jb), [so1anum](https://gitlab.com/so1anum/ns2jb), and [BermTheSequel](https://gitlab.com/BermTheSequel/ns2jb2) — the SmileBASIC hosts.
 - [Malev0](https://github.com/Malev0/seedsow-fs-kaihen) — the Seedsow kaiHEN path.
+- [rushinz](https://gitlab.com/rushinz/seedsow-semi-untethered), [leanne-purple](https://github.com/leanne-purple/hamidashi-semi-untethered), and [Jinkies](https://github.com/cpypwn/Jinkies) — the Artemis Launcher semi-untethered uploaders.
 - [shinyquagsire](https://github.com/shinyquagsire23/libusbd) — macOS USB gadget support.
 - [dougchansan](https://github.com/dougchansan/ns2-savekit) — SaveKit.
 

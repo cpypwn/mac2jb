@@ -1,0 +1,25 @@
+{
+  "source": "https://github.com/cpypwn/Jinkies",
+  "commit": "589d4e5821d8d0a972e8c648e1b551b7ca0e8c4a",
+  "game": "Jinki: Resurrection",
+  "titleId": "0100C0501396E000",
+  "license": "GPL-2.0",
+  "files": {
+    "save/core2.lua": "da8dff2adb1b006df737fab77896e286cd349c68dbb8f79eb143182aecb99505",
+    "save/exploita2.lua": "b83ac89496a8dc0f8ed455f3a62a88cc0967c9e41c93a2da2d2e1af3237ea33c",
+    "save/inject2.lua": "060c9b15db5b83672c2a49a368c2699cd65ff7b0315dc606361b63f838a2a678",
+    "save/offsets_jinki.lua": "1577394b53cd72042ff678378a3b9ce7adbfb7e95acb3c86e036bc59d6972846",
+    "save/s2_fs.lua": "eb74528c198df550e3d86a238fdcfa1e7d035224f46b0bb185b395d98ac46ca4",
+    "save/s2_fshlp.lua": "bf0fce76fcbd1ace642be85111b3117779843e9277af82a7bfb264c512fc60a7",
+    "save/s2_kaihen.lua": "f8c849122d30be7cd812dd824e26e5943c09472da7a9624f8c6ef8272d4f74f8",
+    "save/s2_kh_ro.lua": "823acf1a59205c222934a1c05e227eabed9c63cf7e6008d5f5b85378cd240f66",
+    "save/s2_main.lua": "bdbee38d1aff6e47eb4a85f4bc348401cb6f0a6691ce590e4b9b56a31a223be2",
+    "save/s2_prim.lua": "62492e21d128a898d9794600630f74d735adb17c44758b0a309944752ad43691",
+    "save/s2_promote.lua": "4fe71a0ac38f89c77cf4a900fca38397916e056ee76ba5009279ec6564dac873",
+    "save/s2_race.lua": "6d9d44504cbc73e64f97f3e682d66b9e7dbfda8012e6a88db01f1af27d9cef6d",
+    "save/s2_rt.lua": "69bb1272367154c8b9281ebc672798938c973fc44327d1826366795ba25a8ae8",
+    "save/s2_scan.lua": "f1f417c392d6b2c751e864e277f9c32d2323fbd7da691261d415a7e007f5fa02",
+    "save/s2_wave.lua": "808234b6583b6a8d30656a9c2a414fe8b666018fde557a22810ed66f14cfba9e",
+    "tools/upload-semi-untethered.cjs": "25e2da22bbc350192356ff94e5d201caaf1711b284178aa098eee09ecfeb820b"
+  }
+}

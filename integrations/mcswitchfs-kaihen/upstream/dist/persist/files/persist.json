@@ -1,0 +1,56 @@
+{
+  "format": "mcs-switchfs-kaihen-persist/1",
+  "payloadVersion": 6,
+  "part1": {
+    "file": "core.js",
+    "bytes": 305637,
+    "sha256": "f8fe7e6299ad5273daf99a6ad2aa0112ddad38d9622dd0da2a6e31ada030e382",
+    "marker": "__KAIHEN_CHAIN_PART1__"
+  },
+  "runner": {
+    "file": "main.js",
+    "bytes": 73965,
+    "sha256": "35ea323f197bb68f829910be89d44d2d1c37f8176e7ba4d1b2492499ba2ac566",
+    "stock": {
+      "bytes": 69033,
+      "sha256": "17bc1f3f6478faaab00410dbe20d77d4b23ee2fc8216f9bab144b545667c10f1"
+    }
+  },
+  "manifest": {
+    "bytes": 767,
+    "sha256": "bbd3afb96621138d5bd4159cd0b90b63ebea5fee0b28c3d95490026d94bd8b86",
+    "packUuid": "555251d1-365e-45ea-a334-ec71dd3d0f0c",
+    "subpacks": [
+      {
+        "folderName": "net",
+        "name": "Remote JS Loader (bedROP)",
+        "memoryTier": 0
+      },
+      {
+        "folderName": "kaihen",
+        "name": "kaiHEN (MCSwitchFS)",
+        "memoryTier": 1
+      }
+    ]
+  },
+  "part2AtDeploy": {
+    "file": "/kaihen/payload.js",
+    "bytes": 159752,
+    "sha256": "c63a4d25ce416e2bd31aead622da6c5b03ddc49eabb262ed8fd54aff1cf2776b",
+    "note": "fresh part-2 build at persist-build time; the SD card side can drift - re-run tools/stage-sd.mjs if it differs"
+  },
+  "files": {
+    "user0:/games/com.mojang/resource_packs/payload/subpacks/kaihen/hbui/main.js": {
+      "bytes": 73965,
+      "sha256": "35ea323f197bb68f829910be89d44d2d1c37f8176e7ba4d1b2492499ba2ac566"
+    },
+    "user0:/games/com.mojang/resource_packs/payload/subpacks/kaihen/hbui/core.js": {
+      "bytes": 305637,
+      "sha256": "f8fe7e6299ad5273daf99a6ad2aa0112ddad38d9622dd0da2a6e31ada030e382"
+    },
+    "user0:/games/com.mojang/resource_packs/payload/manifest.json": {
+      "bytes": 767,
+      "sha256": "bbd3afb96621138d5bd4159cd0b90b63ebea5fee0b28c3d95490026d94bd8b86"
+    }
+  }
+}
