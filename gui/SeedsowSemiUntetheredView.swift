@@ -131,7 +131,7 @@ struct SeedsowSemiUntetheredView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 10) {
-                Button("Semi-untethered · experimental") { confirmUpload = true }
+                Button("Jailbreak") { confirmUpload = true }
                     .buttonStyle(.bordered)
                     .disabled(!canStart || model.isRunning ||
                               !CivSwitchModel.validIPv4(address) || runtimeRoot == nil)

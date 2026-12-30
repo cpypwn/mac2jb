@@ -478,7 +478,7 @@ struct ContentView: View {
                         Text("Seedsow Lullaby / Hamidashi Creative Demo / Jinki: Resurrection")
                             .font(.system(size: 16, weight: .semibold))
                             .fixedSize(horizontal: false, vertical: true)
-                        Text("Install a save once that boots kaiHEN on-console each launch — no Mac needed after setup")
+                        Text("Install a save once that boots kaiHEN on-console each launch")
                             .font(.system(size: 12)).foregroundStyle(Mac2jbTheme.muted)
                         Button("Jailbreak with Artemis Launcher") { showSeedsowKaiHENSetup = true }
                             .buttonStyle(PrimaryActionStyle(large: true))
@@ -853,7 +853,7 @@ struct ContentView: View {
                         Text("Keep an SD card inserted. mac2jb transfers kaiHEN files during the jailbreak and types the Direct mode commands.")
                             .font(.system(size: 12)).foregroundStyle(Mac2jbTheme.muted)
                             .fixedSize(horizontal: false, vertical: true)
-                        Button("Jailbreak with ns2jb") {
+                        Button("Jailbreak") {
                             kaiHEN.startNs2jb(macAddress: model.selectedAddress,
                                                host: model.selectedHost,
                                                runtimeRoot: model.runtime?.root,
@@ -874,7 +874,7 @@ struct ContentView: View {
                                                 preferredController: model.lastSuccessfulController))
                             if kaiHEN.phase != .idle { showNS2JBSetup = false }
                         }
-                        .buttonStyle(PrimaryActionStyle())
+                        .buttonStyle(.bordered)
                         .disabled(launchBlocked || (model.driverLoaded && !smilePowerConfirmed) || !smileDirectModeConfirmed ||
                                   !CivSwitchModel.validIPv4(model.selectedAddress))
                     }
@@ -1337,13 +1337,13 @@ struct ContentView: View {
             Text("Installs the semi-untethered save so Civilization VII boots kaiHEN without the Mac. Requires firmware 23.0.1 and a physical Civilization VII v1.0.0 cartridge; keep an SD card inserted with the kaiHEN files. Choose the semi-untethered source in developer options.")
                 .font(.system(size: 12)).foregroundStyle(Mac2jbTheme.muted)
                 .fixedSize(horizontal: false, vertical: true)
-            Button("Jailbreak with CivSwitch") {
+            Button("Jailbreak") {
                 civKaiHEN.startInstall(
                     consoleAddress: civSwitchConsoleAddress.trimmingCharacters(in: .whitespacesAndNewlines),
                     runtimeRoot: model.runtime?.root, source: civSemiSource)
                 if civKaiHEN.phase != .idle { showCivSwitchSetup = false }
             }
-            .buttonStyle(PrimaryActionStyle())
+            .buttonStyle(.bordered)
             .disabled(!civLoaderConfirmed || !civSwitchAddressValid || model.runtime == nil ||
                       configurationLocked || updater.blocksNewSession)
             if civSemiSource == .civAutoloader {
@@ -1449,11 +1449,11 @@ struct ContentView: View {
                     .font(.system(size: 12, weight: .medium))
                     .foregroundStyle(ink)
                     .disabled(configurationLocked)
-                Button("Jailbreak with bedROP") {
+                Button("Jailbreak") {
                     mcSwitch.start(address: civSwitchConsoleAddress.trimmingCharacters(in: .whitespacesAndNewlines),
                                    runtimeRoot: model.runtime?.root)
                 }
-                .buttonStyle(PrimaryActionStyle())
+                .buttonStyle(.bordered)
                 .disabled(!mcSwitchLoaderConfirmed || !civSwitchAddressValid || model.runtime == nil ||
                           mcSwitch.isRunning || configurationLocked || updater.blocksNewSession)
                 if mcSwitch.isRunning {
