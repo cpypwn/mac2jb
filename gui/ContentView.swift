@@ -1797,6 +1797,7 @@ struct ContentView: View {
         picker.message = "Select the root of the console’s SD card. ShareBridge is copied to /switch/ShareBridge/ShareBridge.nro."
         picker.prompt = "Copy App"
         picker.canChooseDirectories = true; picker.canChooseFiles = false; picker.allowsMultipleSelection = false
+        picker.canCreateDirectories = true
         picker.begin { response in
             if response == .OK, let url = picker.url {
                 shareBridge.deploy(runtimeRoot: model.runtime?.root, sdCard: url)
