@@ -60,6 +60,7 @@ BLOCKED_SUFFIXES = {
 }
 EXECUTABLES = {
     'node', 'mac2jb-send', 'mac2jb-commands', 'mac2jb-keyboard', 'mac2jb-civswitch-hid',
+    'integrations/sharebridge/upstream/pc/Start ShareBridge (Mac).command',
 }
 
 REMOVED_COMPONENTS = (

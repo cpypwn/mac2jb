@@ -1,0 +1,20 @@
+{
+  "source": "https://github.com/Cristonimus/ShareBridge",
+  "commit": "c6818fb3ca691a39671160a4d5d5b6962a4ccc17",
+  "release": "v1.0",
+  "releaseAsset": "ShareBridge-1.0-Switch2.zip",
+  "releaseAssetSha256": "669b5b9214a46b14689ab00069e39ca46fe52a508218aca90c3dc3a230f24688",
+  "nro": "app/ShareBridge.nro",
+  "sdPath": "switch/ShareBridge/ShareBridge.nro",
+  "server": "pc/Start ShareBridge (Mac).command",
+  "files": {
+    "LICENSE": "673f9e7d2df300cca479f66ce8153543d95728031342c7a9617677626d95c62e",
+    "README.txt": "ed9829103e38c3234f9d703d30fee9ef52282a75ae72abc6dbeceba93d06a59d",
+    "app/ShareBridge.nro": "3c61ab873e71b202070bd2bb515af47bce77026ebfc8dd880eb388c45dd2409f",
+    "pc/Start ShareBridge (Mac).command": "5df6facc1fcf93b156fc493e33547a358a45216fd408300b4780e6372adcbf08",
+    "pc/Start ShareBridge (Windows).bat": "16bb07a86b544316c0afeda20fd297e5efdcae2cef87e7162da4ff887db40d13",
+    "pc/pc_update.py": "b91e4600995a559a8888b4c851bd532ba16356998c7fc75a1179eeedb9f4dfa0",
+    "pc/relay_server.py": "4e6d317976ee8c49df49babf66a7ac304785bf24f935df00c5292235c5a83e3a",
+    "pc/start-sharebridge.sh": "2724c0ecdbb5aad77e974e98dcb9a4b401ee0584ebcb32102a7cf5614a100252"
+  }
+}

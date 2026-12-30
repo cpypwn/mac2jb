@@ -119,10 +119,6 @@ or [Jinkies uploader](https://github.com/cpypwn/Jinkies). later launches boot
 kaiHEN from the save without the Mac. it requires an existing Artemis save in
 HTTP mode and kaiHEN files on the SD card. back up the save before uploading.
 
-the tethered FS path — [Malev0's Seedsow FS kaiHEN](https://github.com/Malev0/seedsow-fs-kaihen),
-which runs kaiHEN from the Mac each launch for Seedsow Lullaby — stays available
-in developer options under **Seedsow Lullaby (FS)**.
-
 ### SmileBASIC 4
 
 the [kurumuz ns2jb host](https://gitlab.com/kurumuz/ns2jb) starts kaiHEN
@@ -153,6 +149,12 @@ close the entry-point game normally. hold **R** while
 opening a native Switch 2 game to open hbmenu. on a fresh setup, the first
 launch may save the game's policy and open the game normally; close it and
 hold **R** on the next launch. kaiHEN lasts until the Switch restarts.
+
+once hbmenu is open, **ShareBridge** is available in developer options —
+[Cristonimus's ShareBridge](https://github.com/Cristonimus/ShareBridge) moves Switch and
+Switch 2 game updates between consoles and this Mac. **Start ShareBridge server** opens the
+relay in Terminal (it needs Python 3); **Copy app to SD card** writes
+`/switch/ShareBridge/ShareBridge.nro` to the SD card you pick, and you open it from hbmenu.
 
 ## first-time bootstrap writing (optional)
 
@@ -295,8 +297,8 @@ for support, join the [StonedCold Discord server](https://discord.gg/Sy6QUkR5t).
 - [CanadaBry](https://github.com/CanadaBry/MCSwitchFS-kaiHEN) — MCSwitchFS, the Minecraft FS kaiHEN path, and [falsidge](https://github.com/falsidge/bedROP) — the bedROP loader.
 - [SeanHeuc](https://github.com/SeanHeuc/Civ-Autoloader) — Civ-Autoloader.
 - [pepsipu](https://gitlab.com/pepsipu/ns2jb), [kurumuz](https://gitlab.com/kurumuz/ns2jb), [so1anum](https://gitlab.com/so1anum/ns2jb), and [BermTheSequel](https://gitlab.com/BermTheSequel/ns2jb2) — the SmileBASIC hosts.
-- [Malev0](https://github.com/Malev0/seedsow-fs-kaihen) — the Seedsow kaiHEN path.
 - [rushinz](https://gitlab.com/rushinz/seedsow-semi-untethered), [leanne-purple](https://github.com/leanne-purple/hamidashi-semi-untethered), and [Jinkies](https://github.com/cpypwn/Jinkies) — the Artemis Launcher semi-untethered uploaders.
+- [Cristonimus](https://github.com/Cristonimus/ShareBridge) — ShareBridge.
 - [shinyquagsire](https://github.com/shinyquagsire23/libusbd) — macOS USB gadget support.
 - [dougchansan](https://github.com/dougchansan/ns2-savekit) — SaveKit.
 

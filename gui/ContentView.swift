@@ -28,11 +28,11 @@ struct ContentView: View {
     @StateObject private var kaiHEN = KaiHENModel()
     @StateObject private var civKaiHEN = CivSwitchKaiHENModel()
     @StateObject private var nerisma = NerismaCivSwitchModel()
-    @StateObject private var seedsowKaiHEN = SeedsowKaiHENModel()
     @StateObject private var seedsowSemiUntethered = SeedsowSemiUntetheredModel()
     @StateObject private var mcSwitch = MCSwitchKaiHENModel()
     @StateObject private var migSwitch = MigSwitchFSModel()
     @StateObject private var offlineEthernet = OfflineEthernetModel()
+    @StateObject private var shareBridge = ShareBridgeModel()
     @StateObject private var bundledUpdates = BundledUpdateChecker()
     @AppStorage(KaiHENChannel.defaultsKey) private var kaiHENChannel: KaiHENChannel = .pinned
     @AppStorage(CivSwitchHost.defaultsKey) private var civSwitchHost: CivSwitchHost = .s8n
@@ -83,7 +83,7 @@ struct ContentView: View {
         model.hasLiveWorkers || model.driverSetupRunning || model.rpcDiscoveryRunning ||
         model.sessionCleanupRunning || civSwitch.isRunning ||
         kaiHEN.isRunning || civKaiHEN.isRunning || nerisma.isRunning ||
-        seedsowKaiHEN.isRunning || seedsowSemiUntethered.isRunning ||
+        seedsowSemiUntethered.isRunning ||
         mcSwitch.isRunning || migSwitch.isRunning ||
         !canConfigure
     }
@@ -170,8 +170,6 @@ struct ContentView: View {
                                 civKaiHENSession
                             } else if canConfigure && nerisma.phase != .idle {
                                 nerismaSession
-                            } else if canConfigure && seedsowKaiHEN.phase != .idle {
-                                seedsowKaiHENSession
                             } else if canConfigure {
                                 home
                             } else {
@@ -210,7 +208,6 @@ struct ContentView: View {
             kaiHEN.stop()
             civKaiHEN.stop()
             nerisma.stop()
-            seedsowKaiHEN.stop()
             seedsowSemiUntethered.stop()
             mcSwitch.stop()
             migSwitch.stop()
@@ -230,7 +227,6 @@ struct ContentView: View {
             kaiHEN.stop()
             civKaiHEN.stop()
             nerisma.stop()
-            seedsowKaiHEN.stop()
             seedsowSemiUntethered.stop()
             mcSwitch.stop()
             migSwitch.stop()
@@ -415,7 +411,7 @@ struct ContentView: View {
     }
 
     private var kaiHENRunning: Bool {
-        kaiHEN.isRunning || seedsowKaiHEN.isRunning
+        kaiHEN.isRunning
     }
 
     private var kaiHENChannelControl: some View {
@@ -461,19 +457,19 @@ struct ContentView: View {
                 VStack(alignment: .leading, spacing: 10) {
                     Divider().overlay(.white.opacity(0.04))
                     VStack(alignment: .leading, spacing: 10) {
-                        Text("Civilization VII").font(.system(size: 16, weight: .semibold))
-                        Text("Use the saved CivSwitch loader to run kaiHEN")
+                        Text("Minecraft").font(.system(size: 16, weight: .semibold))
+                        Text("Use the bedROP Remote JS Loader to run kaiHEN")
                             .font(.system(size: 12)).foregroundStyle(Mac2jbTheme.muted)
-                        Button("Jailbreak with CivSwitch") { showCivSwitchSetup = true }
+                        Button("Jailbreak with bedROP") { showMCSwitchKaiHENSetup = true }
                             .buttonStyle(PrimaryActionStyle(large: true))
                             .disabled(configurationLocked || updater.blocksNewSession)
                     }
                     Divider().overlay(.white.opacity(0.04))
                     VStack(alignment: .leading, spacing: 10) {
-                        Text("Minecraft").font(.system(size: 16, weight: .semibold))
-                        Text("Use the bedROP Remote JS Loader to run kaiHEN")
+                        Text("Civilization VII").font(.system(size: 16, weight: .semibold))
+                        Text("Use the saved CivSwitch loader to run kaiHEN")
                             .font(.system(size: 12)).foregroundStyle(Mac2jbTheme.muted)
-                        Button("Jailbreak with bedROP") { showMCSwitchKaiHENSetup = true }
+                        Button("Jailbreak with CivSwitch") { showCivSwitchSetup = true }
                             .buttonStyle(PrimaryActionStyle(large: true))
                             .disabled(configurationLocked || updater.blocksNewSession)
                     }
@@ -1156,73 +1152,6 @@ struct ContentView: View {
         }
     }
 
-    private var seedsowKaiHENSession: some View {
-        panel {
-            VStack(alignment: .leading, spacing: 22) {
-                HStack(alignment: .top, spacing: 16) {
-                    Image(systemName: "square.stack.3d.up")
-                        .font(.system(size: 29)).foregroundStyle(teal)
-                        .frame(width: 52, height: 52)
-                        .background(teal.opacity(0.08), in: RoundedRectangle(cornerRadius: 16))
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text(seedsowKaiHEN.phase == .complete ? "kaiHEN ready" :
-                             seedsowKaiHEN.phase == .failed ? "kaiHEN needs attention" :
-                             seedsowKaiHEN.phase == .stopping ? "Stopping kaiHEN" : "Jailbreaking…")
-                            .font(.system(size: 28, weight: .bold, design: .rounded))
-                            .foregroundStyle(ink)
-                        Text(seedsowKaiHEN.isRunning
-                             ? "Jailbreak has four steps. Each can take several minutes. Please be patient and keep Seedsow Lullaby and mac2jb open."
-                             : seedsowKaiHEN.status)
-                            .font(.system(size: 13)).foregroundStyle(Mac2jbTheme.muted)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                }
-                if seedsowKaiHEN.isRunning {
-                    ProgressView(value: seedsowKaiHEN.progressStep, total: 4).tint(teal)
-                    Text(seedsowKaiHEN.status)
-                        .font(.system(size: 11, design: .monospaced))
-                        .foregroundStyle(Mac2jbTheme.muted)
-                        .monospacedDigit()
-                }
-                DisclosureGroup("Session details") {
-                    ScrollView {
-                        Text(seedsowKaiHEN.log.isEmpty ? "Activity will appear here." : seedsowKaiHEN.log)
-                            .font(.system(size: 11, design: .monospaced))
-                            .foregroundStyle(Mac2jbTheme.muted)
-                            .textSelection(.enabled)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(12)
-                    }
-                    .frame(height: 140)
-                    .background(.black.opacity(0.2), in: RoundedRectangle(cornerRadius: 10))
-                    if let logURL = seedsowKaiHEN.diagnosticLogURL {
-                        Button("Open session log") { NSWorkspace.shared.open(logURL) }
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                    }
-                }
-                .font(.system(size: 11, weight: .medium))
-                HStack {
-                    if seedsowKaiHEN.phase == .complete {
-                        Text("Close Seedsow Lullaby normally. Hold R when opening a native game. If the game opens, close it and hold R on the next launch for hbmenu.")
-                            .font(.system(size: 11)).foregroundStyle(Mac2jbTheme.muted)
-                    } else if seedsowKaiHEN.isRunning {
-                        Text("Keep Seedsow Lullaby and mac2jb open until the session finishes.")
-                            .font(.system(size: 11)).foregroundStyle(Mac2jbTheme.muted)
-                    }
-                    Spacer()
-                    if seedsowKaiHEN.isRunning {
-                        Button(seedsowKaiHEN.phase == .stopping ? "Stopping session…" : "Stop session", role: .destructive) {
-                            seedsowKaiHEN.stop()
-                        }
-                        .disabled(seedsowKaiHEN.phase == .stopping)
-                    } else {
-                        Button("Go back") { seedsowKaiHEN.dismiss() }
-                    }
-                }
-            }
-        }
-    }
-
     private var civKaiHENSession: some View {
         panel {
             VStack(alignment: .leading, spacing: 22) {
@@ -1426,7 +1355,7 @@ struct ContentView: View {
     }
 
     private var civAutoloaderNote: String {
-        "Installs SeanHeuc’s Civ-Autoloader 1.5 save. Load Game then runs CivSwitchFS and boots kaiHEN without the Mac. Copy kaiHEN 20261127.1 or newer to the SD card first, with bootstrap.bin in /kaihen. mac2jb backs up your saves first."
+        "Installs SeanHeuc’s Civ-Autoloader 1.7.8 beta save. Load Game then runs CivSwitchFS and boots kaiHEN without the Mac. Copy kaiHEN 1.0.0 or newer to the SD card first, with bootstrap.bin in /kaihen/bin. mac2jb backs up your saves first."
     }
 
     private var civSwitchSetup: some View {
@@ -1744,24 +1673,23 @@ struct ContentView: View {
             }
             panel {
                 VStack(alignment: .leading, spacing: 12) {
-                    Text("Seedsow Lullaby (FS · tethered)").font(.system(size: 15, weight: .semibold))
-                    Text("Tethered alternative to the Artemis Launcher save: instead of installing a standalone on-console save, the Mac runs Malev0’s Seedsow FS kaiHEN over the network on every launch. Open the Artemis launcher save in Seedsow Lullaby and press Y for HTTP mode. Keep an SD card inserted; mac2jb transfers the kaiHEN files after FS succeeds.")
+                    Text("ShareBridge").font(.system(size: 15, weight: .semibold))
+                    Text("Transfers Switch and Switch 2 game updates between consoles and this Mac. Start the relay server here, then copy the ShareBridge homebrew app to the console’s SD card and open it from hbmenu.")
                         .font(.system(size: 11)).foregroundStyle(Mac2jbTheme.muted)
                         .fixedSize(horizontal: false, vertical: true)
-                    civSwitchAddressField
-                    Toggle("Artemis loader HTTP mode is open after pressing Y", isOn: $seedsowHTTPConfirmed)
-                        .toggleStyle(.checkbox).font(.system(size: 12)).disabled(configurationLocked)
                     HStack(spacing: 16) {
-                        Button("Jailbreak with Seedsow FS") {
-                            seedsowKaiHEN.start(consoleAddress: civSwitchConsoleAddress.trimmingCharacters(in: .whitespacesAndNewlines),
-                                                runtimeRoot: model.runtime?.root)
-                        }
-                        .disabled(!seedsowHTTPConfirmed || !civSwitchAddressValid || model.runtime == nil ||
-                                  configurationLocked || updater.blocksNewSession)
-                        if seedsowKaiHEN.isRunning {
-                            Button(seedsowKaiHEN.phase == .stopping ? "Stopping…" : "Stop", role: .destructive) { seedsowKaiHEN.stop() }
-                                .disabled(seedsowKaiHEN.phase == .stopping)
-                        }
+                        Button("Start ShareBridge server") { shareBridge.startServer(runtimeRoot: model.runtime?.root) }
+                            .disabled(model.runtime == nil)
+                        Button("Copy app to SD card…") { chooseShareBridgeSDCard() }
+                            .disabled(model.runtime == nil || shareBridge.isDeploying)
+                    }
+                    Text("The server opens in Terminal and needs Python 3. Copy to the root of the console’s SD card; it writes /switch/ShareBridge/ShareBridge.nro.")
+                        .font(.system(size: 11)).foregroundStyle(Mac2jbTheme.muted)
+                        .fixedSize(horizontal: false, vertical: true)
+                    if !shareBridge.status.isEmpty {
+                        Text(shareBridge.status)
+                            .font(.system(size: 11, design: .monospaced)).foregroundStyle(Mac2jbTheme.muted)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
                 }
             }
@@ -1859,6 +1787,20 @@ struct ContentView: View {
         if model.existingRPCRunPath.hasPrefix("/") { picker.directoryURL = URL(fileURLWithPath: model.existingRPCRunPath) }
         picker.begin { response in
             if response == .OK, let url = picker.url { model.existingRPCRunPath = url.path }
+        }
+    }
+
+    private func chooseShareBridgeSDCard() {
+        guard model.runtime != nil else { return }
+        let picker = NSOpenPanel()
+        picker.title = "Choose the SD card"
+        picker.message = "Select the root of the console’s SD card. ShareBridge is copied to /switch/ShareBridge/ShareBridge.nro."
+        picker.prompt = "Copy App"
+        picker.canChooseDirectories = true; picker.canChooseFiles = false; picker.allowsMultipleSelection = false
+        picker.begin { response in
+            if response == .OK, let url = picker.url {
+                shareBridge.deploy(runtimeRoot: model.runtime?.root, sdCard: url)
+            }
         }
     }
 

@@ -69,7 +69,6 @@ bash scripts/test-workflow-progress.sh
 civswitch_tests=(integrations/civswitch/probe.test.cjs integrations/civswitch/install-persistent.test.cjs scripts/test-civswitch-hid.cjs)
 "$NODE_BINARY" --test "${civswitch_tests[@]}"
 "$NODE_BINARY" --test integrations/kaihen/launch.test.cjs integrations/kaihen/ns2jb-launch.test.cjs integrations/kaihen/channel.test.cjs
-"$NODE_BINARY" --test integrations/seedsow-kaihen/launch.test.cjs
 "$NODE_BINARY" integrations/seedsow-semi-untethered/upload.cjs --check
 "$NODE_BINARY" integrations/hamidashi-semi-untethered/upload.cjs --check
 "$NODE_BINARY" integrations/jinki-semi-untethered/upload.cjs --check
@@ -78,6 +77,7 @@ civswitch_tests=(integrations/civswitch/probe.test.cjs integrations/civswitch/in
 "$NODE_BINARY" --test integrations/civswitchfs-nerisma/launch.test.cjs
 "$NODE_BINARY" --test integrations/civ-autoloader/launch.test.cjs
 "$NODE_BINARY" --test integrations/cv7sw2-migswitch/launch.test.cjs
+"$NODE_BINARY" --test integrations/sharebridge/launch.test.cjs
 "$NODE_BINARY" --test scripts/test-cli-usb-fallback.cjs
 "$NODE_BINARY" --test scripts/test-gui-discover-rpc.cjs scripts/test-rpc-attachment.cjs
 "$NODE_BINARY" --test scripts/test-gui-host.cjs scripts/test-gui-dump.cjs scripts/test-start-command.cjs scripts/test-fork-integration.cjs
