@@ -31,6 +31,7 @@ struct ContentView: View {
     @StateObject private var seedsowKaiHEN = SeedsowKaiHENModel()
     @StateObject private var seedsowSemiUntethered = SeedsowSemiUntetheredModel()
     @StateObject private var mcSwitch = MCSwitchKaiHENModel()
+    @StateObject private var migSwitch = MigSwitchFSModel()
     @StateObject private var offlineEthernet = OfflineEthernetModel()
     @StateObject private var bundledUpdates = BundledUpdateChecker()
     @AppStorage(KaiHENChannel.defaultsKey) private var kaiHENChannel: KaiHENChannel = .pinned
@@ -83,7 +84,7 @@ struct ContentView: View {
         model.sessionCleanupRunning || civSwitch.isRunning ||
         kaiHEN.isRunning || civKaiHEN.isRunning || nerisma.isRunning ||
         seedsowKaiHEN.isRunning || seedsowSemiUntethered.isRunning ||
-        mcSwitch.isRunning ||
+        mcSwitch.isRunning || migSwitch.isRunning ||
         !canConfigure
     }
     private var civSwitchAddressValid: Bool {
@@ -212,6 +213,7 @@ struct ContentView: View {
             seedsowKaiHEN.stop()
             seedsowSemiUntethered.stop()
             mcSwitch.stop()
+            migSwitch.stop()
         }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             model.refreshNetworkAddressesIfIdle()
@@ -231,6 +233,7 @@ struct ContentView: View {
             seedsowKaiHEN.stop()
             seedsowSemiUntethered.stop()
             mcSwitch.stop()
+            migSwitch.stop()
         }
         .onChange(of: model.phase) { _, phase in
             setupReady = false; developerReady = false; savedConfirmed = false; saveDirectModeReady = false
@@ -467,10 +470,19 @@ struct ContentView: View {
                     }
                     Divider().overlay(.white.opacity(0.04))
                     VStack(alignment: .leading, spacing: 10) {
+                        Text("Minecraft").font(.system(size: 16, weight: .semibold))
+                        Text("Use the bedROP Remote JS Loader to run kaiHEN")
+                            .font(.system(size: 12)).foregroundStyle(Mac2jbTheme.muted)
+                        Button("Jailbreak with bedROP") { showMCSwitchKaiHENSetup = true }
+                            .buttonStyle(PrimaryActionStyle(large: true))
+                            .disabled(configurationLocked || updater.blocksNewSession)
+                    }
+                    Divider().overlay(.white.opacity(0.04))
+                    VStack(alignment: .leading, spacing: 10) {
                         Text("Seedsow Lullaby / Hamidashi Creative Demo / Jinki: Resurrection")
                             .font(.system(size: 16, weight: .semibold))
                             .fixedSize(horizontal: false, vertical: true)
-                        Text("Use the Artemis loader’s HTTP mode to run kaiHEN")
+                        Text("Install a save once that boots kaiHEN on-console each launch — no Mac needed after setup")
                             .font(.system(size: 12)).foregroundStyle(Mac2jbTheme.muted)
                         Button("Jailbreak with Artemis Launcher") { showSeedsowKaiHENSetup = true }
                             .buttonStyle(PrimaryActionStyle(large: true))
@@ -487,15 +499,6 @@ struct ContentView: View {
                         }
                         .buttonStyle(PrimaryActionStyle(large: true))
                         .disabled(configurationLocked || updater.blocksNewSession)
-                    }
-                    Divider().overlay(.white.opacity(0.04))
-                    VStack(alignment: .leading, spacing: 10) {
-                        Text("Minecraft").font(.system(size: 16, weight: .semibold))
-                        Text("Use the bedROP Remote JS Loader to run kaiHEN")
-                            .font(.system(size: 12)).foregroundStyle(Mac2jbTheme.muted)
-                        Button("Jailbreak with MCSwitch") { showMCSwitchKaiHENSetup = true }
-                            .buttonStyle(PrimaryActionStyle(large: true))
-                            .disabled(configurationLocked || updater.blocksNewSession)
                     }
                 }
                 .padding(.top, 10)
@@ -1312,7 +1315,7 @@ struct ContentView: View {
                 if nerisma.canInstallKaiHEN {
                     VStack(alignment: .leading, spacing: 10) {
                         Text("Install kaiHEN").font(.system(size: 15, weight: .semibold)).foregroundStyle(ink)
-                        Text("Optional. mac2jb copies the kaiHEN 20261201.1 files to the SD card, then starts kaiHEN. kaiHEN can start once per boot.")
+                        Text("Optional. mac2jb copies the kaiHEN 1.0.0 files to the SD card, then starts kaiHEN. kaiHEN can start once per boot.")
                             .font(.system(size: 12)).foregroundStyle(Mac2jbTheme.muted)
                             .fixedSize(horizontal: false, vertical: true)
                         Button("Install kaiHEN") { nerisma.installKaiHEN() }
@@ -1517,7 +1520,7 @@ struct ContentView: View {
                     .font(.system(size: 12, weight: .medium))
                     .foregroundStyle(ink)
                     .disabled(configurationLocked)
-                Button("Jailbreak with MCSwitch") {
+                Button("Jailbreak with bedROP") {
                     mcSwitch.start(address: civSwitchConsoleAddress.trimmingCharacters(in: .whitespacesAndNewlines),
                                    runtimeRoot: model.runtime?.root)
                 }
@@ -1627,8 +1630,11 @@ struct ContentView: View {
                     }
                     Text(civSwitchHost == .nerisma
                          ? "Nerisma runs CivSwitchFS. kaiHEN is an optional install after it succeeds. This is the tethered FS fallback; the main Jailbreak with CivSwitch button installs the semi-untethered save."
+                         : civSwitchHost == .migswitch
+                         ? "MIG Switch runs the CivSwitch FS chain against a legitimately dumped Civilization VII v1.0.0 played from a MIG Switch flashcart, tuning the acquisition timing for the flashcart. It opens the privileged FS and RPC session and installs no kaiHEN."
                          : "s8n runs kaiHEN through civ7-fs-kaihen. This is the tethered FS fallback; the main Jailbreak with CivSwitch button installs the semi-untethered save.")
                         .font(.system(size: 11)).foregroundStyle(Mac2jbTheme.muted)
+                        .fixedSize(horizontal: false, vertical: true)
                     civSwitchAddressField
                     Toggle("Load Game opened the CivSwitch JS loader", isOn: $civLoaderConfirmed)
                         .toggleStyle(.checkbox).font(.system(size: 12)).disabled(configurationLocked)
@@ -1648,13 +1654,43 @@ struct ContentView: View {
                                     .disabled(nerisma.phase == .stopping)
                             }
                         }
-                        Text("Install kaiHEN unlocks after CivSwitchFS succeeds. It copies the kaiHEN 20261201.1 files to the SD card, then starts kaiHEN. kaiHEN can start once per boot.")
+                        Text("Install kaiHEN unlocks after CivSwitchFS succeeds. It copies the kaiHEN 1.0.0 files to the SD card, then starts kaiHEN. kaiHEN can start once per boot.")
                             .font(.system(size: 11)).foregroundStyle(Mac2jbTheme.muted)
                             .fixedSize(horizontal: false, vertical: true)
                         if nerisma.phase != .idle {
                             Text(nerisma.status)
                                 .font(.system(size: 11, design: .monospaced)).foregroundStyle(Mac2jbTheme.muted)
                                 .fixedSize(horizontal: false, vertical: true)
+                        }
+                    } else if civSwitchHost == .migswitch {
+                        HStack(spacing: 16) {
+                            Button("Run CivSwitchFS") {
+                                migSwitch.start(consoleAddress: civSwitchConsoleAddress.trimmingCharacters(in: .whitespacesAndNewlines),
+                                                runtimeRoot: model.runtime?.root)
+                            }
+                            .disabled(!civLoaderConfirmed || !civSwitchAddressValid || model.runtime == nil ||
+                                      configurationLocked || updater.blocksNewSession)
+                            if migSwitch.isRunning {
+                                Button(migSwitch.phase == .stopping ? "Stopping…" : "Stop", role: .destructive) { migSwitch.stop() }
+                                    .disabled(migSwitch.phase == .stopping)
+                            }
+                        }
+                        Text("mac2jb detects this Mac’s address, sends civ_bridge.js to the loader, and holds the privileged FS/RPC session open. Keep Civilization VII open until you finish; it installs no kaiHEN.")
+                            .font(.system(size: 11)).foregroundStyle(Mac2jbTheme.muted)
+                            .fixedSize(horizontal: false, vertical: true)
+                        if migSwitch.phase != .idle {
+                            Text(migSwitch.status)
+                                .font(.system(size: 11, design: .monospaced)).foregroundStyle(Mac2jbTheme.muted)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        if migSwitch.isSessionReady || migSwitch.savekitBusy {
+                            Divider()
+                            Text("Write saves through the held fsp-srv session")
+                                .font(.system(size: 11, weight: .medium))
+                            Text("Back up a title, then write a local save folder — such as the bedROP bedROCK world into Minecraft — over the open MIG Switch session.")
+                                .font(.system(size: 11)).foregroundStyle(Mac2jbTheme.muted)
+                                .fixedSize(horizontal: false, vertical: true)
+                            SaveKitToolsView(model: migSwitch, experimentalTools: true)
                         }
                     } else {
                         HStack(spacing: 16) {
@@ -1708,8 +1744,8 @@ struct ContentView: View {
             }
             panel {
                 VStack(alignment: .leading, spacing: 12) {
-                    Text("Seedsow Lullaby (FS)").font(.system(size: 15, weight: .semibold))
-                    Text("Runs Malev0’s Seedsow FS kaiHEN from the Mac each launch. Open the Artemis launcher save in Seedsow Lullaby and press Y for HTTP mode. Keep an SD card inserted; mac2jb transfers the kaiHEN files after FS succeeds.")
+                    Text("Seedsow Lullaby (FS · tethered)").font(.system(size: 15, weight: .semibold))
+                    Text("Tethered alternative to the Artemis Launcher save: instead of installing a standalone on-console save, the Mac runs Malev0’s Seedsow FS kaiHEN over the network on every launch. Open the Artemis launcher save in Seedsow Lullaby and press Y for HTTP mode. Keep an SD card inserted; mac2jb transfers the kaiHEN files after FS succeeds.")
                         .font(.system(size: 11)).foregroundStyle(Mac2jbTheme.muted)
                         .fixedSize(horizontal: false, vertical: true)
                     civSwitchAddressField

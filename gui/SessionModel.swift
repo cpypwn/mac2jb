@@ -31,6 +31,12 @@ struct SaveKitArchiveEntry: Decodable, Identifiable {
     let size: String
 }
 
+struct SaveKitBundledEntry: Decodable, Identifiable {
+    let id: String
+    let label: String
+    let titleId: String
+}
+
 enum HomebrewAppID: Equatable {
     case ounceCake, modloader
 
@@ -81,12 +87,13 @@ private struct GUIEvent: Decodable {
     let names: [String: String]?
     let entries: [SaveKitListedEntry]?
     let inventory: [SaveKitArchiveEntry]?
+    let bundled: [SaveKitBundledEntry]?
     let inventoryTotal: Int?
     let reportPath: String?
     let truncated: Bool?
 }
 
-@MainActor final class SessionModel: ObservableObject {
+@MainActor final class SessionModel: ObservableObject, SaveKitToolsModel {
     @Published var phase: SessionPhase = .preparing
     @Published private(set) var isInitialPreparation = true
     @Published private(set) var workflowProgress = WorkflowProgress()
@@ -129,6 +136,7 @@ private struct GUIEvent: Decodable {
     @Published private(set) var savekitTitleNames: [String: String] = [:]
     @Published private(set) var savekitEntries: [SaveKitListedEntry] = []
     @Published private(set) var savekitArchives: [SaveKitArchiveEntry] = []
+    @Published private(set) var savekitBundled: [SaveKitBundledEntry] = []
     @Published private(set) var savekitArchiveTotal = 0
     @Published private(set) var savekitInventoryFolder: URL?
     @Published private(set) var savekitListingTruncated = false
@@ -1161,7 +1169,7 @@ private struct GUIEvent: Decodable {
         guard canUseSaveKitTools, let action = request["action"] as? String else { return }
         guard sendHostControl(["action": "savekit-tool", "request": request]) else { return }
         savekitBusy = true
-        savekitPendingOperation = !["titles", "accounts", "inventory"].contains(action)
+        savekitPendingOperation = !["titles", "accounts", "inventory", "bundled-list"].contains(action)
         if savekitPendingOperation { savekitSaveOperationUsed = true }
         savekitMessage = "Starting \(action)"
         progressLabel = savekitMessage
@@ -1602,6 +1610,13 @@ private struct GUIEvent: Decodable {
                   let entries = event.entries, entries.count <= 256 else { return }
             savekitEntries = entries; savekitListingTruncated = event.truncated == true
             savekitMessage = event.message ?? "Save files listed"
+        case "savekit-tool-bundled":
+            guard role == "host", saveKitToolsAvailableInRun,
+                  let bundled = event.bundled, bundled.count <= 64,
+                  bundled.allSatisfy({ $0.titleId.range(of: "^[a-f0-9]{16}$", options: .regularExpression) != nil &&
+                      !$0.label.isEmpty && $0.label.utf8.count <= 160 }) else { return }
+            savekitBundled = bundled
+            savekitMessage = event.message ?? "Bundled saves listed"
         case "savekit-tool-backup":
             guard role == "host", saveKitToolsAvailableInRun,
                   let backup = sessionURL(event.backupPath),

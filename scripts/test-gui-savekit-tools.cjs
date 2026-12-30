@@ -7,7 +7,8 @@ const crypto = require('node:crypto');
 const vm = require('node:vm');
 const {spawnSync} = require('node:child_process');
 const {request, archive, archiveArgs, selectedArchiveArgs, verifyPull,
-  stageFiles, stageRestoredFiles, parseListing, parseInventory, parseTitleNames} =
+  stageFiles, stageRestoredFiles, parseListing, parseInventory, parseTitleNames,
+  validRun, validMigSwitchRun, bundledCatalog, extractZip} =
   require('./gui-savekit-tools.cjs');
 const {assertPreservedFiles, assertMatchingFiles, verifyBackupFiles, safeRootName} =
   require('../vendor/ns2-savekit/tools/save-delete-root.cjs');
@@ -495,4 +496,140 @@ test('local write staging preserves nested saves and excludes Finder metadata', 
   const rejectStage = await fs.mkdtemp(path.join(os.tmpdir(), 'mac2jb-savekit-stage-'));
   t.after(() => fs.rm(rejectStage, {recursive: true, force: true}));
   await assert.rejects(stageFiles(folder, rejectStage), /symbolic link/);
+});
+
+const migRoot = path.join(__dirname, '../integrations/cv7sw2-migswitch');
+const migUpstream = path.join(migRoot, 'upstream');
+const migProvenance = require(path.join(migRoot, 'provenance.json'));
+
+async function buildMigSwitchRun(t) {
+  const run = await fs.mkdtemp(path.join(os.tmpdir(), 'mac2jb-migswitch-run-'));
+  t.after(() => fs.rm(run, {recursive: true, force: true}));
+  for (const name of ['switch2', 'shared'])
+    await fs.cp(path.join(migUpstream, 'engine', name), path.join(run, name), {recursive: true});
+  await fs.writeFile(path.join(run, 'result.json'), JSON.stringify({
+    platform: 2, target: migProvenance.target, sourceSha256: migProvenance.sourceSha256,
+    verified: true, rpc: {mode: 'held', state: 'listening'},
+    fs: {verified: true, restored: true, retainedEndpoint: {ready: true}}
+  }));
+  const session = 'migtest';
+  await fs.writeFile(path.join(run, 'switch2', 'current-acquisition.json'),
+    JSON.stringify({session, socketPath: '127.0.0.1:50505'}));
+  await fs.mkdir(path.join(run, 'switch2', 'ro', 'root'), {recursive: true});
+  await fs.writeFile(path.join(run, 'switch2', 'ro', 'root', 'current-root.json'),
+    JSON.stringify({session, pid: 1, rootHandle: 12345}));
+  return run;
+}
+
+test('savekit accepts a verified held cv7sw2-migswitch fsp-srv run', async t => {
+  const run = await buildMigSwitchRun(t);
+  await assert.doesNotReject(validMigSwitchRun(run));
+});
+
+test('savekit rejects a cv7sw2-migswitch run that is not a held, listening session', async t => {
+  const run = await buildMigSwitchRun(t);
+  const result = JSON.parse(await fs.readFile(path.join(run, 'result.json'), 'utf8'));
+  result.rpc.state = 'closed';
+  await fs.writeFile(path.join(run, 'result.json'), JSON.stringify(result));
+  await assert.rejects(validMigSwitchRun(run), /verified held fsp-srv session/);
+});
+
+test('savekit rejects a cv7sw2-migswitch run whose promoted root is not pid 1', async t => {
+  const run = await buildMigSwitchRun(t);
+  await fs.writeFile(path.join(run, 'switch2', 'ro', 'root', 'current-root.json'),
+    JSON.stringify({session: 'migtest', pid: 2, rootHandle: 12345}));
+  await assert.rejects(validMigSwitchRun(run), /promoted fsp-srv root/);
+});
+
+test('savekit rejects a cv7sw2-migswitch run with tampered engine code', async t => {
+  const run = await buildMigSwitchRun(t);
+  await fs.appendFile(path.join(run, 'switch2', 'app', 'session.cjs'), '\n// tampered\n');
+  await assert.rejects(validMigSwitchRun(run), /engine code changed/);
+});
+
+test('savekit rejects an unexpected extra engine module in a cv7sw2-migswitch run', async t => {
+  const run = await buildMigSwitchRun(t);
+  await fs.writeFile(path.join(run, 'switch2', 'app', 'injected.cjs'), 'module.exports = {};');
+  await assert.rejects(validMigSwitchRun(run), /unexpected engine code/);
+});
+
+test('savekit validRun accepts a migswitch run under the bundled engine runs folder', async t => {
+  const runsDir = path.join(migUpstream, 'engine', 'runs');
+  await fs.mkdir(runsDir, {recursive: true});
+  const run = await fs.mkdtemp(path.join(runsDir, 'switch2-'));
+  t.after(() => fs.rm(run, {recursive: true, force: true}));
+  for (const name of ['switch2', 'shared'])
+    await fs.cp(path.join(migUpstream, 'engine', name), path.join(run, name), {recursive: true});
+  await fs.writeFile(path.join(run, 'result.json'), JSON.stringify({
+    platform: 2, target: migProvenance.target, sourceSha256: migProvenance.sourceSha256,
+    verified: true, rpc: {mode: 'held', state: 'listening'},
+    fs: {verified: true, restored: true, retainedEndpoint: {ready: true}}
+  }));
+  await fs.writeFile(path.join(run, 'switch2', 'current-acquisition.json'),
+    JSON.stringify({session: 'migtest', socketPath: '127.0.0.1:50505'}));
+  await fs.mkdir(path.join(run, 'switch2', 'ro', 'root'), {recursive: true});
+  await fs.writeFile(path.join(run, 'switch2', 'ro', 'root', 'current-root.json'),
+    JSON.stringify({session: 'migtest', pid: 1, rootHandle: 12345}));
+  assert.equal(await validRun(run), await fs.realpath(run));
+});
+
+test('bundled-list and bundled-write requests validate their fields', () => {
+  assert.deepEqual(request({action: 'bundled-list'}), {action: 'bundled-list'});
+  assert.deepEqual(request({action: 'bundled-write', bundledId: 'artemis-seedsow', uid: '1'.repeat(32)}),
+    {action: 'bundled-write', bundledId: 'artemis-seedsow', uid: '1'.repeat(32)});
+  assert.throws(() => request({action: 'bundled-write', uid: '1'.repeat(32)}), /bundled save/);
+  assert.throws(() => request({action: 'bundled-write', bundledId: 'bad/id', uid: '1'.repeat(32)}), /bundled save/);
+  assert.throws(() => request({action: 'bundled-write', bundledId: 'balatro', uid: 'nope'}), /account/);
+  assert.throws(() => request({action: 'bundled-write', bundledId: 'balatro', uid: '1'.repeat(32),
+    titleId: '0'.repeat(16)}), /Unknown field/);
+});
+
+test('bundled catalog exposes the Artemis and bedROP saves with pinned hashes', async () => {
+  const catalog = await bundledCatalog();
+  assert.deepEqual(catalog.map(entry => entry.id).sort(),
+    ['artemis-hamidashi', 'artemis-nora1', 'artemis-nora2', 'artemis-seedsow', 'bedrop']);
+  const titles = Object.fromEntries(catalog.map(entry => [entry.id, entry.titleId]));
+  assert.equal(titles['artemis-seedsow'], '010042d022aea000');
+  assert.equal(titles['artemis-nora2'], '010012900d38a000');
+  assert.equal(titles['artemis-hamidashi'], '0100848014154000');
+  assert.equal(titles['artemis-nora1'], '01002eb00ce48000');
+  assert.equal(titles['bedrop'], '0100d71004694000');
+  for (const entry of catalog) {
+    assert.match(entry.sha256, /^[a-f0-9]{64}$/);
+    const hash = crypto.createHash('sha256');
+    hash.update(await fs.readFile(entry.zip));
+    assert.equal(hash.digest('hex'), entry.sha256, entry.id);
+  }
+});
+
+test('the bedROP save unpacks to the Minecraft world path under the save root', async () => {
+  const catalog = await bundledCatalog();
+  const bedrop = catalog.find(entry => entry.id === 'bedrop');
+  const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'bedrop-extract-'));
+  const stage = await fs.mkdtemp(path.join(os.tmpdir(), 'bedrop-stage-'));
+  try {
+    await extractZip(bedrop.zip, directory);
+    const files = await stageFiles(directory, stage);
+    assert.ok(files.some(file => file.name ===
+      'games/com.mojang/minecraftWorlds/j6v99CeJUKE=/level.dat'), 'world level.dat missing');
+    assert.ok(files.every(file => file.name.startsWith('games/com.mojang/minecraftWorlds/')));
+  } finally {
+    await fs.rm(directory, {recursive: true, force: true});
+    await fs.rm(stage, {recursive: true, force: true});
+  }
+});
+
+test('bundled save zips unpack to writable save files under the project', async () => {
+  const [entry] = await bundledCatalog();
+  const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'bundled-extract-'));
+  const stage = await fs.mkdtemp(path.join(os.tmpdir(), 'bundled-stage-'));
+  try {
+    await extractZip(entry.zip, directory);
+    const files = await stageFiles(directory, stage);
+    assert.ok(files.length > 0);
+    assert.ok(files.every(file => !file.name.startsWith('/') && !file.name.includes('..')));
+  } finally {
+    await fs.rm(directory, {recursive: true, force: true});
+    await fs.rm(stage, {recursive: true, force: true});
+  }
 });

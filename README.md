@@ -91,6 +91,17 @@ and [Nerisma's CivSwitchFS](https://github.com/ItsNerisma/CivSwitchFS), which ru
 kaiHEN from the Mac each launch — stays available in developer options under
 **CivSwitch host** (**Run kaiHEN** / **Run CivSwitchFS**).
 
+to run Civ VII from a [MIG Switch](https://migswitch.com/) flashcart instead of
+an original cartridge, choose **MIG Switch** under **CivSwitch host** in
+developer options. it runs
+[kingjulien's MIG Switch profile](https://codeberg.org/kingjulien/cv7sw2-migswitch)
+of the CivSwitch → FS chain against a legitimately dumped Civilization VII
+v1.0.0, tuning the acquisition timing for the flashcart. run CivSwitch so **Load
+Game** opens the Remote JS loader, confirm the loader and enter the Switch's
+IPv4, then **Run CivSwitchFS** — mac2jb detects this Mac's address, sends
+`civ_bridge.js` to the loader, and holds the privileged FS and RPC session open.
+it installs no kaiHEN. use only a dump of your own cartridge.
+
 ### Seedsow Lullaby / Hamidashi Creative Demo / Jinki: Resurrection
 
 select **Jailbreak with Artemis Launcher** to open the window, then pick the game from

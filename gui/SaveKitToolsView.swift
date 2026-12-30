@@ -1,8 +1,19 @@
 import AppKit
 import SwiftUI
 
-struct SaveKitToolsView: View {
-    @ObservedObject var model: SessionModel
+private let saveKitKnownTitleNames = [
+    "010012900d38a000": "Nora Princess 2 (trial)",
+    "01002eb00ce48000": "Nora Princess and Stray Cat Heart HD (trial)",
+    "010042d022aea000": "Seedsow Lullaby (demo)",
+    "0100ee5021c9e000": "Seedsow Lullaby (full)",
+    "01005eb012fe2000": "Wagamama High Spec (trial)",
+    "0100b4b00f9f6000": "SmileBASIC 4 (demo)",
+    "0400f5802371e000": "Elden Ring",
+    "04008e001f098000": "Nintendo Switch Sports Resort"
+]
+
+struct SaveKitToolsView<Model: SaveKitToolsModel>: View {
+    @ObservedObject var model: Model
     let experimentalTools: Bool
     @State private var titleID = ""
     @State private var accountID = ""
@@ -19,17 +30,8 @@ struct SaveKitToolsView: View {
     @State private var confirmWrite = false
     @State private var confirmRestore = false
     @State private var confirmDelete = false
-
-    private static let knownTitleNames = [
-        "010012900d38a000": "Nora Princess 2 (trial)",
-        "01002eb00ce48000": "Nora Princess and Stray Cat Heart HD (trial)",
-        "010042d022aea000": "Seedsow Lullaby (demo)",
-        "0100ee5021c9e000": "Seedsow Lullaby (full)",
-        "01005eb012fe2000": "Wagamama High Spec (trial)",
-        "0100b4b00f9f6000": "SmileBASIC 4 (demo)",
-        "0400f5802371e000": "Elden Ring",
-        "04008e001f098000": "Nintendo Switch Sports Resort"
-    ]
+    @State private var selectedBundledId: String?
+    @State private var confirmBundledWrite = false
 
     private var validTitle: Bool { titleID.range(of: "^[a-fA-F0-9]{16}$", options: .regularExpression) != nil }
     private var validAccount: Bool { accountID.range(of: "^[a-fA-F0-9]{32}$", options: .regularExpression) != nil }
@@ -48,6 +50,9 @@ struct SaveKitToolsView: View {
         archiveFields.allSatisfy { _, value, maximum in
             value.isEmpty || (value.allSatisfy(\.isNumber) && Int(value).map { $0 <= maximum } == true)
         }
+    }
+    private var bundledSelection: SaveKitBundledEntry? {
+        model.savekitBundled.first { $0.id == selectedBundledId }
     }
     private var archive: [String: Int]? {
         var result: [String: Int] = [:]
@@ -178,6 +183,33 @@ struct SaveKitToolsView: View {
             }
             if experimentalTools {
                 Divider()
+                DisclosureGroup("Write a bundled save") {
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text("Write a save bundled with mac2jb — an Artemis launcher save, or the bedROP bedROCK world for Minecraft — to its game through the open session. The title is fixed by the bundle.")
+                            .font(.system(size: 10)).foregroundStyle(Mac2jbTheme.muted)
+                        if model.savekitBundled.isEmpty {
+                            Text("Open the session to load the bundled saves.")
+                                .font(.system(size: 10)).foregroundStyle(Mac2jbTheme.muted)
+                        } else {
+                            Menu {
+                                ForEach(model.savekitBundled) { entry in
+                                    Button(entry.label) { selectedBundledId = entry.id }
+                                }
+                            } label: {
+                                MintDropdownLabel(title: bundledSelection?.label
+                                    ?? "Choose a bundled save (\(model.savekitBundled.count))")
+                            }
+                            .menuStyle(.button).menuIndicator(.hidden).buttonStyle(.plain)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                        Button("Back up and write bundled save") { confirmBundledWrite = true }
+                            .disabled(!model.canUseSaveKitTools || !validAccount || bundledSelection == nil)
+                        Text("The bedROP world needs Minecraft at 1.26.62; open Minecraft once to initialize its save first.")
+                            .font(.system(size: 10)).foregroundStyle(Mac2jbTheme.muted)
+                    }
+                    .padding(.top, 6)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }.font(.system(size: 11))
                 DisclosureGroup("Write, restore and verify") {
                     VStack(alignment: .leading, spacing: 10) {
                         HStack {
@@ -271,10 +303,29 @@ struct SaveKitToolsView: View {
         } message: {
             Text("This removes one file from the selected save after a fresh verified backup.")
         }
+        .alert("Write \(bundledSelection?.label ?? "bundled save")?", isPresented: $confirmBundledWrite) {
+            Button("Back up and write", role: .destructive) {
+                if let entry = bundledSelection {
+                    model.runSaveKitTool(["action": "bundled-write", "bundledId": entry.id,
+                                          "uid": accountID.lowercased()])
+                }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("The bundled save will be written for account \(accountID) to title \(bundledSelection?.titleId ?? ""). A verified backup of the live save is made first; matching files are replaced.")
+        }
+        .onAppear { loadBundledSaves() }
+        .onChange(of: model.canUseSaveKitTools) { _, _ in loadBundledSaves() }
+    }
+
+    private func loadBundledSaves() {
+        if model.canUseSaveKitTools && model.savekitBundled.isEmpty {
+            model.runSaveKitTool(["action": "bundled-list"])
+        }
     }
 
     private func titleLabel(_ id: String) -> String {
-        (model.savekitTitleNames[id] ?? Self.knownTitleNames[id]).map { "\($0) · \(id)" } ?? id
+        (model.savekitTitleNames[id] ?? saveKitKnownTitleNames[id]).map { "\($0) · \(id)" } ?? id
     }
 
     private func archiveField(_ label: String, value: Binding<String>) -> some View {

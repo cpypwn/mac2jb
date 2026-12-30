@@ -115,7 +115,7 @@ REMOVED_COMPONENTS = (
     'scripts/gui-savekit.cjs', 'scripts/test-gui-savekit.cjs',
     'scripts/build-artemis-bundles.cjs', 'scripts/build-seedsow-full-showcase.cjs',
     'scripts/seedsow-full-save.cjs',
-    'integrations/artemis', 'integrations/balatro-rce', 'integrations/gravcirc-rce',
+    'integrations/balatro-rce', 'integrations/gravcirc-rce',
     'integrations/seedsow-editor-pro', 'integrations/seedsow-lua',
     'packaging/ArtemisLauncher-v1.json', 'packaging/ArtemisLauncher-v2.json',
     'packaging/ArtemisLauncher-nora1.json', 'packaging/ArtemisLauncher-bundles.json',

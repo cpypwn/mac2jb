@@ -1,0 +1,44 @@
+{
+  "saves": [
+    {
+      "id": "artemis-seedsow",
+      "label": "Artemis launcher · Seedsow Lullaby demo",
+      "titleId": "010042d022aea000",
+      "path": "integrations/artemis/seedsowhax-v2-mac2jb.zip",
+      "sha256": "77568b7afe824ae087e0c4064ea710c77b0889e77c262a603d2d2eb96e6f6f54",
+      "source": "https://github.com/alula/switch-artemis-launcher"
+    },
+    {
+      "id": "artemis-nora2",
+      "label": "Artemis launcher · Nora 2 demo",
+      "titleId": "010012900d38a000",
+      "path": "integrations/artemis/norahax-v2-mac2jb.zip",
+      "sha256": "395198ad09a2e8619be13e4a001fd4b77d97f83084fd688c016fde2e3bf5f4ac",
+      "source": "https://github.com/alula/switch-artemis-launcher"
+    },
+    {
+      "id": "artemis-hamidashi",
+      "label": "Artemis launcher · Hamidashi Creative demo",
+      "titleId": "0100848014154000",
+      "path": "integrations/artemis/hamihax-v2-mac2jb.zip",
+      "sha256": "0e23e257c0f7124c17e400ac706ab095ff5c1ccf927d55a8fbaa4d777f83ecbe",
+      "source": "https://github.com/alula/switch-artemis-launcher"
+    },
+    {
+      "id": "artemis-nora1",
+      "label": "Artemis launcher · Nora 1 (Stray Cat HD) demo",
+      "titleId": "01002eb00ce48000",
+      "path": "integrations/artemis/norahax-nora1-mac2jb.zip",
+      "sha256": "ba4cc4f3cc6b63fa5063c3b31a36dbb4c44e43fe1d5f3d20132bbedfc154e049",
+      "source": "https://github.com/alula/switch-artemis-launcher"
+    },
+    {
+      "id": "bedrop",
+      "label": "bedROP bedROCK world (Minecraft 1.26.62)",
+      "titleId": "0100d71004694000",
+      "path": "integrations/bedrop/bedrop-bedrock-world.zip",
+      "sha256": "fd2c5f876d0219edcdfa23369e16fc907f4a8446e4124db1de488f12af29210b",
+      "source": "https://github.com/Belopode/bedROPldn"
+    }
+  ]
+}

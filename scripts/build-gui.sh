@@ -77,6 +77,7 @@ civswitch_tests=(integrations/civswitch/probe.test.cjs integrations/civswitch/in
 "$NODE_BINARY" --test integrations/civswitchfs-kaihen/launch.test.cjs
 "$NODE_BINARY" --test integrations/civswitchfs-nerisma/launch.test.cjs
 "$NODE_BINARY" --test integrations/civ-autoloader/launch.test.cjs
+"$NODE_BINARY" --test integrations/cv7sw2-migswitch/launch.test.cjs
 "$NODE_BINARY" --test scripts/test-cli-usb-fallback.cjs
 "$NODE_BINARY" --test scripts/test-gui-discover-rpc.cjs scripts/test-rpc-attachment.cjs
 "$NODE_BINARY" --test scripts/test-gui-host.cjs scripts/test-gui-dump.cjs scripts/test-start-command.cjs scripts/test-fork-integration.cjs
@@ -153,6 +154,9 @@ perl -c "$PAYLOAD/integrations/offline-ethernet/Responder.pl"
 "$NODE_BINARY" "$PAYLOAD/integrations/hamidashi-semi-untethered/upload.cjs" --check
 "$NODE_BINARY" "$PAYLOAD/integrations/jinki-semi-untethered/upload.cjs" --check
 "$NODE_BINARY" "$PAYLOAD/integrations/mcswitchfs-kaihen/launch.cjs" --check
+"$NODE_BINARY" "$PAYLOAD/integrations/cv7sw2-migswitch/launch.cjs" --check
+"$NODE_BINARY" --check "$PAYLOAD/integrations/cv7sw2-migswitch/launch.cjs"
+"$NODE_BINARY" --check "$PAYLOAD/integrations/cv7sw2-migswitch/upstream/engine/run.cjs"
 "$NODE_BINARY" --check "$PAYLOAD/integrations/civswitch/install-persistent.cjs"
 "$NODE_BINARY" --check "$PAYLOAD/integrations/civswitch/backup-single.js"
 "$NODE_BINARY" --check "$PAYLOAD/integrations/civswitchfs-kaihen/launch.cjs"

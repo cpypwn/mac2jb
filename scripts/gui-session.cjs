@@ -68,7 +68,7 @@ function finished(child) {
 }
 function validSavekitToolEvent(event, action, root) {
   if (!event || typeof event !== 'object' ||
-      !['progress', 'accounts', 'titles', 'inventory', 'listing', 'backup', 'complete', 'failed'].includes(event.type) ||
+      !['progress', 'accounts', 'titles', 'inventory', 'listing', 'backup', 'bundled', 'complete', 'failed'].includes(event.type) ||
       typeof event.message !== 'string' || Buffer.byteLength(event.message) > 512 ||
       /[\x00-\x1f\x7f]/.test(event.message)) return false;
   if (event.unsafe !== undefined && !(event.type === 'failed' && event.unsafe === true)) return false;
@@ -102,6 +102,14 @@ function validSavekitToolEvent(event, action, root) {
       Number.isInteger(entry.rank) && entry.rank >= 0 && entry.rank <= 1 &&
       Number.isSafeInteger(entry.index) && entry.index >= 0 && entry.index <= 65535 &&
       typeof entry.size === 'string' && /^\d{1,20}$/.test(entry.size));
+  if (event.type === 'bundled') return action === 'bundled-list' &&
+    Array.isArray(event.bundled) && event.bundled.length <= 64 &&
+    event.bundled.every(entry => entry && typeof entry === 'object' &&
+      typeof entry.id === 'string' && /^[a-z0-9-]{1,64}$/.test(entry.id) &&
+      typeof entry.label === 'string' && Buffer.byteLength(entry.label) >= 1 &&
+      Buffer.byteLength(entry.label) <= 160 &&
+      !/[\x00-\x1f\x7f-\x9f\u2028-\u202e\u2066-\u2069]/.test(entry.label) &&
+      typeof entry.titleId === 'string' && /^[a-f0-9]{16}$/.test(entry.titleId));
   if (event.type === 'listing') return action === 'inspect' &&
     Array.isArray(event.entries) && event.entries.length <= 256 &&
     event.entries.every(entry => typeof entry.path === 'string' && entry.path.startsWith('/') &&
@@ -650,7 +658,7 @@ async function main({root, address, emit, lines, verifiedResult, input = process
         catch (error) {
           safeEmit('action-rejected', {action: command.action, message: error.message}); return;
         }
-        if (!['accounts', 'titles', 'inventory'].includes(value.action)) {
+        if (!['accounts', 'titles', 'inventory', 'bundled-list'].includes(value.action)) {
           savekitSaveTouched = true;
           savekitFinishedForHomebrew = false;
         }

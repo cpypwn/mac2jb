@@ -2,12 +2,18 @@ import Foundation
 import Combine
 
 enum CivSwitchHost: String, CaseIterable, Identifiable {
-    case s8n, nerisma
+    case s8n, nerisma, migswitch
 
     static let defaultsKey = "civSwitchHost"
 
     var id: String { rawValue }
-    var label: String { self == .s8n ? "s8n" : "Nerisma" }
+    var label: String {
+        switch self {
+        case .s8n: return "s8n"
+        case .nerisma: return "Nerisma"
+        case .migswitch: return "MIG Switch"
+        }
+    }
 }
 
 @MainActor final class NerismaCivSwitchModel: ObservableObject {

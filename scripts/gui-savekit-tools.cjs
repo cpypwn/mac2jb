@@ -8,6 +8,8 @@ const {spawn} = require('node:child_process');
 
 const root = path.resolve(__dirname, '..');
 const tools = path.join(root, 'vendor/ns2-savekit/tools');
+const migRoot = path.join(root, 'integrations/cv7sw2-migswitch');
+const migUpstream = path.join(migRoot, 'upstream');
 const uidPattern = /^[a-f0-9]{32}$/;
 const titlePattern = /^[a-f0-9]{16}$/;
 const spaces = {0: 'System', 1: 'User', 2: 'SdSystem', 3: 'Temporary', 4: 'SdUser',
@@ -58,13 +60,49 @@ function selectedArchiveArgs(options, all = false) {
     index: '--index', staticId: '--static-id'};
   return Object.entries(options ?? {}).flatMap(([name, number]) => [names[name], String(number)]);
 }
+function extractZip(zip, directory) {
+  return new Promise((resolve, reject) => {
+    const child = spawn('/usr/bin/ditto', ['-x', '-k', zip, directory],
+      {stdio: ['ignore', 'ignore', 'pipe']});
+    let stderr = '';
+    child.stderr.setEncoding('utf8');
+    child.stderr.on('data', chunk => {stderr += chunk;});
+    child.once('error', reject);
+    child.once('close', (code, signal) => {
+      if (code === 0 && !signal) resolve();
+      else reject(Error('Could not unpack the bundled save.' + (stderr ? ' ' + stderr.trim() : '')));
+    });
+  });
+}
+async function bundledCatalog() {
+  const catalog = JSON.parse(await fsp.readFile(
+    path.join(root, 'integrations/savekit-bundled-saves.json'), 'utf8'));
+  check(catalog && Array.isArray(catalog.saves) && catalog.saves.length > 0 &&
+    catalog.saves.length <= 64, 'The bundled save catalog is invalid.');
+  const ids = new Set();
+  return catalog.saves.map(entry => {
+    check(entry && typeof entry === 'object' && !Array.isArray(entry) &&
+      typeof entry.id === 'string' && /^[a-z0-9-]{1,64}$/.test(entry.id) && !ids.has(entry.id) &&
+      typeof entry.label === 'string' && Buffer.byteLength(entry.label) >= 1 &&
+      Buffer.byteLength(entry.label) <= 160 &&
+      !/[\x00-\x1f\x7f-\x9f\u2028-\u202e\u2066-\u2069]/.test(entry.label) &&
+      titlePattern.test(entry.titleId) && /^[a-f0-9]{64}$/.test(entry.sha256) &&
+      typeof entry.path === 'string', 'The bundled save catalog has an invalid entry.');
+    ids.add(entry.id);
+    const zip = path.resolve(root, entry.path);
+    check(zip.startsWith(root + path.sep), 'A bundled save path escapes the project.');
+    return {id: entry.id, label: entry.label, titleId: entry.titleId, zip, sha256: entry.sha256};
+  });
+}
 function request(value) {
   check(value && typeof value === 'object' && !Array.isArray(value), 'Invalid savekit request.');
   const actions = new Set(['accounts', 'titles', 'inventory', 'inspect', 'backup', 'write',
-    'restore', 'delete', 'verify', 'filetime']);
+    'restore', 'delete', 'verify', 'filetime', 'bundled-list', 'bundled-write']);
   check(actions.has(value.action), 'Unsupported savekit action.');
   const fields = {
     accounts: ['action'], titles: ['action'], inventory: ['action'],
+    'bundled-list': ['action'],
+    'bundled-write': ['action', 'bundledId', 'uid'],
     inspect: ['action', 'titleId', 'uid', 'archive', 'all'],
     backup: ['action', 'titleId', 'uid', 'archive', 'all'],
     filetime: ['action', 'titleId', 'uid', 'archive'],
@@ -76,7 +114,13 @@ function request(value) {
   check(Object.keys(value).every(key => fields[value.action].includes(key)),
     'Unknown field in savekit request.');
   const parsed = {action: value.action};
-  if (!['accounts', 'titles', 'inventory'].includes(value.action)) {
+  if (value.action === 'bundled-write') {
+    check(typeof value.bundledId === 'string' && /^[a-z0-9-]{1,64}$/.test(value.bundledId),
+      'Choose a bundled save to write.');
+    parsed.bundledId = value.bundledId;
+    parsed.uid = uid(value.uid);
+  }
+  if (!['accounts', 'titles', 'inventory', 'bundled-list', 'bundled-write'].includes(value.action)) {
     parsed.titleId = titleId(value.titleId);
     parsed.uid = uid(value.uid);
   }
@@ -196,18 +240,74 @@ function parseTitleNames(output, titles) {
   return names;
 }
 
+async function migSwitchProvenance() {
+  return JSON.parse(await fsp.readFile(path.join(migRoot, 'provenance.json'), 'utf8'));
+}
+async function verifyMigSwitchEngine(provenance) {
+  for (const [relative, expected] of Object.entries(provenance.files))
+    check(await shaFile(path.join(migUpstream, relative)).catch(() => null) === expected,
+      'The bundled cv7sw2-migswitch engine failed verification: ' + relative);
+}
+async function verifyMigSwitchRunCode(run, provenance) {
+  for (const top of ['switch2', 'shared']) {
+    const base = path.join(run, top);
+    check(await fsp.lstat(base).then(info => info.isDirectory() && !info.isSymbolicLink(), () => false),
+      'The held cv7sw2-migswitch run is missing its ' + top + ' engine copy.');
+    const walk = async folder => {
+      for (const entry of await fsp.readdir(folder, {withFileTypes: true})) {
+        const file = path.join(folder, entry.name);
+        const info = await fsp.lstat(file);
+        check(!info.isSymbolicLink(), 'The held run contains a link: ' + file);
+        if (info.isDirectory()) { await walk(file); continue; }
+        if (!entry.name.endsWith('.cjs')) continue;
+        check(info.isFile(), 'The held run contains an invalid engine file: ' + file);
+        const key = 'engine/' + path.relative(run, file).split(path.sep).join('/');
+        check(provenance.files[key], 'The held cv7sw2-migswitch run has unexpected engine code: ' + key);
+        check(await shaFile(file) === provenance.files[key],
+          'The held cv7sw2-migswitch run engine code changed: ' + key);
+      }
+    };
+    await walk(base);
+  }
+}
+async function validMigSwitchRun(run) {
+  const provenance = await migSwitchProvenance();
+  await verifyMigSwitchEngine(provenance);
+  await verifyMigSwitchRunCode(run, provenance);
+  const result = JSON.parse(await fsp.readFile(path.join(run, 'result.json'), 'utf8'));
+  check(result.verified === true && result.target === provenance.target &&
+    result.sourceSha256 === provenance.sourceSha256 &&
+    result.rpc?.mode === 'held' && result.rpc?.state === 'listening' &&
+    result.fs?.retainedEndpoint?.ready === true,
+    'The cv7sw2-migswitch run is not a verified held fsp-srv session.');
+  const current = JSON.parse(await fsp.readFile(
+    path.join(run, 'switch2', 'current-acquisition.json'), 'utf8'));
+  const rootProof = JSON.parse(await fsp.readFile(
+    path.join(run, 'switch2', 'ro', 'root', 'current-root.json'), 'utf8'));
+  check(rootProof.pid === 1 && rootProof.rootHandle && rootProof.session === current.session &&
+    typeof current.socketPath === 'string',
+    'The cv7sw2-migswitch run has no promoted fsp-srv root.');
+}
 async function validRun(runDirectory) {
   check(typeof runDirectory === 'string' && path.isAbsolute(runDirectory),
     'Choose a verified held RPC run.');
   const run = await fsp.realpath(runDirectory);
+  const info = await fsp.lstat(run);
+  check(info.isDirectory() && !info.isSymbolicLink(), 'The RPC run folder is invalid.');
+  const migRuns = await fsp.realpath(path.join(migUpstream, 'engine/runs')).catch(() => null);
+  if (migRuns) {
+    const relative = path.relative(migRuns, run).split(path.sep);
+    if (relative.length === 1 && /^switch2-[A-Za-z0-9_-]+$/.test(relative[0])) {
+      await validMigSwitchRun(run);
+      return run;
+    }
+  }
   const vendor = await fsp.realpath(path.join(root, 'vendor'));
   const relative = path.relative(vendor, run).split(path.sep);
   check(relative.length === 3 && (relative[0] === 'ns2jb' ||
     /^ns2-savekit-host-[A-Za-z0-9]{6}$/.test(relative[0])) &&
     relative[1] === 'runs' && /^switch2-[A-Za-z0-9_-]+$/.test(relative[2]),
     'SaveKit tools need a verified held RPC run from this session.');
-  const info = await fsp.lstat(run);
-  check(info.isDirectory() && !info.isSymbolicLink(), 'The RPC run folder is invalid.');
   const patched = await require('./gui-homebrew.cjs').patchedHostSource(root, run);
   check(patched, 'SaveKit tools need a verified SaveKit-capable host run.');
   const result = JSON.parse(await fsp.readFile(path.join(run, 'result.json'), 'utf8'));
@@ -442,8 +542,69 @@ function parseInventory(report) {
   return {entries, failedSpaces};
 }
 
+async function writeSave(run, target, emitEvent, extra = {}) {
+  const stage = await fsp.mkdtemp(path.join(root, 'savekit-stage-'));
+  let backupPath, localPreflight = true;
+  try {
+    emitEvent('progress', {stage: 'staging', message: 'Checking the selected local save files'});
+    const files = await stageFiles(target.sourceFolder, stage);
+    emitEvent('progress', {stage: 'backup', message: 'Backing up the live save before writing'});
+    localPreflight = false;
+    let saved;
+    try { saved = await pull(run, target); }
+    catch (error) {
+      if (error.nativeCleanupConfirmed && !error.unsafe) error.safeToContinue = true;
+      error.message = 'The required backup did not finish. No save write was attempted. ' + error.message;
+      throw error;
+    }
+    backupPath = saved.folder;
+    localPreflight = true;
+    check(saved.manifests[0].selection.uid === target.uid,
+      'The selected account save was not mounted. No save was written.');
+    emitEvent('backup', {titleId: target.titleId, uid: target.uid,
+      backupPath, files: saved.files, bytes: saved.bytes,
+      message: 'Original save backed up and verified'});
+    const present = new Set(saved.manifests[0].entries.map(item => item.path));
+    const replacements = files.filter(file => present.has('/' + file.name));
+    check(target.allowReplace || replacements.length === 0,
+      'The selected folder would replace existing save files. Enable replacement explicitly.');
+    const manifest = {title: target.titleId, backup: backupPath,
+      files: files.map(file => ({path: '/' + file.name, local: file.path,
+        ...(present.has('/' + file.name) ? {replace: true} : {})}))};
+    const manifestPath = path.join(stage, 'manifest.json');
+    await fsp.writeFile(manifestPath, JSON.stringify(manifest, null, 2) + '\n', {mode: 0o600});
+    emitEvent('progress', {stage: 'writing', message: 'Writing and verifying the save; keep RPC open'});
+    localPreflight = false;
+    const result = await runTool('save-write-stage.cjs',
+      [run, target.titleId, target.uid, backupPath, manifestPath], 1800000);
+    if (result.code !== 0 || result.signal ||
+        !result.stdout.includes('verified ' + files.length + ' written files after commit')) {
+      const beforeWrite = result.code === 1 && !result.signal &&
+        result.stdout.includes('save write did not start');
+      const error = Error(beforeWrite
+        ? 'Save write did not start. The original backup was kept.'
+        : 'Save writing was not fully verified. Keep the backup and inspect the log.');
+      throw error;
+    }
+    emitEvent('complete', {action: target.action ?? 'write', titleId: target.titleId, uid: target.uid,
+      backupPath, files: files.length, replaced: replacements.length, ...extra,
+      message: 'Save write committed and verified; keep the original backup'});
+  } catch (error) {
+    if (backupPath) error.backupPath = backupPath;
+    if (localPreflight && !error.unsafe) error.safeToContinue = true;
+    throw error;
+  } finally { await fsp.rm(stage, {recursive: true, force: true}); }
+}
+
 async function execute(runDirectory, raw, emitEvent = emit) {
   const value = request(raw);
+  if (value.action === 'bundled-list') {
+    const catalog = await bundledCatalog();
+    emitEvent('bundled', {bundled: catalog.map(({id, label, titleId}) => ({id, label, titleId})),
+      message: catalog.length + ' bundled save(s) available'});
+    emitEvent('complete', {action: value.action, message: 'Bundled save list ready'});
+    return;
+  }
   const run = await validRun(runDirectory);
   if (value.action === 'accounts') {
     emitEvent('progress', {stage: 'accounts', message: 'Listing console accounts'});
@@ -583,57 +744,21 @@ async function execute(runDirectory, raw, emitEvent = emit) {
     return;
   }
   if (value.action === 'write') {
-    const stage = await fsp.mkdtemp(path.join(root, 'savekit-stage-'));
-    let backupPath, localPreflight = true;
+    await writeSave(run, value, emitEvent);
+    return;
+  }
+  if (value.action === 'bundled-write') {
+    const entry = (await bundledCatalog()).find(item => item.id === value.bundledId);
+    check(entry, 'Unknown bundled save.');
+    emitEvent('progress', {stage: 'verify', message: 'Verifying the bundled ' + entry.label + ' save'});
+    check(await shaFile(entry.zip).catch(() => null) === entry.sha256,
+      'The bundled save failed verification: ' + entry.id);
+    const extract = await fsp.mkdtemp(path.join(root, 'savekit-bundled-'));
     try {
-      emitEvent('progress', {stage: 'staging', message: 'Checking the selected local save files'});
-      const files = await stageFiles(value.sourceFolder, stage);
-      emitEvent('progress', {stage: 'backup', message: 'Backing up the live save before writing'});
-      localPreflight = false;
-      let saved;
-      try { saved = await pull(run, value); }
-      catch (error) {
-        if (error.nativeCleanupConfirmed && !error.unsafe) error.safeToContinue = true;
-        error.message = 'The required backup did not finish. No save write was attempted. ' + error.message;
-        throw error;
-      }
-      backupPath = saved.folder;
-      localPreflight = true;
-      check(saved.manifests[0].selection.uid === value.uid,
-        'The selected account save was not mounted. No save was written.');
-      emitEvent('backup', {titleId: value.titleId, uid: value.uid,
-        backupPath, files: saved.files, bytes: saved.bytes,
-        message: 'Original save backed up and verified'});
-      const present = new Set(saved.manifests[0].entries.map(item => item.path));
-      const replacements = files.filter(file => present.has('/' + file.name));
-      check(value.allowReplace || replacements.length === 0,
-        'The selected folder would replace existing save files. Enable replacement explicitly.');
-      const manifest = {title: value.titleId, backup: backupPath,
-        files: files.map(file => ({path: '/' + file.name, local: file.path,
-          ...(present.has('/' + file.name) ? {replace: true} : {})}))};
-      const manifestPath = path.join(stage, 'manifest.json');
-      await fsp.writeFile(manifestPath, JSON.stringify(manifest, null, 2) + '\n', {mode: 0o600});
-      emitEvent('progress', {stage: 'writing', message: 'Writing and verifying the save; keep RPC open'});
-      localPreflight = false;
-      const result = await runTool('save-write-stage.cjs',
-        [run, value.titleId, value.uid, backupPath, manifestPath], 1800000);
-      if (result.code !== 0 || result.signal ||
-          !result.stdout.includes('verified ' + files.length + ' written files after commit')) {
-        const beforeWrite = result.code === 1 && !result.signal &&
-          result.stdout.includes('save write did not start');
-        const error = Error(beforeWrite
-          ? 'Save write did not start. The original backup was kept.'
-          : 'Save writing was not fully verified. Keep the backup and inspect the log.');
-        throw error;
-      }
-      emitEvent('complete', {action: value.action, titleId: value.titleId, uid: value.uid,
-        backupPath, files: files.length, replaced: replacements.length,
-        message: 'Save write committed and verified; keep the original backup'});
-    } catch (error) {
-      if (backupPath) error.backupPath = backupPath;
-      if (localPreflight && !error.unsafe) error.safeToContinue = true;
-      throw error;
-    } finally { await fsp.rm(stage, {recursive: true, force: true}); }
+      await extractZip(entry.zip, extract);
+      await writeSave(run, {action: 'bundled-write', titleId: entry.titleId, uid: value.uid,
+        sourceFolder: extract, allowReplace: true}, emitEvent, {bundledId: entry.id});
+    } finally { await fsp.rm(extract, {recursive: true, force: true}); }
     return;
   }
   if (value.action === 'delete') {
@@ -698,6 +823,13 @@ async function main(args = process.argv.slice(2)) {
   if (args.length === 1 && args[0] === '--self-test') {
     check(request({action: 'write', titleId: '010012900d38a000', uid: '1'.repeat(32),
       sourceFolder: '/tmp/test'}).titleId === '010012900d38a000', 'Savekit validation failed.');
+    check(request({action: 'bundled-write', bundledId: 'artemis-seedsow', uid: '1'.repeat(32)}).bundledId ===
+      'artemis-seedsow', 'Bundled save validation failed.');
+    const catalog = await bundledCatalog();
+    check(catalog.length === 5 && catalog.every(entry => titlePattern.test(entry.titleId)),
+      'Bundled save catalog is incomplete.');
+    for (const entry of catalog)
+      check(await shaFile(entry.zip) === entry.sha256, 'Bundled save hash mismatch: ' + entry.id);
     console.log('Savekit developer request validation passed without RPC.');
     return;
   }
@@ -706,8 +838,9 @@ async function main(args = process.argv.slice(2)) {
 }
 
 module.exports = {request, archive, archiveArgs, selectedArchiveArgs, validRun,
+  validMigSwitchRun, verifyMigSwitchEngine, verifyMigSwitchRunCode,
   validateArchive, verifyPull, stageFiles, stageRestoredFiles, parseListing, parseInventory,
-  parseTitleNames, execute};
+  parseTitleNames, bundledCatalog, extractZip, writeSave, execute};
 if (require.main === module)
   main().catch(error => {emit('failed', {message: String(error.message).replace(/[\x00-\x1f\x7f]+/g, ' ').slice(0, 512),
     ...(error.unsafe ? {unsafe: true} : {}),
