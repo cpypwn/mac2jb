@@ -10,7 +10,7 @@ const pinnedRelease = pinned.label.replace(/^kaiHEN /, '');
 const DIGEST = 'a'.repeat(64);
 
 function release(tag, overrides = {}, asset = {}) {
-  const name = `kaiHEN-${tag}.zip`;
+  const name = `kaihen_${tag.replace(/\./g, '_')}.zip`;
   return {
     tag_name: tag, draft: false, prerelease: false,
     body: `SHA-256: ${DIGEST}`,
@@ -32,18 +32,20 @@ test('unknown channel values mean pinned', () => {
   assert.equal(channel.channelFrom('latest'), 'latest');
 });
 
-test('release tags order by date, then by suffix', () => {
-  assert.ok(channel.compareTags('20261201', '20261201.1') < 0);
-  assert.ok(channel.compareTags('20261201.2', '20261201.10') < 0);
-  assert.ok(channel.compareTags('20261202', '20261201.9') > 0);
-  assert.equal(channel.compareTags('20261201.1', '20261201.1'), 0);
-  assert.throws(() => channel.compareTags('v1.0', '20261201'));
+test('release tags order by semantic version', () => {
+  assert.ok(channel.compareTags('1.0.0', '1.0.1') < 0);
+  assert.ok(channel.compareTags('1.0.2', '1.0.10') < 0);
+  assert.ok(channel.compareTags('1.2.0', '1.1.9') > 0);
+  assert.ok(channel.compareTags('2.0.0', '1.9.9') > 0);
+  assert.equal(channel.compareTags('1.0.0', '1.0.0'), 0);
+  assert.throws(() => channel.compareTags('v1.0', '1.0.0'));
+  assert.throws(() => channel.compareTags('20261201', '1.0.0'));
 });
 
 test('a well-formed release becomes a spec checked against GitHub\'s digest', () => {
-  const spec = channel.specFromRelease(release('20261205'), pinned);
-  assert.equal(spec.url, 'https://github.com/ouncebrew/kaihen/releases/download/20261205/kaiHEN-20261205.zip');
-  assert.equal(spec.filename, 'kaiHEN-20261205.zip');
+  const spec = channel.specFromRelease(release('1.0.5'), pinned);
+  assert.equal(spec.url, 'https://github.com/ouncebrew/kaihen/releases/download/1.0.5/kaihen_1_0_5.zip');
+  assert.equal(spec.filename, 'kaihen_1_0_5.zip');
   assert.equal(spec.sha256, DIGEST);
   assert.equal(spec.maxBytes, pinned.maxBytes);
   assert.equal(spec.channel, 'latest');
@@ -51,22 +53,22 @@ test('a well-formed release becomes a spec checked against GitHub\'s digest', ()
 
 test('releases that cannot be verified are refused', () => {
   const cases = [
-    [release('20261205', {prerelease: true}), /not a full release/],
-    [release('20261205', {draft: true}), /not a full release/],
-    [release('latest-build'), /not a kaiHEN date tag/],
-    [release('20261205', {assets: []}), /has no kaiHEN-20261205.zip/],
-    [release('20261205', {}, {browser_download_url: 'https://example.com/kaiHEN-20261205.zip'}), /not served from/],
-    [release('20261205', {}, {digest: null}), /no SHA-256/],
-    [release('20261205', {}, {digest: 'sha512:' + 'a'.repeat(128)}), /no SHA-256/],
-    [release('20261205', {}, {size: pinned.maxBytes + 1}), /unexpected size/],
-    [release('20261205', {body: `SHA-256: ${'b'.repeat(64)}`}), /different SHA-256/],
+    [release('1.0.5', {prerelease: true}), /not a full release/],
+    [release('1.0.5', {draft: true}), /not a full release/],
+    [release('latest-build'), /not a kaiHEN version tag/],
+    [release('1.0.5', {assets: []}), /has no kaihen_1_0_5.zip/],
+    [release('1.0.5', {}, {browser_download_url: 'https://example.com/kaihen_1_0_5.zip'}), /not served from/],
+    [release('1.0.5', {}, {digest: null}), /no SHA-256/],
+    [release('1.0.5', {}, {digest: 'sha512:' + 'a'.repeat(128)}), /no SHA-256/],
+    [release('1.0.5', {}, {size: pinned.maxBytes + 1}), /unexpected size/],
+    [release('1.0.5', {body: `SHA-256: ${'b'.repeat(64)}`}), /different SHA-256/],
   ];
   for (const [record, message] of cases)
     assert.throws(() => channel.specFromRelease(record, pinned), message);
 });
 
 test('release notes without a digest do not block the release', () => {
-  assert.equal(channel.specFromRelease(release('20261205', {body: 'Fixes.'}), pinned).sha256, DIGEST);
+  assert.equal(channel.specFromRelease(release('1.0.5', {body: 'Fixes.'}), pinned).sha256, DIGEST);
 });
 
 test('the pinned channel never asks GitHub', async () => {
@@ -81,10 +83,10 @@ test('the latest channel uses a newer release', async () => {
   const {lines, emit} = collect();
   let asked;
   const spec = await channel.resolveSpec(pinned, {channel: 'latest', emit,
-    fetchJson: async url => { asked = url; return release('20991231'); }});
+    fetchJson: async url => { asked = url; return release('9.9.9'); }});
   assert.equal(asked, channel.LATEST_API);
-  assert.equal(spec.release, '20991231');
-  assert.match(lines[0], /Using kaiHEN 20991231 \(latest release; pinned is /);
+  assert.equal(spec.release, '9.9.9');
+  assert.match(lines[0], /Using kaiHEN 9.9.9 \(latest release; pinned is /);
 });
 
 test('the latest channel keeps the pinned release when it is not older', async () => {
@@ -112,7 +114,7 @@ test('a stop during the lookup is not turned into a fallback', async () => {
 
 test('a latest release that cannot be staged is replaced by the pinned one', async () => {
   const {lines, emit} = collect();
-  const latest = channel.specFromRelease(release('20991231'), pinned);
+  const latest = channel.specFromRelease(release('9.9.9'), pinned);
   const tried = [];
   const result = await channel.withFallback(latest, pinned, async spec => {
     tried.push(spec.filename);
@@ -120,7 +122,7 @@ test('a latest release that cannot be staged is replaced by the pinned one', asy
     return 'staged';
   }, {emit});
   assert.equal(result, 'staged');
-  assert.deepEqual(tried, ['kaiHEN-20991231.zip', pinned.filename]);
+  assert.deepEqual(tried, ['kaihen_9_9_9.zip', pinned.filename]);
   assert.match(lines[0], /could not be prepared \(Missing kaiHEN hen\/main\)/);
 });
 
@@ -134,7 +136,7 @@ test('a pinned failure is reported, not retried', async () => {
 
 test('a stop during a latest attempt is not retried', async () => {
   const controller = new AbortController();
-  const latest = channel.specFromRelease(release('20991231'), pinned);
+  const latest = channel.specFromRelease(release('9.9.9'), pinned);
   let calls = 0;
   await assert.rejects(channel.withFallback(latest, pinned, async () => {
     calls++; controller.abort(); throw Error('stopped');

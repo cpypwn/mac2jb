@@ -21,7 +21,7 @@ import Foundation
         }
         precondition(sources.first { $0.id == "host-kurumuz" }?.pinned ==
             "2da1fda3e96fca854ad8eabc38c0ce00ca00b8b6")
-        precondition(sources.first { $0.id == "kaihen" }?.pinned == "20261201.1")
+        precondition(sources.first { $0.id == "kaihen" }?.pinned == "1.0.0")
         let lock = try String(contentsOf: root.appendingPathComponent("upstream.lock"), encoding: .utf8)
         for id in ["libusbd", "usb-gadget"] {
             precondition(lock.contains(sources.first { $0.id == id }!.pinned))
@@ -31,18 +31,18 @@ import Foundation
         let current = await BundledUpdateService.inspect(kaihen) { url in
             precondition(url.absoluteString ==
                 "https://api.github.com/repos/ouncebrew/kaihen/releases/latest")
-            return Data(#"{"tag_name":"20261201.1"}"#.utf8)
+            return Data(#"{"tag_name":"1.0.0"}"#.utf8)
         }
-        precondition(current.status == .current && current.latest == "20261201.1")
-        let release = #"{"tag_name":"20261202"}"#
+        precondition(current.status == .current && current.latest == "1.0.0")
+        let release = #"{"tag_name":"1.0.1"}"#
         let changed = await BundledUpdateService.inspect(kaihen) { _ in
             Data(release.utf8)
         }
-        precondition(changed.status == .changed && changed.latest == "20261202")
+        precondition(changed.status == .changed && changed.latest == "1.0.1")
         let older = await BundledUpdateService.inspect(kaihen) { _ in
-            Data(release.replacingOccurrences(of: "20261202", with: "20261130").utf8)
+            Data(release.replacingOccurrences(of: "1.0.1", with: "0.9.9").utf8)
         }
-        precondition(older.status == .changed && older.latest == "20261130")
+        precondition(older.status == .changed && older.latest == "0.9.9")
         let malformed = await BundledUpdateService.inspect(kaihen) { _ in
             Data(#"{"tag_name":"../wrong"}"#.utf8)
         }
@@ -77,11 +77,12 @@ import Foundation
                                             pinned: "v1", kind: .release, note: "")
         let bad = await BundledUpdateService.inspect(badSource) { _ in fatalError("Should not fetch") }
         precondition(bad.status == .unknown && bad.sourceURL == nil)
-        precondition(BundledUpdateChecker.kaiHENRelease("20261205", isNewerThan: "20261201.1"))
-        precondition(BundledUpdateChecker.kaiHENRelease("20261201.10", isNewerThan: "20261201.2"))
-        precondition(BundledUpdateChecker.kaiHENRelease("20261201.1", isNewerThan: "20261201"))
-        precondition(!BundledUpdateChecker.kaiHENRelease("20261201.1", isNewerThan: "20261201.1"))
-        precondition(!BundledUpdateChecker.kaiHENRelease("20261128.1", isNewerThan: "20261201.1"))
+        precondition(BundledUpdateChecker.kaiHENRelease("1.0.1", isNewerThan: "1.0.0"))
+        precondition(BundledUpdateChecker.kaiHENRelease("1.0.10", isNewerThan: "1.0.2"))
+        precondition(BundledUpdateChecker.kaiHENRelease("1.1.0", isNewerThan: "1.0.9"))
+        precondition(BundledUpdateChecker.kaiHENRelease("2.0.0", isNewerThan: "1.9.9"))
+        precondition(!BundledUpdateChecker.kaiHENRelease("1.0.0", isNewerThan: "1.0.0"))
+        precondition(!BundledUpdateChecker.kaiHENRelease("1.0.0", isNewerThan: "1.0.1"))
         print("Bundled update catalog and offline GitHub/GitLab checks passed")
     }
 }

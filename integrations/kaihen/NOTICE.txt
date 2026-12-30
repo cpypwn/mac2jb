@@ -20,5 +20,5 @@ kaiHEN source or binary is committed to this repository, and the root MIT
 license does not apply to it. Anyone who repackages mac2jb must keep the
 same separation and carry the upstream notices.
 
-The pinned release is 20261201.1. The pinned archive is the only kaiHEN
+The pinned release is 1.0.0. The pinned archive is the only kaiHEN
 build mac2jb fetches; unpinned updates are deliberately not performed.

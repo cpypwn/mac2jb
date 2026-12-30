@@ -84,7 +84,7 @@ test('escalation succeeds only after the CivSwitchFS success line', async () => 
   }), /STATE IS UNKNOWN/);
 });
 
-test('release files resolve the kaiHEN 20261201.1 layout and mark extras optional', async () => {
+test('release files resolve the kaiHEN 1.0.0 layout and mark extras optional', async () => {
   const ship = release(requiredRelease);
   try {
     const files = await nerisma.releaseFiles(ship);

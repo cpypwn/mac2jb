@@ -254,16 +254,20 @@ enum BundledUpdateService {
     }
 
     nonisolated static func kaiHENRelease(_ a: String, isNewerThan b: String) -> Bool {
-        func parts(_ tag: String) -> (String, Int)? {
+        func parts(_ tag: String) -> [Int]? {
             let pieces = tag.split(separator: ".", omittingEmptySubsequences: false)
-            guard (1...2).contains(pieces.count), pieces[0].count == 8,
-                  pieces[0].allSatisfy(\.isASCII), pieces[0].allSatisfy(\.isNumber) else { return nil }
-            guard pieces.count == 2 else { return (String(pieces[0]), 0) }
-            guard let suffix = Int(pieces[1]), suffix >= 0 else { return nil }
-            return (String(pieces[0]), suffix)
+            guard pieces.count == 3 else { return nil }
+            var out: [Int] = []
+            for piece in pieces {
+                guard !piece.isEmpty, piece.allSatisfy(\.isASCII), piece.allSatisfy(\.isNumber),
+                      let value = Int(piece), value >= 0 else { return nil }
+                out.append(value)
+            }
+            return out
         }
         guard let x = parts(a), let y = parts(b) else { return a != b }
-        return x.0 == y.0 ? x.1 > y.1 : x.0 > y.0
+        for i in 0..<3 where x[i] != y[i] { return x[i] > y[i] }
+        return false
     }
 
     func check(runtimeRoot: URL?) {

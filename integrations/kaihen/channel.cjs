@@ -4,16 +4,24 @@ const CHANNEL_ENV = 'MAC2JB_KAIHEN_CHANNEL';
 const CHANNELS = Object.freeze(['pinned', 'latest']);
 const REPOSITORY = 'ouncebrew/kaihen';
 const LATEST_API = `https://api.github.com/repos/${REPOSITORY}/releases/latest`;
-const TAG = /^(\d{8})(?:\.(\d{1,3}))?$/;
+const TAG = /^(\d+)\.(\d+)\.(\d+)$/;
 
 function channelFrom(value) {
   return CHANNELS.includes(value) ? value : 'pinned';
 }
 
+function assetName(tag) {
+  return `kaihen_${tag.replace(/\./g, '_')}.zip`;
+}
+
 function compareTags(a, b) {
   const x = TAG.exec(a), y = TAG.exec(b);
   if (!x || !y) throw Error('Unexpected kaiHEN release tag');
-  return x[1] === y[1] ? Number(x[2] || 0) - Number(y[2] || 0) : x[1] < y[1] ? -1 : 1;
+  for (let i = 1; i <= 3; i++) {
+    const delta = Number(x[i]) - Number(y[i]);
+    if (delta) return delta < 0 ? -1 : 1;
+  }
+  return 0;
 }
 
 async function fetchJson(url, signal) {
@@ -30,9 +38,9 @@ async function fetchJson(url, signal) {
 function specFromRelease(release, pinned) {
   if (!release || typeof release !== 'object') throw Error('GitHub returned no release');
   const tag = release.tag_name;
-  if (typeof tag !== 'string' || !TAG.test(tag)) throw Error('the latest release tag is not a kaiHEN date tag');
+  if (typeof tag !== 'string' || !TAG.test(tag)) throw Error('the latest release tag is not a kaiHEN version tag');
   if (release.draft || release.prerelease) throw Error(`kaiHEN ${tag} is not a full release`);
-  const filename = `kaiHEN-${tag}.zip`;
+  const filename = assetName(tag);
   const url = `https://github.com/${REPOSITORY}/releases/download/${tag}/${filename}`;
   const asset = (release.assets || []).find(item => item && item.name === filename);
   if (!asset) throw Error(`kaiHEN ${tag} has no ${filename}`);

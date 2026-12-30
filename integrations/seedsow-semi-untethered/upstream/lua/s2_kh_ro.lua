@@ -9,8 +9,149 @@ local str_char   = string.char
 local str_sub    = string.sub
 local str_rep    = string.rep
 local str_format = string.format
+local tbl_concat = table.concat
 
 local R = {}
+
+function R.relocate_sd(M, env)
+    local fs = env.fs
+    local ctx = env.ctx
+    local kh_log = env.kh_log
+    local sdh = env.open_sd_card()
+    local skip_probe = fs.ipc_get_entry_type(sdh, "/kaihen/civswitchfs-skipcheck", 0x301)
+    ctx.sdSkipCheck = (skip_probe.transport == 0 and skip_probe.result == 0)
+
+    local function has_entry(p, want_type)
+        local e = fs.ipc_get_entry_type(sdh, p, 0x301)
+        return e.transport == 0 and e.result == 0 and (not want_type or e.type == want_type)
+    end
+
+    local function merge_tree(sdir, ddir)
+        if ddir ~= "/" then fs.ipc_create_directory(sdh, ddir) end
+        local lst = fs.ipc_list_directory(sdh, sdir, 3)
+        for _, e in ipairs(lst.entries or {}) do
+            local sp = sdir .. "/" .. e.name
+            local dp = (ddir == "/" and "" or ddir) .. "/" .. e.name
+            if e.type == 0 then
+                merge_tree(sp, dp)
+            elseif sp ~= dp then
+                fs.ipc_delete_file(sdh, dp)
+                fs.ipc_rename_file(sdh, sp, dp, 0x301, 0x301)
+            end
+        end
+    end
+
+    local function sd_find_item(item, want_type)
+        for _, p in ipairs(M.sd_item_paths(item)) do
+            if has_entry(p, want_type) then return p end
+        end
+        return nil
+    end
+
+    -- Canonical /kaihen/bootstrap.bin wins; legacy /kaihen/bin/bootstrap.bin is a fallback.
+    local function resolve_bootstrap()
+        M.SD_MANIFEST.bootstrap.resolved = sd_find_item(M.SD_MANIFEST.bootstrap, 1) or M.SD_MANIFEST.bootstrap.path
+    end
+
+    resolve_bootstrap()
+    local pre_missing = 0
+    for _, item in pairs(M.SD_MANIFEST) do
+        if not item.optional and sd_find_item(item, 1) == nil then pre_missing = pre_missing + 1 end
+    end
+
+    local cand_roots = {}
+    local root_list = fs.ipc_list_directory(sdh, "/", 3)
+    for _, entry in ipairs(root_list.entries or {}) do
+        if entry.type == 0 and entry.name:lower():sub(1, 6) == "kaihen" and entry.name:lower() ~= "kaihen" then
+            cand_roots[#cand_roots + 1] = "/" .. entry.name
+        end
+    end
+    cand_roots[#cand_roots + 1] = ""
+    cand_roots[#cand_roots + 1] = "/kaihen"
+
+    local staged_roots = {}
+    for _, cand_root in ipairs(cand_roots) do
+        local staged
+        if cand_root == "/kaihen" then
+            staged = has_entry("/kaihen/sdcard", 0)
+        else
+            staged = has_entry(cand_root .. "/bootstrap.bin", 1) or has_entry(cand_root .. "/sdcard", 0)
+        end
+        if staged then staged_roots[#staged_roots + 1] = cand_root end
+    end
+
+    -- Fast path: complete layout and no staged release, no file mutations.
+    if pre_missing == 0 and #staged_roots == 0 then kh_log("SD manifest verified"); return end
+
+    local rel_sources = {
+        bootstrap = "bootstrap.bin",
+        ro = "ro",
+        hen = "hen",
+        game = "game",
+        hbmenu = "hbmenu.nro",
+        programs = "programs/ounceshell.nro",
+        lib = "lib",
+    }
+    local moved = false
+    for _, cand_root in ipairs(staged_roots) do
+        for _, d in ipairs({"/kaihen", "/kaihen/bin", "/switch", "/switch/ounceshell"}) do fs.ipc_create_directory(sdh, d) end
+        local leg = cand_root .. "/sdcard/switch/ounceshell.nro"
+        if has_entry(leg, 1) then
+            fs.ipc_delete_file(sdh, "/switch/ounceshell/ounceshell.nro")
+            fs.ipc_rename_file(sdh, leg, "/switch/ounceshell/ounceshell.nro", 0x301, 0x301)
+        end
+        if has_entry(cand_root .. "/sdcard", 0) then
+            local boot_dst = M.SD_MANIFEST.bootstrap.path
+            local boot_src = cand_root .. "/bootstrap.bin"
+            local boot_aside
+            if boot_src == boot_dst and has_entry(boot_src, 1) then
+                boot_aside = boot_dst .. ".relocate"
+                if has_entry(boot_aside, 1) then fs.ipc_delete_file(sdh, boot_aside) end
+                fs.ipc_rename_file(sdh, boot_src, boot_aside, 0x301, 0x301)
+            end
+            merge_tree(cand_root .. "/sdcard", "/")
+            fs.ipc_delete_directory_recursively(sdh, cand_root .. "/sdcard")
+            if boot_aside and has_entry(boot_aside, 1) then
+                if has_entry(boot_dst, 1) then fs.ipc_delete_file(sdh, boot_dst) end
+                fs.ipc_rename_file(sdh, boot_aside, boot_dst, 0x301, 0x301)
+            end
+        end
+        for mname, src in pairs(rel_sources) do
+            local from_p = cand_root .. "/" .. src
+            local dst = M.SD_MANIFEST[mname].path
+            if dst and has_entry(from_p, 0) then
+                local d = dst:match("^(.*)/[^/]+$")
+                if from_p ~= d then
+                    merge_tree(from_p, d)
+                    fs.ipc_delete_directory_recursively(sdh, from_p)
+                end
+            elseif dst and has_entry(from_p, 1) and from_p ~= dst then
+                if has_entry(dst, 1) then fs.ipc_delete_file(sdh, dst) end
+                fs.ipc_rename_file(sdh, from_p, dst, 0x301, 0x301)
+            end
+        end
+        if has_entry("/switch/ounceshell/ounceshell.nro", 1) and has_entry("/switch/ounceshell.nro", 1) then
+            fs.ipc_delete_file(sdh, "/switch/ounceshell.nro")
+        end
+        kh_log("SD relocated from " .. (cand_root == "" and "/" or cand_root))
+        moved = true
+    end
+    if moved then fs.ipc_commit(sdh) end
+
+    resolve_bootstrap()
+
+    local req_missing = {}
+    for _, item in pairs(M.SD_MANIFEST) do
+        if not item.optional and sd_find_item(item, 1) == nil then
+            req_missing[#req_missing + 1] = item.path
+        end
+    end
+    if #req_missing > 0 then
+        table.sort(req_missing)
+        error("KH: required SD files missing: " .. tbl_concat(req_missing, ", "))
+    end
+    kh_log("SD manifest verified")
+end
 
 function R.run_ro_and_bootstrap(M, env)
     local rt                    = env.rt
@@ -27,7 +168,6 @@ function R.run_ro_and_bootstrap(M, env)
     local write_fs_unverified   = env.write_fs_unverified
     local compare_write_fs      = env.compare_write_fs
     local export_handle         = env.export_handle
-    local verify_and_relocate_sd = env.verify_and_relocate_sd
     local arm_endpoint          = env.arm_endpoint
     local derive_layout_and_loader = env.derive_layout_and_loader
     local open_notifier         = env.open_notifier
@@ -407,7 +547,7 @@ function R.run_ro_and_bootstrap(M, env)
         end
 
         local sdh = open_sd_card()
-        local bs_file = sd_read_file(sdh, M.SD_MANIFEST.bootstrap.path, 0x100000)
+        local bs_file = sd_read_file(sdh, M.SD_MANIFEST.bootstrap.resolved or M.SD_MANIFEST.bootstrap.path, 0x100000)
         local adapter_off = P.align_up(#bs_file.str, 16)
         local try_wait_addr = rt.SDK + P.OFFSETS.SDK.TRY_WAIT_THREAD
         local full_text = bs_file.str
@@ -505,7 +645,7 @@ function R.run_ro_and_bootstrap(M, env)
 
     -- Execute Stage C pipeline with Stage D post-HEN alias retirement in `finally`
     local ok_chain, err_chain = pcall(function()
-        verify_and_relocate_sd()
+        R.relocate_sd(M, { fs = fs, ctx = ctx, kh_log = kh_log, open_sd_card = open_sd_card })
         arm_endpoint()
         derive_layout_and_loader()
         open_notifier()

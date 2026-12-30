@@ -1,6 +1,6 @@
 # seedsow-semi-untethered — Standalone On-Console `fsp-srv` + `kaiHEN` for *Seedsow Lullaby* (Switch 2)
 
-[![Download v1.0.2 (.zip)](https://img.shields.io/badge/Download_Release-v1.0.2_(.zip)-2ea44f?style=for-the-badge&logo=gitlab)](https://gitlab.com/rushinz/seedsow-semi-untethered/-/releases/v1.0.2/downloads/seedsow-semi-untethered-v1.0.2.zip)
+[![Download v1.0.3 (.zip)](https://img.shields.io/badge/Download_Release-v1.0.3_(.zip)-2ea44f?style=for-the-badge&logo=gitlab)](https://gitlab.com/rushinz/seedsow-semi-untethered/-/releases/v1.0.3/downloads/seedsow-semi-untethered-v1.0.3.zip)
 [![Releases Page](https://img.shields.io/badge/GitLab-Releases_Page-fc6d26?style=for-the-badge&logo=gitlab)](https://gitlab.com/rushinz/seedsow-semi-untethered/-/releases)
 
 A **100% standalone, semi-untethered on-console Lua 5.1 port** of the `fsp-srv` + `kaiHEN` exploit chain for *Seedsow Lullaby* (**Trial/Demo `010075901ad6b000`** and **Retail Full Game `010075801ad6a000`**) on Nintendo Switch 2 (Ounce).
@@ -27,30 +27,37 @@ Once uploaded to `save:/` a single time, the entire chain runs **directly inside
 ## 1. One-Time Setup & Installation
 
 ### Step A — MicroSD Card Layout
-Download the latest `kaiHEN` release zip from [`ouncebrew/kaihen/releases`](https://github.com/ouncebrew/kaihen/releases). Copy the **contents** of its `sdcard/` folder to the root of your microSD card (`sdmc:/`) and place `bootstrap.bin` at `/kaihen/bin/bootstrap.bin` (or extract the zip directly to `/`, into `/kaihen/`, or into a `/kaihen-.../` subfolder — on first run, `s2_kaihen.lua` automatically locates and merges `sdcard/` trees and `bootstrap.bin` into the structure below):
+Download the latest `kaiHEN` release zip from [`ouncebrew/kaihen/releases`](https://github.com/ouncebrew/kaihen/releases) (the layout below matches kaiHEN 1.0.0 as well as 20261201+). The canonical bootstrap path is `/kaihen/bootstrap.bin` (the older `/kaihen/bin/bootstrap.bin` path is still accepted as a fallback). Either copy the **contents** of the zip's `sdcard/` folder to the root of your microSD card (`sdmc:/`) and copy the zip-root `bootstrap.bin` to `/kaihen/bootstrap.bin`, or extract the release zip directly onto the card root (`/`), into `/kaihen/`, or into a `/kaihen-.../` subfolder. On launch, `s2_kh_ro.lua` (`relocate_sd`) finds any staged release (`bootstrap.bin` and/or `sdcard/` inside `/kaihen-.../` or `/`, or `sdcard/` inside `/kaihen/`), merges its `sdcard/` tree over the card root, overwrites installed files (the zip-root `bootstrap.bin` takes priority over `sdcard/kaihen/bootstrap.bin`), and consumes the staged tree:
 
 ```text
 sdmc:/
 ├── hbmenu.nro
 ├── kaihen/
+│   ├── bootstrap.bin            # canonical (legacy /kaihen/bin/bootstrap.bin accepted)
 │   ├── system.json
 │   ├── bin/
-│   │   ├── bootstrap.bin
 │   │   ├── ro/
 │   │   │   └── main
 │   │   ├── hen/
 │   │   │   └── main
 │   │   ├── game/
 │   │   │   └── main
-│   │   └── attach/
-│   │       └── subsdk           # kaiHEN 20261201+ plugin attach module
+│   │   ├── attach/
+│   │   │   └── subsdk           # kaiHEN 20261201+ plugin attach module (required)
+│   │   └── creport/
+│   │       └── rtld             # kaiHEN 1.0.0 crash reporter (optional)
+│   ├── plugins/                 # kaiHEN 1.0.0 plugins (optional)
 │   └── lib/
 │       ├── libounce.so.1
 │       └── ... (shared libraries from sdcard/kaihen/lib/)
 └── switch/
+    ├── hpak.nro
     └── ounceshell/
         └── ounceshell.nro
 ```
+
+#### Updating kaiHEN on the microSD card
+Extract the new release zip to the SD card root, into `/kaihen/`, or into a `/kaihen-.../` folder (or copy `sdcard/*` over the card root and overwrite `/kaihen/bootstrap.bin`). On the next Seedsow launch, `relocate_sd` merges the staged tree and overwrites the installed files with the newer ones. Remove the staging folder afterwards (or avoid leaving stale `/kaihen-*` folders containing `bootstrap.bin` or `sdcard/`), because any such folder is treated as a staged release on every launch and would overwrite the installed files again.
 
 ### Step B — One-Time Save Upload to `save:/`
 1. Have *Seedsow Lullaby* (Demo or Retail) installed with the `ns2jb` / Artemis save injected.
@@ -143,11 +150,12 @@ Every run that reaches `READY!` automatically appends its stage timing breakdown
 │   ├── s2_scan.lua       # Pointer scanner, metadata anchor discovery & qualification
 │   ├── s2_promote.lua    # Hybrid post-alias neighbor grooming & cache promotion
 │   ├── s2_kaihen.lua     # Stage C: PM/Loader/FS handle harvesting & BootstrapArgs
-│   ├── s2_kh_ro.lua      # Stage C: Direct domain-table Loader lookup & ro_takeover
+│   ├── s2_kh_ro.lua      # Stage C: SD manifest check/relocation, Loader lookup & ro_takeover
 │   └── s2_main.lua       # Multi-attempt orchestrator & sdmc:/kaihen/seedsow_run.log writer
 ├── tools/
 │   ├── upload-semi-untethered.cjs  # Local cap checker (--check) & HTTP save:/ uploader
-│   └── verify-lua-buffers.cjs      # 36-check byte-for-byte parity test suite (Lua 5.1 vs JS)
+│   ├── verify-lua-buffers.cjs      # 36-check byte-for-byte parity test suite (Lua 5.1 vs JS)
+│   └── test-sd-relocator.cjs       # Host test for SD manifest check & staged relocation (Lua 5.1)
 └── LICENSE               # GNU General Public License v2.0
 ```
 
@@ -158,6 +166,9 @@ node tools/upload-semi-untethered.cjs --check
 
 # 2. Run the 36-check byte-for-byte parity suite (requires Lua 5.1):
 node tools/verify-lua-buffers.cjs
+
+# 3. Run the SD manifest/relocator host test (requires Lua 5.1):
+node tools/test-sd-relocator.cjs
 ```
 
 ---

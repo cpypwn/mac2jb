@@ -267,7 +267,7 @@ async function installKaiHEN(host, runtimeRoot, options = {}) {
   let temporary = null;
   try {
     if (!ship) {
-      emit('progress', 'download', 'Preparing kaiHEN 20261201.1');
+      emit('progress', 'download', 'Preparing kaiHEN 1.0.0');
       const archive = await pinnedArchive(path.join(supportRoot, 'archives'), ARCHIVES.kaihen,
         {emit: event => emit('log', 'download', event.message)});
       assertActive();

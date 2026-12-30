@@ -20,15 +20,34 @@ M.RO_TITLE_STR  = str_char(0x37, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x04)
 M.HEN_TITLE_STR = str_char(0x3a, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x04)
 
 M.SD_MANIFEST = {
-    bootstrap = {path = "/kaihen/bin/bootstrap.bin", optional = false},
+    bootstrap = {path = "/kaihen/bootstrap.bin", alternates = {"/kaihen/bin/bootstrap.bin"}, optional = false},
     ro = {path = "/kaihen/bin/ro/main", optional = false},
     hen = {path = "/kaihen/bin/hen/main", optional = false},
     game = {path = "/kaihen/bin/game/main", optional = false},
+    attach = {path = "/kaihen/bin/attach/subsdk", optional = false},
+    creport = {path = "/kaihen/bin/creport/rtld", optional = true},
+    hpak = {path = "/switch/hpak.nro", optional = true},
     hbmenu = {path = "/hbmenu.nro", optional = true},
     programs = {path = "/switch/ounceshell/ounceshell.nro", optional = true},
-    lib = {path = "/kaihen/lib/libounce.so.1", optional = true},
     sysjson = {path = "/kaihen/system.json", optional = true},
+    lib = {path = "/kaihen/lib/libounce.so.1", optional = true},
+    libstdcpp = {path = "/kaihen/lib/libstdc++.so.6", optional = true},
+    libvulkan = {path = "/kaihen/lib/libvulkan.so.1", optional = true},
+    libegl = {path = "/kaihen/lib/libEGL.so.1", optional = true},
+    libgles = {path = "/kaihen/lib/libGLESv2.so.2", optional = true},
+    libgl = {path = "/kaihen/lib/libGL.so.1", optional = true},
+    libovk = {path = "/kaihen/lib/libouncevk.so.1", optional = true},
+    libovkgl = {path = "/kaihen/lib/libouncevk-gl.so.1", optional = true},
 }
+
+-- Ordered SD paths for one manifest entry: canonical path first, then legacy alternates.
+function M.sd_item_paths(item)
+    local out = {item.path}
+    if item.alternates then
+        for i = 1, #item.alternates do out[#out + 1] = item.alternates[i] end
+    end
+    return out
+end
 
 -- 24-byte TryWait adapter:
 --   0x927df000: and x0, x0, #~7
@@ -257,114 +276,6 @@ function M.run_kaihen(rt, fs, log_fn)
         rt.close_handle(fh)
         local full = tbl_concat(parts)
         return {str = full, size = fsize}
-    end
-
-    local function verify_and_relocate_sd()
-        local sdh = open_sd_card()
-        local skip_probe = fs.ipc_get_entry_type(sdh, "/kaihen/civswitchfs-skipcheck", 0x301)
-        ctx.sdSkipCheck = (skip_probe.transport == 0 and skip_probe.result == 0)
-
-        local function has_entry(p, want_type)
-            local e = fs.ipc_get_entry_type(sdh, p, 0x301)
-            return e.transport == 0 and e.result == 0 and (not want_type or e.type == want_type)
-        end
-
-        local function merge_tree(sdir, ddir)
-            if ddir ~= "/" then fs.ipc_create_directory(sdh, ddir) end
-            local lst = fs.ipc_list_directory(sdh, sdir, 3)
-            for _, e in ipairs(lst.entries or {}) do
-                local sp = sdir .. "/" .. e.name
-                local dp = (ddir == "/" and "" or ddir) .. "/" .. e.name
-                if e.type == 0 then
-                    merge_tree(sp, dp)
-                elseif sp ~= dp then
-                    fs.ipc_delete_file(sdh, dp)
-                    fs.ipc_rename_file(sdh, sp, dp, 0x301, 0x301)
-                end
-            end
-        end
-
-        -- Primary path first; the legacy /kaihen/bootstrap.bin satisfies it only when absent.
-        local function resolve_bootstrap()
-            M.SD_MANIFEST.bootstrap.path = (not has_entry("/kaihen/bin/bootstrap.bin", 1)
-                and has_entry("/kaihen/bootstrap.bin", 1)) and "/kaihen/bootstrap.bin" or "/kaihen/bin/bootstrap.bin"
-        end
-
-        -- Fast path: a complete layout must never enter the relocator below.
-        resolve_bootstrap()
-        local pre_missing = 0
-        for _, item in pairs(M.SD_MANIFEST) do
-            if not item.optional and not has_entry(item.path) then pre_missing = pre_missing + 1 end
-        end
-        if pre_missing == 0 then kh_log("SD manifest verified"); return end
-
-        local rel_sources = {
-            bootstrap = "bootstrap.bin",
-            ro = "ro",
-            hen = "hen",
-            game = "game",
-            hbmenu = "hbmenu.nro",
-            programs = "programs/ounceshell.nro",
-            lib = "lib",
-        }
-        local cand_roots = {}
-        local root_list = fs.ipc_list_directory(sdh, "/", 3)
-        for _, entry in ipairs(root_list.entries or {}) do
-            if entry.type == 0 and entry.name:lower():sub(1, 6) == "kaihen" and entry.name:lower() ~= "kaihen" then
-                cand_roots[#cand_roots + 1] = "/" .. entry.name
-            end
-        end
-        cand_roots[#cand_roots + 1] = ""
-        cand_roots[#cand_roots + 1] = "/kaihen"
-        local moved = false
-        for _, cand_root in ipairs(cand_roots) do
-            if has_entry(cand_root .. "/bootstrap.bin", 1) or has_entry(cand_root .. "/sdcard", 0) then
-                for _, d in ipairs({"/kaihen", "/kaihen/bin", "/switch", "/switch/ounceshell"}) do fs.ipc_create_directory(sdh, d) end
-                local leg = cand_root .. "/sdcard/switch/ounceshell.nro"
-                if has_entry(leg, 1) then
-                    fs.ipc_delete_file(sdh, "/switch/ounceshell/ounceshell.nro")
-                    fs.ipc_rename_file(sdh, leg, "/switch/ounceshell/ounceshell.nro", 0x301, 0x301)
-                end
-                if has_entry(cand_root .. "/sdcard", 0) then
-                    merge_tree(cand_root .. "/sdcard", "/")
-                    fs.ipc_delete_directory_recursively(sdh, cand_root .. "/sdcard")
-                end
-                for mname, src in pairs(rel_sources) do
-                    local from_p = cand_root .. "/" .. src
-                    local dst = M.SD_MANIFEST[mname].path
-                    if dst and has_entry(from_p) then
-                        if has_entry(from_p, 0) then
-                            local d = dst:match("^(.*)/[^/]+$")
-                            if from_p ~= d then
-                                merge_tree(from_p, d)
-                                fs.ipc_delete_directory_recursively(sdh, from_p)
-                            end
-                        elseif from_p ~= dst and not has_entry(dst, 1) and
-                               not (mname == "bootstrap" and from_p == "/kaihen/bootstrap.bin") then
-                            -- No pre-delete: if the rename cannot land, the existing file stays.
-                            fs.ipc_rename_file(sdh, from_p, dst, 0x301, 0x301)
-                        end
-                    end
-                end
-                if has_entry("/switch/ounceshell/ounceshell.nro", 1) then fs.ipc_delete_file(sdh, "/switch/ounceshell.nro") end
-                moved = true
-            end
-        end
-        if moved then fs.ipc_commit(sdh) end
-
-        resolve_bootstrap()
-
-        local req_missing = {}
-        for _, item in pairs(M.SD_MANIFEST) do
-            if not item.optional and not has_entry(item.path) then
-                req_missing[#req_missing + 1] = item.path
-            end
-        end
-        if #req_missing > 0 then
-            table.sort(req_missing)
-            error("KH: required SD files missing: " .. tbl_concat(req_missing, ", "))
-        end
-        kh_log("SD manifest verified")
     end
 
     local ep_read_buf  = arena_alloc(0x4000)
@@ -715,7 +626,6 @@ function M.run_kaihen(rt, fs, log_fn)
         write_fs_unverified         = write_fs_unverified,
         compare_write_fs            = compare_write_fs,
         export_handle               = export_handle,
-        verify_and_relocate_sd      = verify_and_relocate_sd,
         arm_endpoint                = arm_endpoint,
         derive_layout_and_loader    = derive_layout_and_loader,
         open_notifier               = open_notifier,

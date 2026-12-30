@@ -63,7 +63,7 @@ function makeExtractor(omit) {
 test('Seedsow source is pinned and shares the current kaiHEN release', () => {
   assert.match(SOURCE.url, /Malev0\/seedsow-fs-kaihen\/zip\/[0-9a-f]{40}$/);
   assert.match(SOURCE.sha256, /^[0-9a-f]{64}$/);
-  assert.equal(KAIHEN_ARCHIVES.kaihen.label, 'kaiHEN 20261201.1');
+  assert.equal(KAIHEN_ARCHIVES.kaihen.label, 'kaiHEN 1.0.0');
   assert.equal(PREFIX, 'MAC2JB_SEEDSOW_KAIHEN ');
 });
 
