@@ -12,9 +12,8 @@ import {
 } from "./util.mjs";
 
 import {
-    inspectFspIdentityTargetsReadOnly as _inspectFspIdentityTargetsReadOnly,
+    inspectFspIdentityTargetsReadOnly,
     scanNativeLinkBuffer,
-    scanRootDomainChunk,
     scanRootDomainChunkPrefiltered,
     captureDomainTail,
     recordRootDomainCandidate,
@@ -29,16 +28,23 @@ import {
 } from "./metadata-discovery.mjs";
 
 import {
+    findCacheAliasPrefix
+} from "./alias-probe.mjs";
+
+import {
+    captureReadbackBaselines,
     inspectCandidateCacheAlias,
+    inspectStorageAliasCrossRead,
     installAddressHeader,
+    pickAliasSwapTarget,
+    primeStorageOffsetZero,
     qualifyCacheBucketPeriod
 } from "./cache.mjs";
 
 import {
     buildPlans,
-    configureProfile,
+    rolesForWave,
     configurePayload,
-    writeIntoPayload,
     checkPathPairQuiet,
     captureRenameInputState,
     queryCanaryHealth,
@@ -46,22 +52,18 @@ import {
     analyzeWave
 } from "./wave.mjs";
 
-export function createFspIdentityHelpers(options = {}) {
-    const optimizeRootCandidateScan =
-        options.optimizeRootCandidateScan === true;
-    const collectRootScanTiming = options.collectRootScanTiming === true;
-
+/**
+ * Build the helper surface the pipeline steps receive: a plain re-export, so a step
+ * never has to import a helper module directly.
+ */
+export function createFspIdentityHelpers() {
     return {
-        inspectFspIdentityTargetsReadOnly: (input) =>
-            _inspectFspIdentityTargetsReadOnly({
-                ...input, optimizeRootCandidateScan, collectRootScanTiming
-            }),
+        inspectFspIdentityTargetsReadOnly,
         scanNativeLinkBuffer,
         resolvePoolCandidates,
         discoverMetadataAnchors,
         qualifyMetadataPage,
         verifyAddressCandidate,
-        scanRootDomainChunk,
         scanRootDomainChunkPrefiltered,
         captureDomainTail,
         recordRootDomainCandidate,
@@ -76,13 +78,17 @@ export function createFspIdentityHelpers(options = {}) {
         hasByteDifferentFast,
         scanPointerWords,
         cleanup,
+        captureReadbackBaselines,
         inspectCandidateCacheAlias,
+        inspectStorageAliasCrossRead,
+        pickAliasSwapTarget,
+        primeStorageOffsetZero,
+        findCacheAliasPrefix,
         installAddressHeader,
         qualifyCacheBucketPeriod,
         buildPlans,
-        configureProfile,
+        rolesForWave,
         configurePayload,
-        writeIntoPayload,
         checkPathPairQuiet,
         captureRenameInputState,
         queryCanaryHealth,

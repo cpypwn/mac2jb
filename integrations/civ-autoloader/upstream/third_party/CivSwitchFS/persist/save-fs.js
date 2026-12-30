@@ -154,6 +154,19 @@ window.__cfsCreateSaveFS = function (c) {
             setTimeout(resolve, 0);
         });
     }
+    // Yield to the game's event loop every fourth chunk instead of after every
+    // chunk. The save FS call itself is synchronous; in the game's WebView the
+    // per-chunk setTimeout was measured at roughly 250 ms, so a 1.1 MiB save
+    // spent about five seconds in timer waits alone (18 chunks). Four chunks
+    // still let the panel breathe, without paying that wait 18 times.
+    var chunkSeq = 0;
+    function maybePause() {
+        chunkSeq++;
+        if (chunkSeq % 4 !== 0) {
+            return Promise.resolve();
+        }
+        return pause();
+    }
     function exists(name) {
         var code = call('entry', [result, path(path1, name)]) & 0xffffffffn;
         if (code === 0x202n) return false; // PathNotFound, observed on this SDK.
@@ -193,7 +206,7 @@ window.__cfsCreateSaveFS = function (c) {
                     if (c.read64(result) !== BigInt(count))
                         throw new Error('Incomplete save read');
                     out.set(c.read_buffer(buffer, count), offset);
-                    await pause();
+                    await maybePause();
                 }
                 return out;
             } finally {
@@ -215,7 +228,7 @@ window.__cfsCreateSaveFS = function (c) {
                         BigInt(part.length),
                         option
                     ]);
-                    await pause();
+                    await maybePause();
                 }
                 note('writeNew done');
             } finally {
@@ -248,7 +261,7 @@ window.__cfsCreateSaveFS = function (c) {
                             ok: false,
                             error: 'WriteFile : 0x' + code.toString(16)
                         };
-                    await pause();
+                    await maybePause();
                 }
                 return { ok: true };
             } finally {

@@ -1,8 +1,17 @@
-// Render logs in one styled pre and forward them to persistence when available.
+// Render every log line in one styled <pre> block and forward it to the persistence layer when one exists.
 const MAX_VISIBLE_LOG_LINES = 100;
+
+/* Written to scrollTop to reach the last row; the browser clamps it, so no layout is read. */
+const LAYOUT_END = 1e7;
 let clearCurrentVisualLog = function () {};
 
+/** Clear the on-screen log panel, so the next attempt starts from an empty one. */
 export function clearVisualLog() {
+    // The autoloader panel owns the surface; its own reset path is used.
+    if (globalThis.__CIV_AUTOLOADER_UI__) {
+        return;
+    }
+
     const hostWindow = globalThis.window || globalThis;
     let logger = hostWindow.log;
 
@@ -17,12 +26,41 @@ export function clearVisualLog() {
     clearCurrentVisualLog();
 }
 
-export function installLoaderLogPatch() {
+/*
+ * Pacing of the on-screen overlay, in milliseconds. A line costs 16.3 ms when it awaits its
+ * display frame, and a run writes about a hundred and sixty of them, so the wait is paid at most
+ * once per pacing window and every line in between resolves at once. The rows still land in the
+ * DOM in order.
+ */
+const LOG_FRAME_PACING_MS = 50;
+
+let lastFrameWaitAt = 0;
+
+/**
+ * Route the loader's own console output through the payload log. The patch only lands once.
+ *
+ * @param {object} input Patch inputs.
+ * @param {boolean} input.overlay False keeps the log chain and the persistence forwarder but
+ *     skips the on-screen panel and its frame pacing. A run whose log is captured on the PC pays
+ *     for an overlay nobody reads; the panel exists for the runs where the console screen is the
+ *     only output.
+ */
+export function installLoaderLogPatch({overlay = true} = {}) {
+    // The autoloader panel is already mounted and owns globalThis.log; a
+    // second <pre> surface next to it is what this guard exists to prevent.
+    if (globalThis.__CIV_AUTOLOADER_UI__) {
+        return;
+    }
+
     const hostWindow = globalThis.window || globalThis;
 
     if (typeof hostWindow.log?.clear === "function") {
         return;
     }
+
+    /* What the patch displaces: the loader's own log function, captured before the overlay
+     * takes over the display. Chained below on every line. */
+    const previousLog = globalThis.log;
 
     const document = globalThis.document;
     let output = null;
@@ -37,31 +75,58 @@ export function installLoaderLogPatch() {
         }
     };
 
+    /*
+     * Whether the current output already carries the stylesheet. `applyConsoleStyle` reads the
+     * viewport width and rewrites sixteen properties, so styling is a creation cost, not a
+     * per-line one.
+     */
+    let styled = false;
+
     function ensureOutput() {
         if (!document?.body) {
             return null;
         }
 
         if (!output?.isConnected) {
+            styled = false;
             visibleLines.length = 0;
             output = document.createElement("pre");
             document.body.appendChild(output);
         }
 
-        // This patch owns the only visible log buffer.
+        // After the patch, this element is the only visible log buffer.
         for (const nativeOutput of document.querySelectorAll("pre")) {
             if (nativeOutput !== output && nativeOutput.parentNode) {
                 nativeOutput.parentNode.removeChild(nativeOutput);
             }
         }
 
-        compact = applyConsoleStyle(output, document);
+        if (!styled) {
+            compact = applyConsoleStyle(output, document);
+            styled = true;
+        }
+
         return output;
     }
 
     const patchedLog = function (...args) {
-        const timestamp = formatTimestamp(new Date());
         const message = String(args[0]);
+
+        if (!overlay) {
+            forwardPersistedLog(message);
+
+            if (typeof previousLog === "function") {
+                const chained = previousLog.apply(this, args);
+
+                if (chained && typeof chained.catch === "function") {
+                    chained.catch(() => {});
+                }
+            }
+
+            return Promise.resolve();
+        }
+
+        const timestamp = formatTimestamp(new Date());
         const messageLines = message.replace(/\r\n?/g, "\n")
             .split("\n");
 
@@ -70,17 +135,44 @@ export function installLoaderLogPatch() {
         if (logOutput) {
             appendLogRows(logOutput, document, messageLines, timestamp,
                           compact, visibleLines);
-            logOutput.scrollTop = logOutput.scrollHeight;
+            /* A write, not a read: `scrollHeight` forces a layout of every appended row. */
+            logOutput.scrollTop = LAYOUT_END;
         }
 
         forwardPersistedLog(message);
+
+        /*
+         * Chain the original: it owns the TCP echo that --save-logs collects on the PC and
+         * the relay wrap when one is armed, so this patch is a tap, never a replacement -- a
+         * line that stops here would vanish from the PC-side record. The overlay stays the
+         * only visible surface: ensureOutput detaches the original's own <pre>, so its
+         * display side effect disappears and only its echo survives.
+         */
+        if (typeof previousLog === "function") {
+            const pending = previousLog.apply(this, args);
+
+            if (pending && typeof pending.catch === "function") {
+                pending.catch(() => {});
+            }
+        }
+
+        const now = Date.now();
+
+        if (now - lastFrameWaitAt < LOG_FRAME_PACING_MS) {
+            return Promise.resolve();
+        }
+
+        lastFrameWaitAt = now;
         return waitForDisplayFrame(hostWindow);
     };
 
     patchedLog.clear = clearCurrentVisualLog;
     hostWindow.log = patchedLog;
     globalThis.log = patchedLog;
-    ensureOutput();
+
+    if (overlay) {
+        ensureOutput();
+    }
 }
 
 function forwardPersistedLog(message) {
@@ -92,10 +184,24 @@ function forwardPersistedLog(message) {
 
     try {
         Reflect.apply(forwarder, globalThis, [message]);
-    } catch (error) {}
+    } catch {}
 }
 
+/*
+ * One rendered frame before the caller continues -- a bare rAF await, except that the host does
+ * not always paint: the chat loader's frame pump can be idle while a payload runs, and there a
+ * bare await never returns. The frame loop is therefore learned once on
+ * the first line that waits: "alive" awaits the frame on every later line, "dead" resolves at
+ * once, so the run pays the bound at most once (FRAME_WAIT_BOUND_MS).
+ */
+const FRAME_WAIT_BOUND_MS = 500;
+let frameLoop = "unknown";
+
 function waitForDisplayFrame(hostWindow) {
+    if (frameLoop === "dead") {
+        return Promise.resolve();
+    }
+
     let requestFrame = hostWindow.requestAnimationFrame;
     let frameWindow = hostWindow;
 
@@ -108,7 +214,32 @@ function waitForDisplayFrame(hostWindow) {
         return Promise.resolve();
     }
 
-    return new Promise(resolve => requestFrame.call(frameWindow, resolve));
+    if (frameLoop === "alive" || typeof globalThis.setTimeout !== "function") {
+        return new Promise(resolve => requestFrame.call(frameWindow, resolve));
+    }
+
+    return new Promise(resolve => {
+        let settled = false;
+
+        const settle = outcome => {
+            if (settled) {
+                return;
+            }
+
+            settled = true;
+            frameLoop = outcome;
+            globalThis.clearTimeout(timer);
+            resolve();
+        };
+
+        const timer = globalThis.setTimeout(() => settle("dead"), FRAME_WAIT_BOUND_MS);
+
+        try {
+            requestFrame.call(frameWindow, () => settle("alive"));
+        } catch {
+            settle("dead");
+        }
+    });
 }
 
 function formatTimestamp(date) {
@@ -207,6 +338,11 @@ function appendLogRows(output, document, lines, timestamp, compact,
     }
 }
 
+/**
+ * Bind controller and engine input to the two run controls, stop and the verbose
+ * toggle. Returns the handles that run() clears in its finally, so a finished run
+ * leaves no listener behind.
+ */
 export function installRunInputControls({
     onStop, onToggleVerbose
 } = {}) {
@@ -226,7 +362,7 @@ export function installRunInputControls({
     let runCallbacks = {onStop, onToggleVerbose};
     let controllerPrevious = Object.create(null);
     let lastVerboseToggleAt = 0;
-    const engineActionActive = {stop: false};
+    let engineStopActive = false;
 
     function consume(event) {
         event?.preventDefault?.();
@@ -259,7 +395,7 @@ export function installRunInputControls({
         return true;
     }
 
-    function handleEngineAction(event, action) {
+    function handleEngineStop(event) {
         const callback = runCallbacks.onStop;
 
         if (typeof callback !== "function") {
@@ -267,14 +403,14 @@ export function installRunInputControls({
         }
 
         const isFinished = event.detail?.status === statuses.FINISH;
-        const isActive = engineActionActive[action];
+        const isActive = engineStopActive;
         consume(event);
 
         if (!isActive) {
             requestStop(event);
         }
 
-        engineActionActive[action] = !isFinished;
+        engineStopActive = !isFinished;
     }
 
     function handleEngineToggle(event) {
@@ -312,30 +448,28 @@ export function installRunInputControls({
         }
 
         let isCancel = false;
-        // Use the game's cancel helper when available; raw action names vary.
+        // Use the game's cancel helper when it exists, since the raw action names vary.
         try {
             isCancel = typeof event.isCancelInput === "function" &&
                 event.isCancelInput() === true;
-        } catch (ignored) {}
+        } catch {}
 
         if (isCancel || name === "back" ||
             name === "cancel" || name === "ui-back") {
-            handleEngineAction(event, "stop");
+            handleEngineStop(event);
             return;
         }
 
         if (name === "shell-action-1") {
-            // Keep X from reaching the game now that it has no payload action.
+            // Swallow X so it never reaches the game: it has no payload action left.
             consume(event);
             return;
         }
 
-        if (name === "shell-action-2" || name === "shell-action-y" ||
-            name === "button-y" || name === "gamepad-y" || name === "y") {
+        if (isVerboseToggleAction(name)) {
             handleEngineToggle(event);
             return;
         }
-
     }
 
     function pollGamepad() {
@@ -352,32 +486,11 @@ export function installRunInputControls({
         let pads;
         try {
             pads = navigator.getGamepads();
-        } catch (ignored) {
+        } catch {
             return;
         }
 
-        let pad = null;
-        let fallbackPad = null;
-        for (let index = 0; index < pads.length; index++) {
-            const candidate = pads[index];
-
-            if (!candidate || candidate.connected === false) {
-                continue;
-            }
-
-            if (!fallbackPad && candidate.buttons?.length >= 4) {
-                fallbackPad = candidate;
-            }
-
-            if (candidate.mapping === "standard") {
-                pad = candidate;
-                break;
-            }
-        }
-
-        if (!pad) {
-            pad = fallbackPad;
-        }
+        const pad = selectGamepad(pads);
 
         if (!pad) {
             controllerPrevious = Object.create(null);
@@ -388,9 +501,7 @@ export function installRunInputControls({
             return Boolean(pad.buttons[index] && pad.buttons[index].pressed);
         }
 
-        // Standard Gamepad layout for the upstream Y/B toggles. The Gamepad
-        // API returns zero pads in the save payload, so R1 is handled through
-        // the game's navigate-input event instead.
+        // Standard Gamepad layout on Nintendo hardware: B is south (0), Y is west (2), X is north (3).
         for (const button of [0, 2]) {
             const current = pressed(button);
 
@@ -407,6 +518,7 @@ export function installRunInputControls({
     }
 
     window.addEventListener("engine-input", onEngineInput, true);
+
     inputTimer = setInterval(pollGamepad, 40);
 
     const controls = {
@@ -428,4 +540,29 @@ export function installRunInputControls({
         }
     };
     return controls;
+}
+
+function selectGamepad(pads) {
+    let fallbackPad = null;
+    for (let index = 0; index < pads.length; index++) {
+        const candidate = pads[index];
+
+        if (!candidate || candidate.connected === false) {
+            continue;
+        }
+
+        if (!fallbackPad && candidate.buttons?.length >= 4) {
+            fallbackPad = candidate;
+        }
+
+        if (candidate.mapping === "standard") {
+            return candidate;
+        }
+    }
+    return fallbackPad;
+}
+
+function isVerboseToggleAction(name) {
+    return name === "shell-action-2" || name === "shell-action-y" ||
+        name === "button-y" || name === "gamepad-y" || name === "y";
 }

@@ -71,7 +71,7 @@ const ROW_H = 22;
 // 15px in the console's own face averages about 8.5px per character for the
 // ASCII these logs are made of, and the number is floored: a line that fits is
 // better than a line that clips.
-const STAMP_W = 70;
+const STAMP_W = 100; // fits HH:MM:SS.mmm at 15px
 const TEXT_WIDTH = PANEL_W - PAD_X * 2 - BORDER * 2 - STAMP_W;
 const COLS = Math.max(60, Math.floor(TEXT_WIDTH / 8.5));
 
@@ -138,7 +138,8 @@ function stamp() {
     const now = new Date(Date.now() + resolveClockOffset() * 60000);
     const pad = value => (value < 10 ? "0" : "") + value;
     return pad(now.getUTCHours()) + ":" + pad(now.getUTCMinutes()) +
-           ":" + pad(now.getUTCSeconds());
+           ":" + pad(now.getUTCSeconds()) + "." +
+           String(now.getUTCMilliseconds()).padStart(3, "0");
 }
 
 function el(document, tag, style, text) {
@@ -411,14 +412,36 @@ export function installAutoloaderUI() {
         redraw();
     };
 
+    // The 8.5px estimate in COLS is deliberately conservative, and on the
+    // console's actual face it leaves a visible empty strip on the right of
+    // long lines. Measure the exact font once at mount, with a safe fallback
+    // for the test harness and any WebKit build without a canvas context.
+    // This is a one-time measurement, not a layout read on the log path.
+    function measureColumns() {
+        try {
+            const canvas = document.createElement("canvas");
+            const context = canvas.getContext && canvas.getContext("2d");
+            if (!context) return COLS;
+            context.font = "15px " + UI_FONT;
+            const sample =
+                "The quick brown fox jumps over the lazy dog 0123456789";
+            const average = context.measureText(sample).width / sample.length;
+            if (Number.isFinite(average) && average >= 5 && average <= 12) {
+                return Math.max(60, Math.floor((TEXT_WIDTH - 8) / average));
+            }
+        } catch (ignored) {}
+        return COLS;
+    }
+    const columns = measureColumns();
+
     // Matches upstream: a long line wraps onto following rows rather than
     // scrolling sideways, and old rows fall off the top.
     function push(text, level) {
         const when = stamp();
         let rest = text;
-        while (rest.length > COLS) {
-            state.lines.push({when, text: rest.slice(0, COLS), level});
-            rest = rest.slice(COLS);
+        while (rest.length > columns) {
+            state.lines.push({when, text: rest.slice(0, columns), level});
+            rest = rest.slice(columns);
         }
         state.lines.push({when, text: rest, level});
         while (state.lines.length > MAX_ROWS) state.lines.shift();

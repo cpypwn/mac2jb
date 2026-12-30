@@ -1,5 +1,6 @@
 /**
- * Parse an SFCO response, accounting for HIPC handles, descriptors, and alignment.
+ * Parse an SFCO response, HIPC handles, descriptors and alignment included.
+ *
  * @param {bigint} buf Address of the IPC buffer.
  * @returns {{at: number, result: number, data: number, copies: number[], moves: number[]}}
  */

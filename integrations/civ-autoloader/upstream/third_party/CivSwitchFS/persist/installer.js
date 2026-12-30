@@ -74,7 +74,7 @@ window.__cfsCreateInstaller = function (options) {
             value.version.length > 80 ||
             value.bytes !== value.stage.length ||
             value.bytes < 1 ||
-            value.bytes > 200000
+            value.bytes > 500000
         )
             throw new Error('Invalid or incompatible image');
         image = {

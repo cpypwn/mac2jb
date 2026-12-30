@@ -197,6 +197,15 @@ function emit(message) {
         record.level === "err");
 }
 
+/// One real frame, for a caller that must have its line painted before the
+/// next blocking section (the payload's logMilestone).
+///
+/// This is the same forced yield `emit` uses for stage/ok/err lines; it is
+/// exposed on the logger so a producer does not need its own pacing loop.
+emit.requestFrame = function () {
+    return nextFrame(true);
+};
+
 /// Replaces whatever logger is present. Safe to call twice.
 export function installLog(native) {
     if (installed) return globalThis.log;

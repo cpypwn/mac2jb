@@ -20,8 +20,9 @@ const {
     read64
 } = coreRuntime;
 
-// ── Pool and metadata discovery ───────────────────────────────────────────
+// ----- Pool and metadata discovery -----
 
+/** Forward a discovery progress line to the caller's reporter, when it has one. */
 export async function reportMetadataProgress(input, message) {
     if (typeof input.reportProgress !== "function") {
         return;
@@ -30,12 +31,15 @@ export async function reportMetadataProgress(input, message) {
     await input.reportProgress(message);
 }
 
+/** Read the window an external link points at, with its own bounds check. */
 async function readExternalLinkWindow(input) {
     var result = await readFsAddressBytes({...input,
         materializeBytes: false});
 
-    // A candidate in the final cycle bytes needs a second cache-chunk read.
-    // Keep the existing materialized path for that boundary case.
+    /*
+     * A candidate sitting in the last cycle bytes needs a second cache-chunk read,
+     * so that boundary case keeps the existing materialized path.
+     */
     if (!result.ok && result.error ===
         "buffer-only reads require one aligned cache chunk") {
         result = await readFsAddressBytes(input);
@@ -66,12 +70,20 @@ function externalLinkFieldsBytes(fields) {
     return bytes;
 }
 
+/**
+ * Turn heap links into pool candidates: read the window each external link points
+ * at, keep the ones that parse, and return the bounded list the anchor search
+ * starts from.
+ */
 export async function resolvePoolCandidates(seed, sourceLinks, outputBuf, label, input) {
     const config = input.config;
     const addressPlan = input.addressPlan;
     const candidateHandle = input.candidateHandle;
-    // The payload reserves live progress logs for external-link checks;
-    // callers without a progress callback retain the detailed scan logs.
+
+    /*
+     * The payload keeps live progress logs for the external-link checks, so a caller
+     * without a progress callback still gets the detailed scan logs.
+     */
     var links = sourceLinks.slice();
     var captures = [{address: seed, length: 0x500000}];
     var seen = {};
@@ -94,8 +106,11 @@ export async function resolvePoolCandidates(seed, sourceLinks, outputBuf, label,
         }
 
         if (bounds.candidates.length <= config.MAX_POOL_ANCHOR_CANDIDATES) {
-            // The payload reports the combined scan result after the
-            // external-link checks. Keep this detail for legacy log callers.
+
+            /*
+             * The payload reports the combined scan result once the external-link
+             * checks are done. Legacy log callers keep this detail.
+             */
             if (!input.reportProgress) {
                 await reportMetadataProgress(input, "METADATA " + label + ": pool bounds resolved " + bounds.candidates.length +
                     " candidate(s), links=" + links.length + " refinements=" + refinement);
@@ -162,6 +177,11 @@ export async function resolvePoolCandidates(seed, sourceLinks, outputBuf, label,
         links: links.length, refinementReads: config.MAX_POOL_REFINEMENT_READS};
 }
 
+/**
+ * Capture the root layout around one seed and collect its metadata anchors.
+ * `continueSeed` tells the caller another candidate plan is worth a try; it is not
+ * a success flag.
+ */
 export async function discoverMetadataAnchors(seedPlan, label, input) {
     const withStepData = (result) => ({...result, metadataAnchorChecks, addressPlan});
     const config = input.config;
@@ -400,6 +420,11 @@ export async function discoverMetadataAnchors(seedPlan, label, input) {
         refinementReads: poolResult.refinementReads});
 }
 
+/**
+ * Prove one metadata page: the reciprocal link has to point back and the page guards
+ * have to hold before its bytes are trusted. `continueScan` keeps the seed alive for
+ * the next anchor.
+ */
 export async function qualifyMetadataPage(anchor, label, pointerTargets, input) {
     const withStepData = (result) => ({...result, addressPlan, addressCopy});
     const config = input.config;
@@ -508,6 +533,10 @@ export async function qualifyMetadataPage(anchor, label, pointerTargets, input) 
         page: page, window: window});
 }
 
+/**
+ * Read through one address plan and verify the copy landed where the plan says.
+ * `continueScan` means the next candidate plan may still qualify.
+ */
 export async function verifyAddressCandidate(plan, label, index, input) {
     const withStepData = (result) => ({...result, addressPlan, addressCopy});
     const config = input.config;

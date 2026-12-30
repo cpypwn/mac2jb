@@ -4,12 +4,38 @@
 // and the later HEN process handoff.  It consumes only the facade exported by
 // autoloader-fs.mjs, so the FS elevation path stays frozen.
 
-const BOOTSTRAP_PATH = "/kaihen/bootstrap.bin";
+import {RO_TITLE} from "./autoloader-ro-data.mjs";
+
+const BOOTSTRAP_PATHS = ["/kaihen/bin/bootstrap.bin", "/kaihen/bootstrap.bin"];
 const HEN_PATH = "/kaihen/bin/hen/main";
 const GAME_PATH = "/kaihen/bin/game/main";
 const NRO_SIZE = 0x12000;
 const NRO_TEXT_LIMIT = 0xff80;
 const PAGE = 0x1000;
+const PTHREAD_CODE = {
+    create: {offset: 0x142180,
+        bytes: "ff4302d1fd7b04a9f92b00f9f85f06a9f65707a9f44f08a9"},
+    join: {offset: 0x142480,
+        bytes: "e803202a1f0940f261020054fd7bbea9f44f01a9fd030091"},
+    tryWait: {offset: 0x137110,
+        bytes: "484f00f0e10300aa084141f900c10391accf1214"},
+    tryWaitImplementation: {offset: 0x13e120,
+        bytes: "ff0301d1fd7b01a9f51300f9f44f03a9fd43009128b041b9"}
+};
+const NRO_SEGMENTS = [
+    {offset: 0, permissions: 5},
+    {offset: 0x10000, permissions: 1},
+    {offset: 0x11000, permissions: 3},
+    {offset: 0x12000, permissions: 3}
+];
+const BOOTSTRAP_OPERATION_NAMES = {
+    1: "begin", 2: "park", 3: "launch", 4: "mount", 5: "exchange",
+    6: "restore", 7: "join", 8: "start", 9: "connect", 10: "complete",
+    11: "package", 12: "game-config", 13: "handles0", 14: "handles1",
+    15: "game-start", 16: "policy", 17: "write-pkg", 18: "plugin-scan",
+    19: "plugin-pkg", 20: "plugin-lookup", 21: "plugin-handoff",
+    22: "plugin-ready"
+};
 
 function writeU32(bytes, offset, value) {
     bytes[offset] = value & 0xff;
@@ -55,6 +81,45 @@ function makeBootstrapNro(text, tryWait) {
         image[at + 16 + i] = Number((target >> BigInt(i * 8)) & 0xffn);
     }
     return {image, adapterOffset};
+}
+
+async function verifyPthreadCode(fs) {
+    for (const name of Object.keys(PTHREAD_CODE)) {
+        const entry = PTHREAD_CODE[name];
+        fs.verifySdkCode(entry.offset, entry.bytes);
+        await fs.stage("HEN: pthread stub " + name + " verified");
+    }
+}
+
+async function verifyMappedSegments(fs, destination, unloaded = false) {
+    for (const segment of NRO_SEGMENTS) {
+        const info = await fs.memoryInfo(Number(destination) + segment.offset);
+
+        if (unloaded) {
+            if (info.rc === 0 && info.permission !== 0) {
+                throw new Error("NRO segment remains accessible at +" +
+                    segment.offset.toString(16));
+            }
+        } else if (info.rc !== 0 || info.permission !== segment.permissions) {
+            throw new Error("mapped segment permissions differ at +" +
+                segment.offset.toString(16) + " (" +
+                (info.rc === 0 ? info.permission : "none") + " != " +
+                segment.permissions + ")");
+        }
+    }
+}
+
+function formatBootstrapTrace(trace, totalMs) {
+    const parts = [];
+
+    for (let index = 0; index < trace.length; index++) {
+        const nextMs = index + 1 < trace.length ? trace[index + 1].ms : totalMs;
+        const name = BOOTSTRAP_OPERATION_NAMES[trace[index].operation] ||
+            "op" + trace[index].operation;
+        parts.push(name + "=" + (nextMs - trace[index].ms) + "ms");
+    }
+
+    return parts.join(" ");
 }
 
 async function ldrCommand(fs, handle, command, values, copies = []) {
@@ -125,10 +190,25 @@ export async function readHenFiles(fs) {
         // prepareKaihen() fills this cache for the normal flow. Fill it here
         // too, so a manual henboot that runs before prepare does not read the
         // same three files from the SD card again.
+        let bootstrap = null;
+        let lastError = null;
+        for (const path of BOOTSTRAP_PATHS) {
+            try {
+                bootstrap = fs.readFileAll(sd, path).bytes;
+                break;
+            } catch (error) {
+                lastError = error;
+            }
+        }
+
+        if (!bootstrap) {
+            throw lastError || new Error("kaiHEN bootstrap not found on the SD card");
+        }
+
         const files = {
-            bootstrap: fs.readFileAll(sd, BOOTSTRAP_PATH).bytes,
-            hen: fs.readFileAll(sd, HEN_PATH).bytes,
-            game: fs.readFileAll(sd, GAME_PATH).bytes
+            bootstrap,
+            hen: {length: fs.fileSize(sd, HEN_PATH)},
+            game: {length: fs.fileSize(sd, GAME_PATH)}
         };
         globalThis.__AUTOLOADER_HEN_FILES = files;
         return files;
@@ -159,13 +239,29 @@ export async function mapBootstrap(fs, files) {
         throw new Error("HEN: no heap source passed the type check");
     }
 
-    for (let i = 0; i < PAGE; i += 4) {
-        fs.write32(source + BigInt(NRO_SIZE + i), 0n);
+    for (let i = 0; i < PAGE; i += 8) {
+        fs.write64(source + BigInt(NRO_SIZE + i), 0n);
     }
-    for (let i = 0; i < image.length; i += 4) {
-        const word = (image[i] | (image[i + 1] << 8) |
-            (image[i + 2] << 16) | (image[i + 3] << 24)) >>> 0;
-        fs.write32(source + BigInt(i), BigInt(word));
+    // One write64 per 8 bytes instead of one write32 per 4: the loader's write
+    // is a per-call hop and the image is 0x12000 bytes, so this is ~9k calls
+    // instead of ~18k. Any 4-byte tail falls back to write32.
+    //
+    // Do not use get_backing_store() for a native memcpy here: on a real typed
+    // array it reads the base pointer at +0x30 as an 8-byte word whose high half
+    // is a neighbour field, landing 0x23b4_0000_0000 above the buffer. A memcpy
+    // from that address kills the process.
+    let at = 0;
+    for (; at + 8 <= image.length; at += 8) {
+        let word = 0n;
+        for (let j = 7; j >= 0; j--) {
+            word = (word << 8n) | BigInt(image[at + j]);
+        }
+        fs.write64(source + BigInt(at), word);
+    }
+    for (; at + 4 <= image.length; at += 4) {
+        const word = (image[at] | (image[at + 1] << 8) |
+            (image[at + 2] << 16) | (image[at + 3] << 24)) >>> 0;
+        fs.write32(source + BigInt(at), BigInt(word));
     }
     const bss = source + BigInt(NRO_SIZE);
     await fs.stage("HEN: nro source=0x" + source.toString(16) +
@@ -182,11 +278,31 @@ export async function mapBootstrap(fs, files) {
 
     const destination = Number(fs.read64(mapped.packet +
         BigInt(mapped.reply.data)));
+
+    if (!(destination > 0 && destination < 0x800000000000)) {
+        throw new Error("ldr:ro MapNro returned no destination");
+    }
+
+    await verifyMappedSegments(fs, destination);
     await fs.stage("HEN: bootstrap mapped destination=0x" +
         destination.toString(16) + " hen=" + files.hen.length +
         " game=" + files.game.length);
     return {handle, destination, image: NRO_SIZE,
         adapterOffset: built.adapterOffset};
+}
+
+async function unloadBootstrap(fs, mapped) {
+    const unloaded = await ldrCommand(fs, mapped.handle, 1,
+                                      [mapped.destination], []);
+
+    if (unloaded.transport || unloaded.reply.result) {
+        throw new Error("ldr:ro UnmapNro transport=0x" +
+            unloaded.transport.toString(16) + " result=0x" +
+            Number(unloaded.reply.result).toString(16));
+    }
+
+    await verifyMappedSegments(fs, mapped.destination, true);
+    await fs.stage("HEN: bootstrap unmapped");
 }
 
 export async function runKaihen(fs) {
@@ -271,6 +387,12 @@ export async function buildBootstrapArgs(fs, mapped) {
             }
 
             workers.push(copy.handle);
+
+            if (!Array.isArray(globalThis.__AUTOLOADER_WORKER_HANDLES)) {
+                globalThis.__AUTOLOADER_WORKER_HANDLES = [];
+            }
+
+            globalThis.__AUTOLOADER_WORKER_HANDLES.push(copy.handle);
         }
     } else {
         throw new Error("FS API worker group not found (" +
@@ -319,45 +441,184 @@ export async function buildBootstrapArgs(fs, mapped) {
     return {args, fsRoot, loaderRoot, fsProcess, serverCopy};
 }
 
+function readBootstrapProgressSafe(fs, built) {
+    const r32 = offset => {
+        try {
+            return Number(fs.read32(built.args + BigInt(offset))) >>> 0;
+        } catch {
+            return -1;
+        }
+    };
+    const r64 = offset => {
+        try {
+            return String(fs.read64(built.args + BigInt(offset)));
+        } catch {
+            return "?";
+        }
+    };
+    return {operation: r32(408), result: r32(412), pid: r64(416),
+        gate: r32(424), channel: r32(428)};
+}
+
 export async function startBootstrap(fs, mapped, built) {
+    await verifyPthreadCode(fs);
     const threadOut = fs.allocPage(0x20);
     fs.write64(threadOut, 0n);
-    const create = Number(fs.call_rop(fs.sdkBase() + 0x142180n,
-                                      threadOut, 0n, BigInt(mapped.destination + 0x80), built.args)) >>> 0;
+    const create = Number(fs.call_rop(fs.sdkBase() + BigInt(PTHREAD_CODE.create.offset),
+                                      threadOut, 0n, BigInt(mapped.destination + 0x80),
+                                      built.args)) >>> 0;
     const thread = Number(fs.read64(threadOut));
     await fs.stage("HEN: pthread_create result=0x" + create.toString(16) +
         " thread=0x" + thread.toString(16));
 
-    if (create || !thread) {
-        throw new Error("pthread_create failed 0x" + create.toString(16));
+    if (create || !Number.isSafeInteger(thread) || thread <= 0 ||
+        thread >= 2 ** 39 || (thread & 7) !== 7) {
+        throw new Error("pthread_create failed 0x" + create.toString(16) +
+            " thread=0x" + thread.toString(16));
     }
 
+    globalThis.__AUTOLOADER_BOOT_THREAD_LIVE__ = true;
+    const waitable = thread - 7;
     const resultOut = fs.allocPage(0x20);
     fs.write64(resultOut, 0n);
-    const join = Number(fs.call_rop(fs.sdkBase() + 0x142480n,
+    const traceEnabled = globalThis.__AUTOLOADER_BOOT_TRACE !== false &&
+        globalThis.__KH_BOOT_TRACE !== false;
+    const liveTrace = globalThis.__AUTOLOADER_DEBUG__ === true ||
+        globalThis.__BOOT_TRACE_LIVE__ === true;
+    const configuredTimeout = Number(globalThis.__AUTOLOADER_BOOT_TIMEOUT_MS);
+    const waitMsTimeout = Number.isSafeInteger(configuredTimeout) && configuredTimeout > 0 ?
+        configuredTimeout : 20000;
+    const startedAt = Date.now();
+    const deadline = startedAt + waitMsTimeout;
+    const trace = [];
+    let lastOperation = 0;
+
+    for (;;) {
+        const state = Number(fs.call_rop(fs.sdkBase() + BigInt(PTHREAD_CODE.tryWait.offset),
+                                         BigInt(waitable), 0n, 0n)) >>> 0;
+
+        if (state !== 0 && state !== 1) {
+            throw new Error("unexpected SDK thread state: " + state);
+        }
+
+        if (traceEnabled) {
+            let operation = 0;
+
+            try {
+                operation = Number(fs.read32(built.args + 408n));
+            } catch{ /* trace sampling must not abort the boot */ }
+
+            if (operation !== 0 && operation !== lastOperation) {
+                lastOperation = operation;
+                trace.push({ms: Date.now() - startedAt, operation});
+
+                if (liveTrace) {
+                    await fs.stage("HEN: bootstrap " +
+                        (BOOTSTRAP_OPERATION_NAMES[operation] || "op" + operation));
+                }
+            }
+        }
+
+        if (state === 1) {
+            break;
+        }
+
+        if (Date.now() >= deadline) {
+            const elapsed = Date.now() - startedAt;
+            const snap = readBootstrapProgressSafe(fs, built);
+            const opNum = snap.operation > 0 ? snap.operation : lastOperation;
+            const opName = BOOTSTRAP_OPERATION_NAMES[opNum] || "none";
+            const traceText = trace.length
+                ? formatBootstrapTrace(trace, elapsed)
+                : "no steps recorded";
+
+            // Always report this on timeout in normal mode too: otherwise a
+            // hung native thread leaves zero evidence of where it stopped.
+            try {
+                await fs.stage("HEN: BOOT-TRACE timeout (" + elapsed + "ms): " +
+                    traceText);
+                await fs.stage("HEN: timeout op=" + opNum + "(" + opName +
+                    ") result=0x" + (snap.result >>> 0).toString(16) +
+                    " pid=" + snap.pid + " gate=0x" +
+                    (snap.gate >>> 0).toString(16) + " channel=0x" +
+                    (snap.channel >>> 0).toString(16));
+            } catch { /* diagnostics must not hide the timeout */ }
+
+            throw new Error("bootstrap thread did not exit in time (" +
+                waitMsTimeout + "ms) at op=" + opNum + "(" + opName +
+                ") result=0x" + (snap.result >>> 0).toString(16));
+        }
+
+        await fs.waitMs(10);
+    }
+
+    const join = Number(fs.call_rop(fs.sdkBase() + BigInt(PTHREAD_CODE.join.offset),
                                     BigInt(thread), resultOut, 0n)) >>> 0;
+    const returned = Number(fs.read64(resultOut));
     const operation = Number(fs.read32(built.args + 408n));
     const result = Number(fs.read32(built.args + 412n));
     const pid = fs.read64(built.args + 416n);
     const gateRestore = Number(fs.read32(built.args + 424n));
     const channelRestore = Number(fs.read32(built.args + 428n));
+    const elapsedMs = Date.now() - startedAt;
+
+    if (traceEnabled && trace.length) {
+        await fs.stage("HEN: BOOT-TRACE (" + elapsedMs + "ms): " +
+            formatBootstrapTrace(trace, elapsedMs));
+    }
+
     await fs.stage("HEN: join=0x" + join.toString(16) +
-        " op=" + operation + " result=0x" + result.toString(16) +
+        " returned=" + returned + " op=" + operation +
+        " result=0x" + result.toString(16) +
         " pid=" + pid.toString() + " gate=0x" +
         gateRestore.toString(16) + " channel=0x" +
         channelRestore.toString(16));
 
-    if (join || result) {
-        throw new Error("bootstrap failed op=" + operation +
-            " result=0x" + result.toString(16));
+    if (join) {
+        throw new Error("pthread_join failed 0x" + join.toString(16));
+    }
+
+    // Thread exited and was joined: it can no longer touch handles/state.
+    globalThis.__AUTOLOADER_BOOT_THREAD_LIVE__ = false;
+
+    await unloadBootstrap(fs, mapped);
+
+    if (returned !== 0) {
+        throw new Error("bootstrap returned error " + returned);
+    }
+
+    if (operation !== 10) {
+        throw new Error("bootstrap startup operation " + operation +
+            " did not reach Complete");
+    }
+
+    if (result !== 0) {
+        throw new Error("bootstrap startup operation failed: 0x" +
+            result.toString(16));
+    }
+
+    if (gateRestore !== 0 && gateRestore !== 0xea01) {
+        throw new Error("bootstrap gate restore failed: 0x" +
+            gateRestore.toString(16));
+    }
+
+    if (channelRestore !== 0) {
+        throw new Error("bootstrap channel restore failed: 0x" +
+            channelRestore.toString(16));
     }
 
     // BootstrapResult.process_id is 64-bit; report it as a string so
     // JSON.stringify in the henboot command cannot throw on a BigInt.
-    return {operation, result, pid: pid.toString()};
+    return {operation, result, pid: pid.toString(),
+        gateRestorePending: gateRestore === 0xea01};
 }
 
 export async function henBoot(fs) {
+    if (globalThis.__AUTOLOADER_HEN_STARTED) {
+        throw new Error("henboot already attempted on this boot");
+    }
+
+    globalThis.__AUTOLOADER_HEN_STARTED = true;
     const files = await readHenFiles(fs);
     const mapped = await mapBootstrap(fs, files);
     const built = await buildBootstrapArgs(fs, mapped);
@@ -374,23 +635,86 @@ export async function prepareKaihen(fs) {
 // Boot stage: launch the RO title, start it, release the acquisition game,
 // open ro:dmnt, then install ldr:ro/HEN.  The primitives come from the FS
 // facade; this module owns the order and the kaiHEN parts.
+const ACQUISITION_TITLE = RO_TITLE;
+
+// Wait until PM reports the RO title on the new pid. The old code slept a
+// flat 2.5 s after StartProcess; the process is usually registered within a
+// few hundred milliseconds, so poll and keep that sleep as the cap.
+async function waitForRoPid(fs, titleId, pid, timeoutMs) {
+    const deadline = Date.now() + timeoutMs;
+
+    for (;;) {
+        const current = await fs.pmProcessId(titleId);
+
+        if (current === pid) {
+            return true;
+        }
+
+        if (Date.now() >= deadline) {
+            return false;
+        }
+
+        await fs.waitMs(50);
+    }
+}
+
 export async function bootKaihen(fs) {
+    if (globalThis.__AUTOLOADER_LAUNCH_ATTEMPTED) {
+        throw new Error("this boot already ran a kaiHEN launch attempt; power-cycle the console before running again");
+    }
+
     await fs.stage("KAIHEN BOOT: querying the acquisition process");
-    const original = await fs.pmProcessId(0x0400000000000037n);
+    const original = await fs.pmProcessId(ACQUISITION_TITLE);
     await fs.stage("KAIHEN BOOT: acquisition pid=" + original);
 
+    globalThis.__AUTOLOADER_LAUNCH_ATTEMPTED = true;
     const pid = await fs.launchRo(2);
     await fs.stage("KAIHEN BOOT: RO pid=" + pid);
 
-    await fs.pmCommand("start", pid);
-    await fs.waitMs(2500);
-
-    if (original) {
-        await fs.pmCommand("terminate", original);
-        await fs.waitMs(2500);
+    if (original && (original <= 1 || pid === original)) {
+        throw new Error("RO replacement pid is not distinct from the original: original=" +
+            original + " launched=" + pid);
     }
 
-    await fs.openRoDmnt();
+    const launchedProgram = await fs.pmProgramId(pid);
+    const originalProgram = original ? await fs.pmProgramId(original) : 0n;
+
+    if (launchedProgram !== ACQUISITION_TITLE ||
+        (original && originalProgram !== ACQUISITION_TITLE)) {
+        throw new Error("PM program id mismatch: launched=0x" +
+            launchedProgram.toString(16) + " original=0x" +
+            originalProgram.toString(16));
+    }
+
+    await fs.stage("KAIHEN BOOT: PM program id verified pid=" + pid +
+        (original ? " original=" + original : ""));
+
+    // Seedsow order: the stock RO must be gone before the replacement starts,
+    // or the duplicate ldr:ro registration faults the console.
+    if (original) {
+        await fs.pmCommand("terminate", original);
+    }
+
+    await fs.pmCommand("start", pid);
+    const started = await waitForRoPid(fs, ACQUISITION_TITLE, pid, 2500);
+    await fs.stage("KAIHEN BOOT: RO on the title pid=" + started);
+
+    // The reference chain starts the replacement and terminates the original
+    // without a fixed settle; ro:dmnt appears as soon as the replacement is
+    // registered. Retry the service open instead of sleeping 2.5 s.
+    const deadline = Date.now() + 2500;
+    for (;;) {
+        try {
+            await fs.openRoDmnt();
+            break;
+        } catch (error) {
+            if (Date.now() >= deadline) {
+                throw error;
+            }
+
+            await fs.waitMs(20);
+        }
+    }
     await fs.stage("KAIHEN BOOT: ro:dmnt is open");
     return await henBoot(fs);
 }
@@ -423,11 +747,6 @@ export function createKaihen(fs) {
                 }
             },
             henboot: async () => {
-                if (globalThis.__AUTOLOADER_HEN_STARTED) {
-                    return "ERR henboot already attempted";
-                }
-
-                globalThis.__AUTOLOADER_HEN_STARTED = true;
                 try {
                     const result = await henBoot(fs);
                     return "OK " + JSON.stringify(result);

@@ -1,0 +1,11 @@
+{
+  "current": "23.0.1",
+  "firmware": {
+    "23.0.1": {
+      "openSdCardFilesystem": 18,
+      "civ7SdkFromRootVptr": "0xf38be0",
+      "civ7SmServiceOffset": 4768,
+      "roTitle": "0x0400000000000037"
+    }
+  }
+}

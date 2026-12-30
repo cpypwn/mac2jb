@@ -16,11 +16,13 @@ Each component keeps its own license.
 | ftpd | Unlicense | `packages/sdcard/vendor/plugins/ftpd.nso`; vendored in OunceShell (`switch2/third_party/ftpd`, from `mtheall/ftpd` v2.3.1) |
 | libnx | ISC | devkitPro |
 | libounce | ISC | devkitPro / ounce-devkit |
-| CivSwitchLDN | GPL-3.0-only | ESP32 LDN transport (`main/civ7.c`, `main/main.c`); `packages/transport/linux/ldn` |
+| stb_truetype | public domain / MIT | `packages/installer/switch2/third_party/stb` (from `nothings/stb`) |
+| civ-autoloader logo | user-provided | `packages/installer/switch2/logo.png` |
+| CivSwitchLDN | GPL-3.0-only | ESP32 LDN transport (`main/civ7.c`, `main/main.c`); `packages/installer/linux/ldn` |
 | Kinnay LDN | GPL-3.0 | key derivation / advertisement format |
 | pokeldn | AGPL-3.0 | ESP32 `wpa_funcs` association patch |
-| xiaolizi23/civswitch-ldn-nx | GPL-3.0-only | `packages/transport/nro` (Switch 1 homebrew entry) |
-| IZCIVSwitch | GPL-2.0-or-later | `packages/transport/linux/bash/network-panel.sh`, `ldn/panel_network.py`, the `engine.json` shape |
+| xiaolizi23/civswitch-ldn-nx | GPL-3.0-only | `packages/installer/switch1` (Switch 1 homebrew entry) |
+| IZCIVSwitch | GPL-2.0-or-later | `packages/installer/linux/bash/network-panel.sh`, `ldn/panel_network.py`, the `engine.json` shape |
 
 ## Build tools
 
@@ -39,15 +41,15 @@ Each component keeps its own license.
 - The ESP32 **LDN transport** is ported from CivSwitchLDN (GPL-3.0-only),
   Kinnay LDN (GPL-3.0) and pokeldn (AGPL-3.0). The firmware package therefore
   cannot be distributed as MIT-only while those files are present. Choose one:
-  1. license `packages/firmware/esp32` under GPL-3.0 (and comply with AGPL for
+  1. license `packages/installer/esp32` under GPL-3.0 (and comply with AGPL for
      the pokeldn-derived part), or
   2. replace the ported LDN code with a clean-room implementation.
 - The JavaScript payloads (`CivSwitch`, `CivSwitchFS`, the overlay) are MIT and
   are not linked with the GPL firmware code.
-- `packages/transport/nro` is a GPL-3.0-only derivative of
+- `packages/installer/switch1` is a GPL-3.0-only derivative of
   `xiaolizi23/civswitch-ldn-nx`, which itself derives from CivSwitchLDN. It
   stays in its own directory with its own license file.
-- `packages/transport/linux` vendors CivSwitchLDN's `ldn/` (GPL-3.0-only) and
+- `packages/installer/linux` vendors CivSwitchLDN's `ldn/` (GPL-3.0-only) and
   adapts IZCIVSwitch's radio handling (GPL-2.0-or-later). It also stays in its
   own directory.
 

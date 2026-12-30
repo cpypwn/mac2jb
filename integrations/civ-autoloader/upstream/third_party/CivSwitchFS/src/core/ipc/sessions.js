@@ -1,10 +1,13 @@
-// Session helpers - open fsp-srv sessions and convert them to domain sessions.
+// Session helpers: open fsp-srv sessions and turn them into domain sessions.
 
-// -- Session management -------------------------------------------
+// ----- Session management -----
 
-// Open a fresh fsp-srv session via Service Manager + SetCurrentProcess.
-// Returns the session handle, or 0 on failure.
-// Caller must closeHandle() when done.
+/*
+ * Open a fresh fsp-srv session through Service Manager plus SetCurrentProcess.
+ *
+ * Returns the session handle, or 0 on failure. The caller closes it with
+ * closeHandle() when it is done.
+ */
 function openFspSession() {
     call_rop(SM_Initialize);
     var name = allocRawTracked(16);
@@ -24,7 +27,7 @@ function openFspSession() {
         return 0;
     }
 
-    // SetCurrentProcess (cmd 1, send_pid=true in special header)
+    // SetCurrentProcess (cmd 1, with send_pid=true in the special header).
     var buf = allocPage(0x2000);
     prepPacket(buf, 4, (10 | 0x80000000) >>> 0, []);
     write32(buf + 0x08n, 1n);
@@ -42,9 +45,12 @@ function openFspSession() {
     return handle;
 }
 
-// Clone a domain object to get our own non-domain handle.
-// Sends Control cmd=1 (CopyFromCurrentDomain) on the session.
-// Returns the new handle (u32), or 0 on failure.
+/*
+ * Clone a domain object, which yields a plain handle of our own.
+ * The call is Control cmd=1 (CopyFromCurrentDomain) on the session.
+ *
+ * Returns the new handle (u32), or 0 on failure.
+ */
 function cloneObject(sessionHandle, domainObjId) {
     const buf = allocPage(0x2000);
     prepPacket(buf, 5, 9, [
@@ -62,9 +68,13 @@ function cloneObject(sessionHandle, domainObjId) {
     return reply.moves[0];
 }
 
-// Open a domain fsp-srv session: SM -> fsp-srv -> SetCurrentProcess -> ConvertToDomain.
-// Returns { handle, rootObj } or null on failure.
-// Caller must closeHandle(result.handle) when done.
+/*
+ * Open a domain fsp-srv session in four steps: SM, fsp-srv, SetCurrentProcess, then
+ * ConvertToDomain.
+ *
+ * Returns { handle, rootObj }, or null on failure. The caller closes
+ * closeHandle(result.handle) when it is done.
+ */
 function openDomainSession() {
     var h = openFspSession();
 

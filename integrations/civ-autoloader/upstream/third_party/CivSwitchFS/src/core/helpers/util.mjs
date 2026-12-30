@@ -18,12 +18,15 @@ const {
     writeXDesc
 } = coreRuntime;
 
-// ── Cache-mapped memory I/O ───────────────────────────────────────────────
+// ----- Cache-mapped memory I/O -----
 
 /**
- * Read through the candidate IStorage cache alias into a bounded address window.
- * Poison-fills the destination so an untouched IPC output cannot look valid.
- * A non-materialized read must fit one aligned cache chunk; it returns the caller's buffer.
+ * Read a bounded address window through the candidate IStorage cache alias.
+ *
+ * The destination is poison-filled first, so an untouched IPC output cannot pass
+ * for real data. A read that is not materialized has to fit one aligned cache
+ * chunk, and it returns the caller's buffer.
+ *
  * @returns {object} Read result; failures mark `fatal` when retrying is unsafe.
  */
 export function readFsAddressBytes(input) {
@@ -132,7 +135,7 @@ export function readFsAddressBytes(input) {
 
 
 
-// ── Formatting utilities ──────────────────────────────────────────────────
+// ----- Formatting utilities -----
 
 export function readHexBytes(addr, count) {
     var hex = "";
@@ -151,9 +154,11 @@ export function bytesToHex(bytes) {
 }
 
 /**
- * Validate the 0x570-byte cache tail of a 0x5A0-byte retained record.
- * Accepts an all-zero tail or one well-formed path entry with zero padding.
- * The caller must provide the full record window; promotion and scan enforce that bound.
+ * Validate the 0x570-byte cache tail of a 0x5A0-byte retained record. An all-zero
+ * tail passes, and so does one well-formed path entry with zero padding.
+ *
+ * The caller has to provide the full record window; promotion and scan enforce that
+ * bound.
  */
 export function isSafeCacheTail(bytes, start) {
     const tail = bytes.slice(start, start + 0x570);
@@ -224,6 +229,112 @@ export function isSafeCacheTail(bytes, start) {
     return true;
 }
 
+/*
+ * The primed alias readback gives slots 1 to 9 a real block each, so their descriptors
+ * are no longer zeros and the tail is no longer one contiguous pathname. Those entries
+ * only ever served reads, so `dirty` is zero and dropping them loses no data: the array
+ * is still identified by entry 0. Accept that shape next to the original one.
+ */
+function isPathAlphabet(value) {
+    return value === 0 || value === 0x41 || value === 0x2F;
+}
+
+function isAlphabetRegion(bytes, start, length) {
+    for (let i = 0; i < length; i++) {
+        if (!isPathAlphabet(bytes[start + i])) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+/**
+ * Entry 0 keeps its own 0x60-byte tail; the priming never writes there, so the known
+ * pathname shapes still apply. The path may continue past this window, so no terminator
+ * is required here.
+ */
+function isKnownPathHead(bytes, start, length) {
+    if (isAlphabetRegion(bytes, start, length)) {
+        return true;
+    }
+
+    const head = AnalysisBytes.toHex(bytes, start, start + Math.min(length, 8));
+
+    if (head.startsWith("0000400100000000")) {
+        return isAlphabetRegion(bytes, start + 8, length - 8);
+    }
+
+    if (head.startsWith("0000400100")) {
+        const skip = bytes[start + 5] === 0 ? 6 : 5;
+        return isAlphabetRegion(bytes, start + skip, length - skip);
+    }
+
+    return false;
+}
+
+/**
+ * A primed slot is acceptable when its descriptor names a block that was only ever read:
+ * one full block, a block-aligned offset inside the storage, and a clean dirty byte.
+ * Anything else could own unflushed data, so it is refused. The FS leaves +0x20 and +0x28
+ * at zero in this array; the entry tag lives at +0x18 and does not matter here.
+ */
+function isCleanCacheEntry(bytes, start, storageSize) {
+    const offset = AnalysisBytes.readU64LE(bytes, start);
+    const size = AnalysisBytes.readU64LE(bytes, start + 8);
+    const dirty = bytes[start + 0x11];
+
+    if (size !== 0x4000n || dirty !== 0) {
+        return false;
+    }
+
+    return offset % 0x4000n === 0n && offset + 0x4000n <= BigInt(storageSize);
+}
+
+/**
+ * Validate the 0x5A0 retained record's tail against both shapes: the original empty or
+ * path-filled tail, and the populated tail the primed readback produces.
+ *
+ * The priming writes only each descriptor's first 0x30 bytes, so every slot keeps a
+ * 0x60-byte tail fragment. Slot 0's head is untouched and keeps the known-prefix rule;
+ * the other fragments stay inside the path alphabet, which the reference guard already
+ * trusts.
+ */
+export function isSafeCacheTailOrCleanEntries(bytes, start, storageSize) {
+    if (isSafeCacheTail(bytes, start)) {
+        return true;
+    }
+
+    if (!Number.isSafeInteger(storageSize) || storageSize <= 0) {
+        return false;
+    }
+
+    if (!bytes || typeof bytes.length !== "number" || bytes.length < start + 0x570) {
+        return false;
+    }
+
+    if (!isKnownPathHead(bytes, start, 0x60)) {
+        return false;
+    }
+
+    for (let slot = 1; slot < 10; slot++) {
+        const descriptor = start + 0x90 * (slot - 1) + 0x60;
+        const tail = start + 0x90 * slot;
+
+        if (!isAlphabetRegion(bytes, descriptor, 0x30) &&
+            !isCleanCacheEntry(bytes, descriptor, storageSize)) {
+            return false;
+        }
+
+        if (!isAlphabetRegion(bytes, tail, 0x60)) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+/** Read an entry type from an already-built path buffer, without re-encoding it. */
 export function ipcGetEntryTypeRawBytes(handle, bytes) {
     var pathBuf = allocPage(0x1000);
     for (var i = 0; i < bytes.length; i++) {
@@ -258,8 +369,9 @@ export function ipcGetEntryTypeRawBytes(handle, bytes) {
         inputMatches: inputMatches};
 }
 
-// ── Address and encoding helpers ──────────────────────────────────────────
+// ----- Address and encoding helpers -----
 
+/** Prove the header encoder reproduces the expected bytes, before a copy wave relies on them. */
 export function checkAddressHeaderEncoding(headerBytes, input) {
     const savedHandle = input.savedHandle;
     var prefix = [0x2F, 0x2E, 0x2E, 0x5C]; // "/..\\"
@@ -276,6 +388,7 @@ export function checkAddressHeaderEncoding(headerBytes, input) {
     };
 }
 
+/** Bytewise comparison, safe for any alignment. */
 export function buffersEqual(a, b, length) {
     for (var i = 0; i < length; i++) {
         if (Number(read8(a + BigInt(i))) !==
@@ -286,9 +399,13 @@ export function buffersEqual(a, b, length) {
     return true;
 }
 
+/** Word-wise comparison; only valid when both addresses share the same alignment. */
 export function buffersEqualFast(a, b, length) {
-    // Whole-word comparison is safe when both addresses have the same
-    // alignment. Retain the general bytewise path for unequal alignments.
+
+    /*
+     * Whole-word comparison is only safe while both addresses share the same
+     * alignment, so unequal ones stay on the general bytewise path.
+     */
     if ((a & 7n) !== (b & 7n)) {
         return buffersEqual(a, b, length);
     }
@@ -351,6 +468,7 @@ export function hasByteDifferentFast(addr, length, value) {
     return false;
 }
 
+/** Collect the canonical-looking pointers of a buffer, up to `limit` entries. */
 export function scanPointerWords(addr, length, limit) {
     var found = [];
     for (var off = 0; off + 8 <= length && found.length < limit; off += 8) {
@@ -365,6 +483,10 @@ export function scanPointerWords(addr, length, limit) {
     return found.join(" ") || "none";
 }
 
+/**
+ * Close every handle in the input bag, newest resources first, and report the ones
+ * that refused to close. The setup steps call it when an early phase fails.
+ */
 export function cleanup(input) {
     const auxiliaryStorageHandle = input.auxiliaryStorageHandle;
     const candidateHandle = input.candidateHandle;

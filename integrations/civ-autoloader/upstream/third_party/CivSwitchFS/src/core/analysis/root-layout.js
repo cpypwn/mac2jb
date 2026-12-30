@@ -1,6 +1,10 @@
-// Pure parsers and candidate calculations for fsp-srv allocator/root layouts.
-// Depends on: core/analysis/bytes.js (AnalysisBytes).
-// API: RootLayout. Capture reads and IPC remain in the calling payload.
+/*
+ * Pure parsers and candidate calculations for the fsp-srv allocator and root
+ * layouts, exposed as RootLayout.
+ *
+ * The capture reads and the IPC stay in the calling payload. Uses the helpers of
+ * core/analysis/bytes.js (AnalysisBytes).
+ */
 
 var RootLayout = (function() {
     var DEFAULTS = {
@@ -200,8 +204,10 @@ var RootLayout = (function() {
             originalBlockOffset: blockOffset};
     }
 
-    // Layout-specific deltas prevent a caller-owned root rule from silently
-    // becoming a Loader-target rule, or vice versa.
+    /*
+     * Each layout carries its own deltas, so a rule written for a caller-owned root
+     * cannot quietly turn into a Loader-target rule, and the other way round.
+     */
     function makeDomainCandidate(address, first, second, manager, options) {
         var opts = settings(options);
 

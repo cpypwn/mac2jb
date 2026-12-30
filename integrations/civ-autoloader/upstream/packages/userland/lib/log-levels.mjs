@@ -153,21 +153,19 @@ const STAGE_TWO = [
         "File-system access ready."],
     ["Preparing workers", "stage", 20, "Preparing workers..."],
     ["Workers are ready", "info", 24, "Workers ready."],
-    ["Checking the canary window", "stage", 30, "Finding the race window..."],
-    ["Race window missed; retrying", "info", 30, null],
-    ["CANARY FLIPPED", "info", 32, "Race window found."],
+    // The heap-window gate and the attempt loop replaced the old canary
+    // campaign, so the stage lines below are the ones the payload now emits.
+    ["Starting attempts", "stage", 28, "Starting attempts..."],
     ["Preparing candidate storage", "stage", 34, "Preparing candidate storage..."],
-    ["CANDIDATE STORAGE IS READY", "info", 38, "Candidate storage ready."],
+    ["Candidate storage is ready", "info", 38, "Candidate storage ready."],
     ["Installing the memory alias", "stage", 42, "Mapping memory..."],
-    ["MEMORY ALIAS INSTALLED", "info", 52, "Memory mapped."],
+    ["CACHE ALIAS CONFIRMED", "info", 52, "Memory mapped."],
     ["Preparing memory search", "stage", 58, "Searching memory..."],
     ["Memory search is ready", "info", 62, null],
     ["Verifying the memory address", "stage", 68, "Verifying the address..."],
     ["MEMORY ADDRESS VERIFIED", "info", 74, "Memory address verified."],
     ["Checking access to user storage", "stage", 82, "Checking user storage..."],
     ["USER STORAGE ACCESS VERIFIED", "info", 88, "User storage access verified."],
-    ["You just Civ Sevened your machine, congrats", "ok", 92,
-        "File-system payload complete."],
     // The four kaiHEN milestones, matched against the text the overlay
     // actually emits. The wording on screen is ours; the match strings are the
     // original log lines.

@@ -1,9 +1,13 @@
 // Inspect the SDK mount table for a mounted filesystem handle.
 
-// -- Mount table access --------------------------------------------
+// ----- Mount table access -----
 
-// Walk the SDK mount table to extract session handle + domain object ID.
-// Returns { handle, objId } or null on failure.
+/*
+ * Walk the SDK mount table and pull out the session handle plus the domain object
+ * id.
+ *
+ * Returns { handle, objId }, or null on failure.
+ */
 function getMountHandle(name) {
     const nameBuf = allocRawTracked(16);
     writeStr(nameBuf, name);
@@ -23,4 +27,22 @@ function getMountHandle(name) {
     const slots   = read64(manager + 0x10n);
     const handle  = Number(read32(slots)) >>> 0;
     return { handle, objId };
+}
+
+// Clone a mount into an owned handle (kaihen donor/save access goes through
+// this).
+function openMount(name) {
+    const mount = getMountHandle(name);
+
+    if (!mount) {
+        return null;
+    }
+
+    const handle = cloneObject(mount.handle, mount.objId);
+
+    if (!handle) {
+        return null;
+    }
+
+    return { handle, objId: mount.objId, borrowed: mount.handle };
 }
